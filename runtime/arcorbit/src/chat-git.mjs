@@ -1,10 +1,11 @@
 import { EventEmitter } from 'node:events';
 import { chatRoot, chatWorkspaceToken } from './chat-workspace-files.mjs';
 import { createChatGitDetails } from './chat-git-details.mjs';
+import { createRepositoryService } from './release/repository-service.mjs';
 import { createChatGitObserver } from './chat-git-observer.mjs';
 
 export function createChatGit({ runManager, getAccountScope, authorizeSession,
-  observer = createChatGitObserver(), details = createChatGitDetails() }) {
+  observer = createChatGitObserver(), details = createChatGitDetails(), repository = createRepositoryService() }) {
   const bindings = new Map(), events = new EventEmitter();
   let epoch = 0;
   async function owner(projectId) {
@@ -73,10 +74,29 @@ export function createChatGit({ runManager, getAccountScope, authorizeSession,
   async function command(action, input = {}) {
     if (action === 'observe') return observe(input.project_ids);
     if (action === 'release') { close(); return { released: true }; }
-    if (!['refresh', 'fetch', 'commits', 'commit', 'diff'].includes(action)) throw Error('不支持的 Git 状态操作。');
+    if (!['refresh', 'fetch', 'commits', 'commit', 'diff', 'workspace', 'change', 'prepare-change', 'workspace-diff'].includes(action)) throw Error('不支持的 Git 状态操作。');
     const binding = bindings.get(input.project_id);
     if (!binding || !input.expected_workspace || input.expected_workspace !== binding.workspace) throw Error('请先读取当前工作区。');
     await assertCurrent(binding);
+    if (['workspace', 'change', 'prepare-change', 'workspace-diff'].includes(action)) {
+      const safe = value => { const { remotes, ...rest } = value; return { ...rest, remotes: (remotes || []).map(r => ({name:r.name})) }; };
+      let data;
+      if (action === 'workspace') data = safe(await repository.snapshot(binding.root));
+      else if (action === 'workspace-diff') {
+        if (!['worktree','staged','untracked','commit'].includes(input.mode)) throw Error('差异类型无效。');
+        data = await repository.diff(binding.root, {path:input.path,staged:input.mode==='staged',...(input.mode==='commit'?{ref:input.commit}:{})});
+      } else {
+        if (!['stage','unstage','commit','pull','push','switch','branch','patch','continue','abort'].includes(input.operation)) throw Error('不支持的 Git 操作。');
+        const args=input.args || {};
+        if (typeof args.revision !== 'string' || !args.revision) throw Error('请先读取当前 Git 版本。');
+        const allowed=['revision','paths','message','ref','patch','reverse','operation','token','setUpstream','remote'];
+        if(Object.keys(args).some(key=>!allowed.includes(key)))throw Error('Git 操作参数无效。');
+        if(action==='prepare-change') data=await repository.prepare(binding.root,input.operation,args);
+        else {data=await repository.execute(binding.root,input.operation,args,()=>assertCurrent(binding));if(data.snapshot)data.snapshot=safe(data.snapshot);await binding.handle.refresh();}
+      }
+      await assertCurrent(binding);
+      return {project_id:binding.project_id,workspace:binding.workspace,data};
+    }
     if (['commits', 'commit', 'diff'].includes(action)) {
       const data = await details.read(binding.root, action, input);
       await assertCurrent(binding);

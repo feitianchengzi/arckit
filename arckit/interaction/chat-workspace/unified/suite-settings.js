@@ -13,6 +13,7 @@
     sourceEnabled: true,
     baseUrl: "https://api.example.invalid",
     service: "workshop",
+    appProxyMode: "system", agentProxyMode: "system", appProxyUrl: "", agentProxyUrl: "",
     ...st.settings,
   };
   const sections = [
@@ -103,11 +104,14 @@
         "令牌与 Session ID 不写入原型存储，只保留“已配置”标记。请勿填入真实凭据。";
     }
     if (tab === "network") {
-      body = form(
-        "proxy-save",
-        `<h2>网络与代理</h2>${toggle("为 Codex 使用代理", "proxyEnabled", v.proxyEnabled)}${field("代理地址", "proxyUrl", v.proxyUrl || "", "url")}<p>仅影响后续启动的 Codex Runtime。</p>`,
-        "保存代理",
-      );
+      body = '<h2>网络与代理</h2><p>ArcOrbit 与 Agent 独立配置，跟随系统直接读取操作系统。</p>' + ['app', 'agent'].map(prefix => form(
+        prefix + '-proxy-save',
+        `<h3>${prefix === 'app' ? 'ArcOrbit' : 'Agent · Codex'}</h3>` + select('代理模式', prefix + 'ProxyMode', [['system','跟随系统（默认）'],['manual','手动代理'],['direct','直连']], v[prefix + 'ProxyMode']) +
+        (v[prefix + 'ProxyMode'] === 'manual' ? field('手动代理地址', prefix + 'ProxyUrl', v[prefix + 'ProxyUrl'] || '', 'url') : '<p>手动地址保留，切换到手动代理后可编辑。</p>') +
+        `<p>${prefix === 'app' ? '用于应用请求、安装与更新。' : '用于新启动的 Codex 进程，正在运行的进程不自动重启。'}</p>` + btn('proxy-test', '测试已保存配置', `data-id="${prefix}"`),
+        prefix === 'app' ? '保存 ArcOrbit 代理' : '保存 Codex 代理'
+      )).join('') + btn('proxy-refresh','刷新系统代理') + `<p>${e(s.proxyStatus || '系统直连（模拟）')}</p>`;
+      help = '仅模拟设置行为，不执行真实网络请求。PAC 不支持时需手动配置，读取失败不静默直连。';
     }
     if (tab === "workspace") {
       body = `<h2>同步与运行</h2><p>最近同步：${e(s.syncedAt || "尚未同步")}</p>${btn("sync", "同步项目与工作", 'class="primary"')}<h3>当前执行</h3>${
@@ -207,6 +211,10 @@
       S.notice("演示验证码：123456。未发送真实验证码。");
       return true;
     }
+    if (a === 'proxy-refresh' || a === 'proxy-test') {
+      s.proxyStatus = M.s.fail ? '系统代理读取或连接失败，请重试或手动配置（模拟）。' : a === 'proxy-test' ? '代表目标已响应，不代表认证成功（模拟）。' : '系统直连（模拟）。';
+      U.refresh(); return true;
+    }
     if (a === "settings-run") {
       const t = M.s.tasks.find((t) => t.id === el.dataset.id);
       W.context(t.project);
@@ -257,13 +265,13 @@
         : "任务源配置已保存，未触发同步。",
     );
   };
-  S.forms["proxy-save"] = (d) => {
-    save(d, ["proxyEnabled", "proxyUrl"]);
-    S.notice(
-      M.s.offline
-        ? "代理设置已保存，后续启动生效。"
-        : "代理设置已保存，后续启动生效。",
-    );
+  for (const prefix of ['app','agent']) S.forms[prefix + '-proxy-save'] = (d, f) => {
+    if (M.s.fail) { f.querySelector('[data-error]').textContent = '保存失败，草稿保留，请重试。'; return; }
+    if (d.get(prefix + 'ProxyMode') === 'manual' && !d.get(prefix + 'ProxyUrl')) { f.querySelector('[data-error]').textContent = '请输入手动代理地址。'; return; }
+    // Prototype stores only non-secret example addresses.
+    if (String(d.get(prefix + 'ProxyUrl') || '').includes('@')) { f.querySelector('[data-error]').textContent = '原型请勿输入凭证。'; return; }
+    save(d, [prefix + 'ProxyMode', ...(d.has(prefix + 'ProxyUrl') ? [prefix + 'ProxyUrl'] : [])]);
+    S.notice('当前配置已保存，其他草稿保留；新进程使用新配置。');
   };
   S.forms.logout = () => {
     M.s.tasks
@@ -310,7 +318,7 @@
     const n = ev.target;
     if (n.closest("[data-settings-form]"))
       draft[n.name] = n.type === "checkbox" ? n.checked : n.value;
-    if (n.name === "authMode" && S.state().route === "settings") U.refresh();
+    if (["authMode", "appProxyMode", "agentProxyMode"].includes(n.name) && S.state().route === "settings") U.refresh();
     if (n.name === "theme" && S.state().route === "settings") {
       S.state().settings.theme = n.value;
       M.s.theme =

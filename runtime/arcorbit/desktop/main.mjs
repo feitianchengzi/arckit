@@ -1,4 +1,7 @@
 import "../src/desktop-env.mjs";
+import { randomUUID } from 'node:crypto';
+import { createNetworkContext } from '../src/network-context.mjs';
+import { configuredProxy } from '../src/network-settings.mjs';
 import { tracedIpcHandler } from '../src/desktop/stall-operations.mjs';
 import { createStallMonitor } from '../src/desktop/stall-monitor.mjs';
 import { createTaskConversation } from '../src/task-conversation.mjs';
@@ -11,7 +14,7 @@ import { createAppearance, appearanceBackground, registerAppearanceIpc } from '.
 import { createSoftwareCapabilities } from '../src/workbench/software-capabilities.mjs';
 import { createProjectWorkbench } from '../src/workbench/coordinator.mjs';
 import { createWorkbenchAgentBridge } from '../src/workbench/agent-bridge.mjs';
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme, powerMonitor, session, shell, utilityProcess, WebContentsView } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, net, powerMonitor, session, shell, utilityProcess, WebContentsView } from "electron";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { readFile, stat, writeFile } from "node:fs/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -24,7 +27,6 @@ import { createAutomationCoordinator } from "../src/automation-coordinator.mjs";
 import { createCodexExecutableResolver } from "../src/codex-executable-resolver.mjs";
 import { activeCodexOwnersFromStore, codexProbeFromSetupSnapshot, createCodexSetupManager, runControlledProcess } from "../src/codex-setup-manager.mjs";
 import {
-  buildCodexSetupNetworkEnv,
   createCodexUpdateChecker,
   inspectCodexOwnerCapabilities,
   resolveCodexInstallationOwners
@@ -77,6 +79,7 @@ if (rendererLoadSmoke && rendererSmokeUserData) {
 let mainWindow;
 let appearance;
 let runManager;
+let networkContext;
 let automationCoordinator;
 let chatCoordinator;
 let chatNative;
@@ -135,7 +138,30 @@ app.whenReady().then(async () => {
   });
   // Warm legacy ownership metadata off the main thread before a history click.
   void runManager.warmConversationIndex().catch(() => {});
+  networkContext = createNetworkContext({
+    getSettings: () => runManager.getInternalSettings(), applicationSession: session.defaultSession,
+    requestFactory: options => net.request(options),
+    makeTestSession: () => session.fromPartition(`proxy-test-${randomUUID()}`)
+  });
+  try { await networkContext.applyApplication(); }
+  catch { console.error('应用代理配置未应用，请在网络与代理设置中修复。'); }
+  void networkContext.status().catch(() => {});
+  powerMonitor.on('resume', () => networkContext.invalidate());
+  app.on('login', async (event, webContents, _details, authInfo, callback) => {
+    if (!authInfo.isProxy) return;
+    event.preventDefault();
+    try {
+      // Only the application session can use application proxy credentials.
+      if (webContents && webContents.session !== session.defaultSession) return callback();
+      const config = configuredProxy(await runManager.getInternalSettings(), 'application');
+      if (config.mode !== 'manual') return callback();
+      const url = new URL(config.manual_url);
+      if (url.hostname !== authInfo.host || Number(url.port || (url.protocol === 'https:' ? 443 : 80)) !== authInfo.port) return callback();
+      callback(decodeURIComponent(url.username), decodeURIComponent(url.password));
+    } catch { callback(); }
+  });
   workshopService = createWorkshopTaskSource({
+    fetchImpl: (url, init) => networkContext.fetch(url, init),
     readSettings: () => runManager.getTaskSourceSettings(),
     saveSettings: (settings) => runManager.replaceTaskSourceSettings(settings)
   });
@@ -175,28 +201,16 @@ app.whenReady().then(async () => {
     getProjectRoots: async () => (await runManager.readDesktopStore()).projects.map(project => project.path)
   });
   sceneSkillManager.onEvent(snapshot => { if (!mainWindow?.isDestroyed()) mainWindow?.webContents.send('arckit:engineering-event', snapshot); });
-  const codexNetworkSession = session.fromPartition("persist:arcorbit-codex-setup");
-  let codexProxyAuthority = "";
-  const getCodexNetworkContext = async () => {
-    const settings = await runManager.getSettings();
-    const proxy = settings.codex_proxy || {};
-    const authority = proxy.enabled ? String(proxy.url || "").trim() : "direct";
-    if (authority !== codexProxyAuthority) {
-      await codexNetworkSession.setProxy(authority === "direct"
-        ? { mode: "direct" }
-        : { mode: "fixed_servers", proxyRules: authority });
-      codexProxyAuthority = authority;
-    }
-    return {
-      env: buildCodexSetupNetworkEnv(process.env, proxy),
-      fetchImpl: (url, init) => codexNetworkSession.fetch(url, init)
-    };
-  };
+  const getApplicationNetworkContext = async () => ({
+    env: await networkContext.environment(process.env, 'application'),
+    fetchImpl: (url, init) => networkContext.fetch(url, init)
+  });
   codexSetupManager = createCodexSetupManager({
     probeExecutable: (input) => codexExecutableResolver.probe(input),
     preferStandalone: () => codexExecutableResolver.preferStandalone(),
     activeOwners: async () => activeCodexOwnersFromStore(await runManager.readDesktopStore()),
-    getNetworkContext: getCodexNetworkContext,
+    getNetworkContext: getApplicationNetworkContext,
+    getAgentNetworkContext: async () => ({ env: await networkContext.environment(process.env, 'codex') }),
     ownerResolver: (installations, context) => resolveCodexInstallationOwners({ installations, ...context }),
     capabilityInspector: (context) => inspectCodexOwnerCapabilities(context),
     updateChecker: createCodexUpdateChecker({ processRunner: runControlledProcess }),
@@ -234,10 +248,12 @@ app.whenReady().then(async () => {
       return skillProvisioningManager.assertReady(projectRoot);
     },
     cliLauncher: createInteractiveCodexCliLauncher({
-      getCodexExecutable: () => codexExecutableResolver.getResolved()
+      getCodexExecutable: () => codexExecutableResolver.getResolved(),
+      getEnvironment: () => networkContext.environment(process.env, 'codex')
     })
   });
   workshopRealtimeAdapter = createWorkshopRealtimeAdapter({
+    getSocketOptions: async () => ({ agent: networkContext.websocketAgent }),
     taskSource: workshopService,
     readProjectState: (projectId) => workSyncCoordinator.getRealtimeProjectState(projectId),
     writeProjectState: (projectId, update) => workSyncCoordinator.updateRealtimeProjectState(projectId, update),
@@ -309,7 +325,7 @@ app.whenReady().then(async () => {
       const id = settings.user_id || claims.user_id || claims.sub || settings.username;
       return id ? `${settings.base_url}:${id}` : "";
     },
-    getSettings: () => runManager.getSettings(),
+    getSettings: () => runManager.getInternalSettings(),
     getCodexExecutable: () => codexExecutableResolver.getResolved(),
     assertCodexReady: () => codexSetupManager.assertReady(),
     spawnHost: () => utilityProcess.fork(join(runtimeRoot, "src/release/process-host.mjs"), [], { serviceName: "ArcOrbit Terminal", stdio: "pipe" }),
@@ -340,7 +356,7 @@ app.whenReady().then(async () => {
       return id ? `${settings.base_url}:${id}` : "";
     },
     executePlatform: (action, input) => platformCoordinator.executeAction(action, input),
-    getSettings: () => runManager.getSettings(),
+    getSettings: () => runManager.getInternalSettings(),
     getCodexExecutable: () => codexExecutableResolver.getResolved(),
     assertCodexReady: () => codexSetupManager.assertReady(),
     bindWorkspace: async (remoteId, path) => {
@@ -723,7 +739,16 @@ function registerIpc() {
   });
   handle("arckit:get-settings", async () => runManager.getSettings());
   handle("arckit:list-codex-models", async () => runManager.listCodexModels());
-  handle("arckit:update-settings", async (_event, input) => runManager.updateSettings(input));
+  handle("arckit:update-settings", async (_event, input) => {
+    const result = await networkContext.saveSettings(input, () => runManager.updateSettings(input));
+    if (input.network?.application || input.codex_proxy) {
+      await networkContext.applyApplication();
+      await workshopRealtimeAdapter?.reconnectAll();
+    }
+    return result;
+  });
+  handle('arckit:network-status', async (_event, input) => networkContext.status({ refresh: input?.refresh === true }));
+  handle('arckit:network-test', async (_event, input) => networkContext.test(input?.consumer));
   handle("arckit:product-feedback-status", async () => productFeedbackService.getStatus());
   handle("arckit:product-feedback-open", async (_event, mode) => productFeedbackService.open(mode));
   handle("arckit:product-feedback-refresh-unread", async () => productFeedbackService.refreshUnread());
@@ -976,7 +1001,7 @@ async function loadImageResource(input = {}) {
   } else {
     throw new TypeError("图片资源来源无效。");
   }
-  const response = await fetch(url);
+  const response = await networkContext.fetch(url);
   validateUrl(response.url);
   const declaredType = String(response.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
   const fileName = String(input.file_name || input.object_key || "image").split(/[\\/]/).pop() || "image";

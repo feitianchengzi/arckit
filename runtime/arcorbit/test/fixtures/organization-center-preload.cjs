@@ -266,7 +266,7 @@ contextBridge.exposeInMainWorld("arckitDesktop", {
   chatSnapshot: testChatSnapshot,
   createChat: async (input = {}) => {
     calls.push(["createChat", input]);
-    if (process.env.ARCORBIT_CHAT_FILES_FIXTURE === '1') {fileNavigationDrafts.set(input.session_id || '',input.text || '');return testChatSnapshotValue();}
+    if (process.env.ARCORBIT_CHAT_FILES_FIXTURE === '1') {fileNavigationDrafts.set(input.session_id || '',input.text || '');selectedChatSessionId=input.session_id||'';return testChatSnapshotValue();}
     if (process.env.ARCORBIT_CHAT_SWITCH_STORAGE_FIXTURE === "1") return ipcRenderer.invoke("test:chat-switch-draft", input);
     if (process.env.ARCORBIT_CHAT_DRAFT_STORAGE_FIXTURE === "1") return ipcRenderer.invoke("test:chat-draft-save", input);
     return codexSettingsFixture ? testChatSnapshotValue("") : {};

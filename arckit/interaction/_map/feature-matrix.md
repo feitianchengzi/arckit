@@ -40,3 +40,7 @@ Release 本地交付工作台：产品源为 arckit/spec/agentic-software-develo
 Chat Git：项目名称与紧凑 Git 符号计数组保持单行，空间不足时优先省略项目名称；摘要 → 同页右栏概览 → 文件／提交只读差异 → 返回会话列表。正式规则见 `../chat-workspace/interaction.md`，不导航 Release、不切换当前会话。原型验证与生产验收分开记录。
 
 设置局部操作：分类导航保留草稿；Chat、Automation、权限、任务源、代理各自保存，显式同步独立。权威策略见 `../chat-workspace/interaction.md`。
+
+- 网络与代理：chat-workspace/interaction.md 与 unified/suite-settings.js 定义应用和 Codex 独立三态配置、草稿保留、保存/刷新/测试及 PAC 失败反馈；规格见 spec/arcorbit-distribution.md，技术边界见 tech/arcorbit/installer-supply-chain.md。
+
+- Chat Git 工作区：`chat-workspace/git-workspace/default.html` → `chat-workspace/interaction.md`；采纳 Git 右栏、中央 Diff 与临时／保留 Tab，已有 Chat 从左栏选择。

@@ -1,3 +1,4 @@
+import { mergeNetworkSettings, normalizeNetworkSettings, proxyEnvironment } from './network-settings.mjs';
 import { createRunInputQueue, readRunInputs } from './run-input-queue.mjs';
 import { createRunArchiveIndex } from './desktop/run-archive-index.mjs';
 import { acquireTaskTurn } from './workbench/task-turn-lock.mjs';
@@ -495,6 +496,8 @@ export function createDesktopRunManager({
     return entry;
   }
 
+  async function getInternalSettings() { return queryControlStore(state => structuredClone(state.settings)); }
+
   async function getSettings() {
     return queryControlStore(state => publicSettings(state.settings));
   }
@@ -505,7 +508,7 @@ export function createDesktopRunManager({
       const executable = normalizeCodexExecutable(getCodexExecutable());
       return await queryModelCatalog({
         command: executable.command, cwd: runtimeCwd,
-        env: buildRuntimeEnv(prependRuntimePath({ ...process.env }, executable.pathEntries), settings)
+        env: await buildRuntimeEnv(prependRuntimePath({ ...process.env }, executable.pathEntries), settings)
       });
     } catch {
       return { status: "unavailable", models: [], message: "暂时无法获取 Codex 清单，可手动输入 Model 和 Level，或稍后重试。" };
@@ -575,10 +578,8 @@ export function createDesktopRunManager({
           chat: { ...store.settings?.codex?.chat, ...input.codex?.chat },
           automation: { ...store.settings?.codex?.automation, ...input.codex?.automation }
         },
-        codex_proxy: {
-          ...store.settings?.codex_proxy,
-          ...input.codex_proxy
-        },
+        network: input.network ? mergeNetworkSettings(store.settings, input.network)
+          : input.codex_proxy ? normalizeNetworkSettings({ codex_proxy: input.codex_proxy }) : normalizeNetworkSettings(store.settings),
         task_source: taskSource
       });
       store.settings = nextSettings;
@@ -724,6 +725,7 @@ export function createDesktopRunManager({
 
   async function startRunUnlocked(input) {
     const store = await readStore();
+    const agentNetworkEnv = await buildRuntimeEnv({ ...process.env }, store.settings);
     const project = store.projects.find((item) => item.id === input.projectId);
     if (!project) {
       throw new Error("Select a project before starting a run.");
@@ -777,8 +779,7 @@ export function createDesktopRunManager({
       thread_binding_file: threadBindingFile,
       operator: "desktop",
       adapter: input.dryRun ? "dry-run" : input.adapter || "codex-app-server",
-      codex_proxy_enabled: Boolean(store.settings?.codex_proxy?.enabled),
-      codex_proxy_url: store.settings?.codex_proxy?.enabled ? store.settings?.codex_proxy?.url || "" : "",
+      agent_proxy_mode: normalizeNetworkSettings(store.settings).agents.codex.mode,
       max_agent_repair_attempts: nonNegativeInteger(input.maxAgentRepairAttempts, 2),
       runtime_context: normalizeRuntimeContext(input.runtimeContext),
       scene_skill_binding_file: sceneSkillBindingFile,
@@ -857,12 +858,12 @@ export function createDesktopRunManager({
       cwd: runtimeCwd,
       stdio: ["pipe", "pipe", "pipe"],
       detached: process.platform !== "win32",
-      env: buildRuntimeEnv(prependRuntimePath({
-        ...process.env,
-        ...taskAgentEnv,
+      env: prependRuntimePath({
+        ...agentNetworkEnv,
+        ...proxyEnvironment(taskAgentEnv, { proxies: {} }),
         FORCE_COLOR: "0",
         ARCORBIT_EXECUTION_CONTROL_FILE: run.execution_control_file
-      }, codexExecutable?.pathEntries), store.settings)
+      }, codexExecutable?.pathEntries)
     });
 
     const activeRun = {
@@ -1388,6 +1389,7 @@ export function createDesktopRunManager({
     listMessages,
     addMessage,
     getSettings,
+    getInternalSettings,
     listCodexModels,
     getTaskSourceSettings,
     replaceTaskSourceSettings,

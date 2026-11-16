@@ -1,3 +1,5 @@
+import { resolveProcessProxy } from './network-context.mjs';
+import { proxyEnvironment } from './network-settings.mjs';
 import { normalizeChatContext } from './chat-context.mjs';
 import {
   normalizeCodexExecutionSettings,
@@ -8,7 +10,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { resolve } from "node:path";
 import { createCodexAppServerAdapter } from "../adapters/codex-app-server-adapter.mjs";
-import { buildRuntimeEnv, deleteProjectSession, findSessionById } from "./desktop/desktop-store.mjs";
+import { deleteProjectSession, findSessionById } from "./desktop/desktop-store.mjs";
 
 const ACTIVE_STATUSES = new Set(["starting", "running", "waiting_approval", "interrupting"]);
 
@@ -337,8 +339,8 @@ export function createChatCoordinator({
       const located = findSessionById(store, sessionId);
       if (!located || !accepts(located.session)) throw new Error("Chat session disappeared before the turn started.");
       const executable = normalizeExecutable(getCodexExecutable());
-      const settings = await runManager.getSettings();
-      const env = prependPath(buildRuntimeEnv({ ...process.env }, settings), executable.pathEntries);
+      const settings = await (runManager.getInternalSettings?.() || runManager.getSettings());
+      const env = prependPath({ ...process.env }, executable.pathEntries);
       const codexSettings = normalizeCodexExecutionSettings(
         configuration,
         normalizeCodexSettings(settings.codex).chat
@@ -348,15 +350,17 @@ export function createChatCoordinator({
       if (owner.skillFingerprint && owner.skillFingerprint !== skillFingerprint) {
         await owner.adapter.close();
         owner.adapter = createAdapter();
+        owner.processProxy = null;
       }
       owner.skillFingerprint = skillFingerprint;
       if (context.options?.commandEnvironment || context.options?.extraEnvironment) {
-        const signature=createHash('sha256').update(JSON.stringify([executable.command,Object.entries({...context.options.commandEnvironment,...context.options.extraEnvironment}).sort(([a],[b])=>a.localeCompare(b))])).digest('hex');
+        const signature=createHash('sha256').update(JSON.stringify([executable.command,Object.entries(proxyEnvironment({...context.options.commandEnvironment,...context.options.extraEnvironment}, {proxies:{}})).sort(([a],[b])=>a.localeCompare(b))])).digest('hex');
         if(owner.commandEnvironmentSignature && owner.commandEnvironmentSignature!==signature){
-          await owner.adapter.close();owner.adapter=createAdapter();
+          await owner.adapter.close();owner.adapter=createAdapter();owner.processProxy=null;
         }
         owner.commandEnvironmentSignature=signature;
       }
+      owner.processProxy ||= await resolveProcessProxy(settings);
       const options = {
         ...context.options,
         model: codexSettings.model,
@@ -367,7 +371,11 @@ export function createChatCoordinator({
         approvalPolicy: "on-request",
         yoloMode: configuration.yoloMode,
         codexBin: executable.command,
-        env: { ...(context.options?.commandEnvironment || env), ...(context.options?.extraEnvironment || {}) },
+        env: proxyEnvironment({ ...(context.options?.commandEnvironment || env), ...(context.options?.extraEnvironment || {}) }, owner.processProxy),
+        resolveProcessEnvironment: async () => proxyEnvironment(
+          { ...(context.options?.commandEnvironment || env), ...(context.options?.extraEnvironment || {}) },
+          await resolveProcessProxy(await (runManager.getInternalSettings?.() || runManager.getSettings()))
+        ),
         approvalProvider: (request) => requestApproval(sessionId, request),
         onThreadBound: async (binding) => { await context.options?.onThreadBound?.(binding); await bindThread(sessionId, binding); }
       };

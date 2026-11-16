@@ -1,0 +1,52 @@
+import {app,BrowserWindow,ipcMain} from 'electron';
+import assert from 'node:assert/strict';
+import {mkdtemp,mkdir,writeFile,readFile,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join,dirname} from 'node:path';
+import {fileURLToPath,pathToFileURL} from 'node:url';
+import {execFileSync} from 'node:child_process';
+import {createChatGit} from '../../src/chat-git.mjs';
+import {createChatFiles} from '../../src/chat-files.mjs';
+const base=await mkdtemp(join(tmpdir(),'arcorbit-git-ui-'));
+const output=process.env.ARCORBIT_TEST_OUTPUT||await mkdtemp(join(tmpdir(),'arcorbit-git-evidence-'));await mkdir(output,{recursive:true});
+app.setPath('userData',join(base,'user'));app.disableHardwareAcceleration();
+app.whenReady().then(async()=>{let win,gitService,files;
+try {
+ const root=join(base,'repo');await mkdir(root);const git=(...a)=>execFileSync('git',a,{cwd:root,encoding:'utf8'});
+ git('init','-b','main');git('config','user.name','Test');git('config','user.email','test@example.invalid');await writeFile(join(root,'app.js'),'const value = 1;\n');git('add','.');git('-c','commit.gpgsign=false','commit','-m','base');await writeFile(join(root,'app.js'),'const value = 2;\n');
+ const store={projects:[{id:'p',name:'ArcOrbit',path:root}],sessions:{p:[{id:'a',project_id:'p',kind:'chat'}]}};const options={runManager:{readDesktopStore:async()=>store},getAccountScope:async()=>'fixture',authorizeSession:async()=>true};
+ gitService=createChatGit(options);files=createChatFiles({...options,trashItem:async()=>{},revealItem:async()=>{}});
+ ipcMain.handle('arckit:chat-git',(_e,action,input)=>gitService.command(action,input));ipcMain.handle('arckit:chat-files',(_e,action,input)=>files.command(action,input));
+ ipcMain.on('arckit:appearance-initial',e=>{e.returnValue={preference:'light',resolved:'light',revision:0};});
+ const renderer=dirname(fileURLToPath(new URL('../../desktop/renderer/index.html',import.meta.url)));const original=await readFile(join(renderer,'index.html'),'utf8');
+ const css=[...original.matchAll(/<link rel="stylesheet"[^>]+>/g)].map(x=>x[0]).join('\n');const chat=original.slice(original.indexOf('<section id="chatView"'),original.indexOf('<section id="productView"')).replace('class="app-view"','class="app-view is-active"');
+ await writeFile(join(base,'ui.html'),`<!doctype html><html data-theme="light"><head><base href="${pathToFileURL(renderer+'/').href}">${css}</head><body class="chat-active chat-details-open" style="display:block;height:100vh;overflow:hidden">${chat}</body></html>`);
+ win=new BrowserWindow({show:false,width:1440,height:900,webPreferences:{preload:fileURLToPath(new URL('../../desktop/preload.cjs',import.meta.url)),contextIsolation:true,sandbox:false}});
+ const errors=[];win.webContents.on('console-message',(_e,level,message)=>{if(level>=3&&!message.includes('Content Security Policy'))errors.push(message);});
+ const run=s=>win.webContents.executeJavaScript(s,true),wait=async s=>{for(let i=0;i<150;i++){if(await run(s))return;await new Promise(r=>setTimeout(r,100));}throw Error('timeout '+s);};
+ const click=async selector=>{await run(`document.querySelector(${JSON.stringify(selector)}).click()`);};
+ await win.loadFile(join(base,'ui.html'));
+ await run(`(async()=>{
+ const {createChatFilesSurface}=await import('./chat-files-surface.mjs');const {createChatGitSurface}=await import('./chat-git-surface.mjs');
+ const state={owner:{project_id:'p',session_id:'a'},draft:'draft a',native_context:{refs:[]},configuration:{}};const saved=new Map();
+ const coordinator={getState:()=>state,flushDraft:async()=>saved.set(state.owner.session_id,structuredClone(state)),setDraft:v=>state.draft=v,setNativeContext:v=>state.native_context=v,async newDraft(project){Object.assign(state,{owner:{project_id:project,session_id:''},draft:'',native_context:{refs:[]}})},async selectSession(id){saved.set(state.owner.session_id,structuredClone(state));Object.assign(state,saved.get(id)||{owner:{project_id:'p',session_id:id},draft:'',native_context:{refs:[]}})}};
+ const [observed]=await arckitDesktop.chatGit('observe',{project_ids:['p']});const states={get:()=>observed};
+ globalThis.fixture={state,coordinator};
+ const surface=createChatFilesSurface({api:arckitDesktop,coordinator,getOwner:()=>state.owner,getChatTitle:()=>state.owner.session_id||'New Chat',isVisible:()=>true,getPanel:()=> 'git',setPanel(){},closeList(){},openList(){},notify:text=>{throw Error(text)}});fixture.files=surface;
+ const panel=createChatGitSurface({api:arckitDesktop,states,host:document.getElementById('chatGitPanel'),getProjects:()=>[{id:'p',name:'ArcOrbit'}],getPanel:()=> 'git',setPanel(){document.getElementById('chatDetailsPanel').classList.add('is-git');document.getElementById('chatTaskInspector').hidden=true;},getProjectId:()=> 'p',openDocument:doc=>surface.openDocument(doc),refreshDocument:()=>surface.refreshDocument(),newChat:async()=>{await surface.chats.newPage('p',{});surface.showChat()},addReference:ref=>surface.addGitReference(ref)});fixture.git=panel;surface.sync();panel.open('p');
+ })()`);
+ await wait(`!!document.querySelector('[data-git-action="file"]')`);
+ await click('[data-git-action="file"]');await wait(`!!document.querySelector('.git-code-line.addition')`);
+ assert.equal(await run(`document.querySelector('.chat-main').classList.contains('has-chat-file')`),true);
+ await click('[data-git-doc="layout"]');await wait(`!!document.querySelector('.git-split-row')`);
+ await click('[data-git-doc="reference"]');await wait(`fixture.state.native_context.refs.length===1`);assert.equal(await run(`fixture.state.draft`),'draft a');assert.equal(await run(`fixture.files.fileActive()`),false);
+ await click('[data-chat-file="chat-retain"]');await click('[data-git-action="new-chat"]');await wait(`fixture.files.chats.list().length===2`);
+ await click('[data-git-action="file"]');await wait(`fixture.files.fileActive()`);await click('[data-git-doc="reference"]');await wait(`!!document.querySelector('dialog[open] select')`);
+ await run(`document.querySelector('dialog[open] select').selectedIndex=0;document.querySelector('dialog[open] form').requestSubmit()`);
+ await wait(`!document.querySelector('dialog[open]')`);assert.equal(await run(`fixture.state.owner.session_id`),'a');assert.equal(await run(`fixture.state.native_context.refs.length`),1);
+ await click('[data-git-action="file"]');await wait(`fixture.files.fileActive()`);await click('[data-git-doc="stage"]');await wait(`!!document.querySelector('.git-stale')`);assert.match(git('diff','--cached'),/value = 2/);
+ await writeFile(join(output,'git-workspace.png'),(await win.webContents.capturePage()).toPNG());
+ assert.deepEqual(errors,[]);console.log(JSON.stringify({ok:true,checks:['real diff tab','split diff','active chat reference preserves draft','retained chat/new preview','file page target choice','deduplication','real staging and stale snapshot'],output}));
+} catch(e){console.error(e);process.exitCode=1;} finally {gitService?.close();files?.close();win?.destroy();await rm(base,{recursive:true,force:true});app.exit(process.exitCode||0);}
+
+});

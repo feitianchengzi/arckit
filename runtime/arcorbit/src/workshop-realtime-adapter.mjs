@@ -11,6 +11,7 @@ const REALTIME_MODE_LEGACY = "legacy";
 export function createWorkshopRealtimeAdapter({
   taskSource,
   WebSocketImpl = WebSocket,
+  getSocketOptions = async () => ({}),
   readProjectState = async () => ({}),
   writeProjectState = async () => {},
   onInvalidate = async () => {},
@@ -99,7 +100,9 @@ export function createWorkshopRealtimeAdapter({
     emit(connection.projectId, connection.attempt ? "reconnecting" : "connecting", { mode: connection.mode, error: "" });
     const config = await taskSource.realtimeConnection(connection.projectId);
     if (stopped || connection.manual || generation !== connection.generation) return;
-    const socket = new WebSocketImpl(config.url, config.protocols, { headers: config.headers });
+    const socketOptions = await getSocketOptions(config.url);
+    if (stopped || connection.manual || generation !== connection.generation) return;
+    const socket = new WebSocketImpl(config.url, config.protocols, { ...socketOptions, headers: config.headers });
     connection.socket = socket;
     scheduleCredentialReconnect(connection, config.accessTokenExpiresAt, generation);
 

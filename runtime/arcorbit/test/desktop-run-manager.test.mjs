@@ -625,3 +625,20 @@ test('unified task history keeps old run archives, input receipts and a single t
   assert.equal((await manager.taskConversationHistory({...session,id:'other',project_id:'OTHER'})).length,0);
  }finally{children.forEach(c=>c.kill());await rm(dataDir,{recursive:true,force:true});}
 });
+
+test('network settings save independently and secret addresses stay internal', async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'arcorbit-network-settings-'));
+  const manager = createDesktopRunManager({ runtimeRoot: dataDir, dataDir });
+  try {
+    await manager.updateSettings({ network: { agents: { codex: { mode: 'manual', manual_url: 'http://user:secret@localhost:7890' } } } });
+    await manager.updateSettings({ network: { application: { mode: 'direct' } } });
+    const visible = await manager.getSettings();
+    assert.equal(visible.network.agents.codex.manual_url_configured, true);
+    assert.equal(JSON.stringify(visible).includes('secret'), false);
+    assert.equal((await manager.getInternalSettings()).network.agents.codex.manual_url, 'http://user:secret@localhost:7890');
+    await assert.rejects(manager.updateSettings({ network: { agents: { codex: { mode: 'manual', manual_url: 'bad address' } } } }));
+    assert.equal((await manager.getInternalSettings()).network.agents.codex.manual_url, 'http://user:secret@localhost:7890');
+    const reopened = createDesktopRunManager({ runtimeRoot: dataDir, dataDir });
+    assert.equal((await reopened.getSettings()).network.application.mode, 'direct');
+  } finally { await rm(dataDir, { recursive: true, force: true }); }
+});

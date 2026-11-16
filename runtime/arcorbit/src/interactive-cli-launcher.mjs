@@ -1,3 +1,7 @@
+import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { PROXY_ENV_KEYS } from './network-settings.mjs';
 import { spawn } from "node:child_process";
 import { taskDisplayTitle } from "./task-display-title.mjs";
 
@@ -21,7 +25,7 @@ export function buildCodexCliHandoffPrompt({ caseId = "", taskTitle = "", taskIn
   ].filter((line, index, lines) => line || (index > 0 && lines[index - 1])).join("\n");
 }
 
-export function buildInteractiveCodexLaunchSpec({ projectPath, threadId, prompt, yoloMode, codexExecutable = { command: "codex", pathEntries: [] }, platform = process.platform, env = process.env } = {}) {
+export function buildInteractiveCodexLaunchSpec({ projectPath, threadId, prompt, yoloMode, codexExecutable = { command: "codex", pathEntries: [] }, platform = process.platform, env = process.env, proxyScript = '' } = {}) {
   const root = String(projectPath || "").trim();
   const initialPrompt = String(prompt || "").trim();
   if (!root) throw new Error("A local project path is required to launch Codex CLI.");
@@ -32,7 +36,8 @@ export function buildInteractiveCodexLaunchSpec({ projectPath, threadId, prompt,
   const permissionArgs = yoloMode === true ? ["--dangerously-bypass-approvals-and-sandbox"]
     : yoloMode === false ? ["--ask-for-approval", "on-request", "--sandbox", "workspace-write"] : [];
   const executable = normalizeCodexExecutable(codexExecutable);
-  const posixCommand = buildPosixCodexCommand({ executable, root, persistedThreadId, initialPrompt, permissionArgs });
+  const rawCommand = buildPosixCodexCommand({ executable, root, persistedThreadId, initialPrompt, permissionArgs });
+  const posixCommand = proxyScript ? `/bin/sh ${quotePosix(proxyScript)} /bin/sh -c ${quotePosix(rawCommand)}` : rawCommand;
 
   if (platform === "darwin") {
     return {
@@ -57,7 +62,7 @@ export function buildInteractiveCodexLaunchSpec({ projectPath, threadId, prompt,
     return {
       command: "powershell.exe",
       args: ["-NoProfile", "-Command", script, root, persistedThreadId, initialPrompt, executable.command],
-      options: { detached: true, stdio: "ignore", windowsHide: false }
+      options: { detached: true, stdio: "ignore", windowsHide: false, env }
     };
   }
 
@@ -72,14 +77,29 @@ export function createInteractiveCodexCliLauncher({
   platform = process.platform,
   env = process.env,
   getCodexExecutable = () => ({ command: "codex", pathEntries: [] }),
-  spawnProcess = spawn
+  spawnProcess = spawn,
+  getEnvironment = null
 } = {}) {
   return {
     async launch(input) {
-      const spec = buildInteractiveCodexLaunchSpec({ ...input, codexExecutable: getCodexExecutable(), platform, env });
-      const child = spawnProcess(spec.command, spec.args, spec.options);
-      if (spec.wait_for_exit) await waitForSuccessfulExit(child, spec.command);
-      else await waitForSpawn(child);
+      const launchEnv = getEnvironment ? await getEnvironment() : env;
+      let proxyScript = '', directory = '';
+      if (getEnvironment && platform !== 'win32') {
+        directory = await mkdtemp(join(tmpdir(), 'arcorbit-terminal-'));
+        proxyScript = join(directory, 'launch.sh');
+        const lines = ['#!/bin/sh', `rm -f ${quotePosix(proxyScript)}`, `rmdir ${quotePosix(directory)}`,
+          ...PROXY_ENV_KEYS.map(key => Object.hasOwn(launchEnv, key) ? `export ${key}=${quotePosix(launchEnv[key])}` : `unset ${key}`), 'exec "$@"'];
+        await writeFile(proxyScript, lines.join('\n'), { mode: 0o600 });
+      }
+      const spec = buildInteractiveCodexLaunchSpec({ ...input, codexExecutable: getCodexExecutable(), platform, env: launchEnv, proxyScript });
+      let child;
+      try {
+        child = spawnProcess(spec.command, spec.args, spec.options);
+        if (spec.wait_for_exit) await waitForSuccessfulExit(child, spec.command);
+        else await waitForSpawn(child);
+      } catch (error) { if (directory) await rm(directory, { recursive: true, force: true }); throw error; }
+      // If a terminal never starts its command, expire the private one-shot script.
+      if (directory) { const timer = setTimeout(() => void rm(directory, { recursive: true, force: true }), 60_000); timer.unref?.(); }
       child.unref?.();
       return { launched: true, pid: child.pid || null, command: spec.command };
     }

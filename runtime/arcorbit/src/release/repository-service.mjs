@@ -81,7 +81,7 @@ export function createRepositoryService() {
       case 'commit':if(typeof input.message!=='string'||!input.message.trim()||input.message.length>20000)throw new Error('请填写提交说明。');return ['commit',...(input.amend?['--amend']:[]),'-m',input.message];
       case 'fetch':return ['fetch',ref(input.remote||'origin')];
       case 'pull':return ['pull','--ff-only'];
-      case 'push':return ['push',...(input.force?['--force-with-lease']:[]),...(input.remote?[ref(input.remote)]:[]),...(input.ref?[ref(input.ref)]:[])];
+      case 'push':return ['push',...(input.setUpstream?['--set-upstream']:[]),...(input.force?['--force-with-lease']:[]),...(input.remote?[ref(input.remote)]:[]),...(input.ref?[ref(input.ref)]:[])];
       case 'switch':return ['switch',ref(input.ref)];
       case 'branch':return ['switch','-c',ref(input.ref)];
       case 'delete-branch':return ['branch','-d',ref(input.ref)];
@@ -104,23 +104,25 @@ export function createRepositoryService() {
     confirmations.set(token,{root:snapshotValue.root,action,input:JSON.stringify(input),revision:snapshotValue.revision,head:snapshotValue.head,expires:Date.now()+120000});
     return {token,command:['git',...args],root:snapshotValue.root,branch:snapshotValue.branch,head:snapshotValue.head,revision:snapshotValue.revision};
   }
-  async function execute(root,action,input={}) {
+  async function execute(root,action,input={},assertCurrent=async()=>{}) {
     const repo=await identity(root);
     return serial(repo.common,async()=>{
+      await assertCurrent();
       const current=await snapshot(repo.root);
       if(input.revision && input.revision!==current.revision)throw new Error('Git 状态已变化，请刷新后重试。');
       if(['push','discard','reset','delete-branch','delete-tag'].includes(action)||input.amend){const confirmation=confirmations.get(input.token);confirmations.delete(input.token);const {token,...rest}=input;if(!confirmation||confirmation.expires<Date.now()||confirmation.root!==repo.root||confirmation.action!==action||confirmation.input!==JSON.stringify(rest)||confirmation.revision!==current.revision||confirmation.head!==current.head)throw new Error('请先确认当前仓库和精确操作。');}
+      await assertCurrent();
       let output;
       try {
         if(action==='patch'){
           if(!input.revision||typeof input.patch!=='string'||Buffer.byteLength(input.patch)>MAX)throw new Error('需要当前基线和有效补丁。');
           const {execFile}=await import('node:child_process');
           const runPatch=check=>new Promise((res,rej)=>{const p=execFile('git',['apply','--cached',...(input.reverse?['--reverse']:[]),...(check?['--check']:[]),'-'],{cwd:repo.root,maxBuffer:MAX,timeout:30000},(e,out,err)=>e?rej(new Error(err||e.message)):res(out));p.stdin.end(input.patch);});
-          await runPatch(true);output=await runPatch(false);
+          await runPatch(true);await assertCurrent();output=await runPatch(false);
         }else output=await raw(repo.root,argsFor(action,input));
         return {ok:true,output,snapshot:await snapshot(repo.root)};
       }catch(error){return {ok:false,error:error.message,snapshot:await snapshot(repo.root)};}
     });
   }
-  return {summary,fetchSummary,snapshot,async diff(root,input={}){const baseline=await snapshot(root);return {...await readDiff(root,input),revision:baseline.revision};},prepare,execute,identity,async history(root,name){const repo=await identity(root);return (await client(repo.root).log(['-60','--follow','--',pathArg(name)])).all;}};
+  return {summary,fetchSummary,snapshot,async diff(root,input={}){const baseline=await snapshot(root);const data=await readDiff(root,input);const after=await snapshot(root);if(baseline.revision!==after.revision)throw new Error('读取差异时仓库发生变化，请重试。');return {...data,revision:baseline.revision};},prepare,execute,identity,async history(root,name){const repo=await identity(root);return (await client(repo.root).log(['-60','--follow','--',pathArg(name)])).all;}};
 }

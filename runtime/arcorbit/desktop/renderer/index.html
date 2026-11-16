@@ -196,7 +196,7 @@
                 <button id="newChatButton" class="primary-button" type="button">新对话</button>
               </aside>
               <aside id="chatDetailsPanel" class="chat-sidebar chat-details" aria-label="会话详情与文件"><div id="chatDetailsResize" class="chat-sidebar-resize" role="separator" tabindex="0" aria-label="调整详情面板宽度" aria-orientation="vertical"></div>
-                <div class="chat-sidebar-head"><div class="chat-sidebar-tabs"><button id="chatSidebarTask" class="text-button" type="button">待办详情</button><button id="chatSidebarFiles" class="text-button" type="button">文件</button></div><button id="chatDetailsClose" class="text-button" type="button">收起</button></div>
+                <div class="chat-sidebar-head"><div class="chat-sidebar-tabs"><button id="chatSidebarTask" class="text-button" type="button">待办详情</button><button id="chatSidebarFiles" class="text-button" type="button">文件</button><button id="chatSidebarGit" class="text-button" type="button">Git</button></div><button id="chatDetailsClose" class="text-button" type="button">收起</button></div>
                 <div id="chatTaskIdentity" class="chat-native-identity" hidden></div>
                 <div id="chatTaskInspector" class="workspace-pane-scroll task-inspector chat-task-inspector" aria-label="当前会话待办详情" hidden></div>
                 <section id="chatGitPanel" class="chat-git-panel" aria-label="工作区 Git 详情" hidden></section>
@@ -360,7 +360,20 @@
             <p id="codexCatalogFeedback" class="auth-feedback" role="status" aria-live="polite"></p>
             <div class="settings-actions"><button id="refreshCodexModelsButton" class="secondary-button" type="button">刷新清单</button></div>
             <p id="codexSettingsFeedback" class="auth-feedback" role="status" aria-live="polite"></p>
-</section><section id="settings-network" data-settings-page="network"><h3>网络与代理</h3><label class="toggle-row"><input id="codexProxyEnabled" type="checkbox"><span><strong>使用代理</strong><small>仅注入新启动的 Codex app-server run</small></span></label><label class="field"><span>代理地址</span><input id="codexProxyUrl" type="text" placeholder="http://127.0.0.1:7890"></label><div class="settings-actions"><button id="saveProxySettingsButton" class="primary-button" type="button">保存代理</button></div><p id="proxySettingsFeedback" role="status" aria-live="polite"></p></section>
+</section><section id="settings-network" data-settings-page="network"><h3>网络与代理</h3>
+<p>ArcOrbit 与每种 Agent 独立配置。“跟随系统”直接读取操作系统，不继承其他使用方的选择。</p>
+<fieldset><legend>ArcOrbit</legend><p>应用 API、同步、安装与更新下载。外部浏览器遵循浏览器自身设置。</p>
+<label class="field"><span>代理模式</span><select id="applicationProxyMode"><option value="system">跟随系统（默认）</option><option value="manual">手动代理</option><option value="direct">直连</option></select></label>
+<label class="field"><span>手动代理地址</span><input id="applicationProxyUrl" type="text" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:7890"></label>
+<p id="applicationProxyStatus" role="status" aria-live="polite"></p>
+<div class="settings-actions"><button id="saveApplicationProxyButton" class="primary-button" type="button">保存 ArcOrbit 代理</button><button id="testApplicationProxyButton" class="secondary-button" type="button">测试已保存配置</button></div><p id="applicationProxyFeedback" role="status" aria-live="polite"></p></fieldset>
+<fieldset><legend>Agent · Codex</legend><p>聊天、自动化、模型列表、Codex 登录与终端接管。保存后对新启动的进程生效，现有进程需要重新启动。</p>
+<label class="field"><span>代理模式</span><select id="codexProxyMode"><option value="system">跟随系统（默认）</option><option value="manual">手动代理</option><option value="direct">直连</option></select></label>
+<label class="field"><span>手动代理地址</span><input id="codexProxyUrl" type="text" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:7890"></label>
+<p id="codexProxyStatus" role="status" aria-live="polite"></p>
+<div class="settings-actions"><button id="saveProxySettingsButton" class="primary-button" type="button">保存 Codex 代理</button><button id="testCodexProxyButton" class="secondary-button" type="button">测试已保存配置</button></div><p id="proxySettingsFeedback" role="status" aria-live="polite"></p></fieldset>
+<button id="refreshSystemProxyButton" class="secondary-button" type="button">刷新系统代理</button><p>刷新不会改变配置。PAC 自动分流无法转换为固定 Agent 代理时会明确提示，不会自动退回直连。</p>
+</section>
         </div>
         </div>
       </section>

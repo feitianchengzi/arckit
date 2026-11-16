@@ -1,3 +1,5 @@
+import { normalizeNetworkSettings, publicNetworkSettings } from '../network-settings.mjs';
+import { buildNetworkEnv } from '../network-context.mjs';
 import { beginStallOperation, traceStallOperation } from './stall-operations.mjs';
 import { normalizeChatContext } from '../chat-context.mjs';
 import { normalizeCodexSettings } from "../codex-model-settings.mjs";
@@ -813,10 +815,7 @@ export function normalizeWorkset(value) {
 export function defaultSettings() {
   return {
     codex: normalizeCodexSettings(),
-    codex_proxy: {
-      enabled: false,
-      url: "http://127.0.0.1:7890"
-    },
+    network: normalizeNetworkSettings(),
     task_source: {
       enabled: true,
       base_url: DEFAULT_WORKSHOP_BASE_URL,
@@ -840,18 +839,12 @@ export function defaultSettings() {
 
 export function normalizeSettings(settings = {}) {
   const defaults = defaultSettings();
-  const proxy = settings.codex_proxy && typeof settings.codex_proxy === "object"
-    ? settings.codex_proxy
-    : {};
   const taskSource = settings.task_source && typeof settings.task_source === "object"
     ? settings.task_source
     : {};
   return {
     codex: normalizeCodexSettings(settings.codex),
-    codex_proxy: {
-      enabled: Boolean(proxy.enabled),
-      url: String(proxy.url || defaults.codex_proxy.url).trim() || defaults.codex_proxy.url
-    },
+    network: normalizeNetworkSettings(settings),
     task_source: normalizeTaskSourceSettings({
       ...defaults.task_source,
       ...taskSource,
@@ -867,7 +860,7 @@ export function publicSettings(settings = {}) {
   const exposesDebugHeaders = taskSource.auth_mode === "headers";
   return {
     codex: normalized.codex,
-    codex_proxy: normalized.codex_proxy,
+    network: publicNetworkSettings(normalized.network),
     task_source: {
       enabled: taskSource.enabled,
       base_url: taskSource.base_url,
@@ -1075,18 +1068,8 @@ export function normalizeAcceptanceFeedbackItem(value) {
   };
 }
 
-export function buildRuntimeEnv(baseEnv, settings) {
-  const proxy = normalizeSettings(settings).codex_proxy;
-  if (!proxy.enabled) {
-    return baseEnv;
-  }
-  return {
-    ...baseEnv,
-    HTTP_PROXY: proxy.url,
-    HTTPS_PROXY: proxy.url,
-    http_proxy: proxy.url,
-    https_proxy: proxy.url
-  };
+export function buildRuntimeEnv(baseEnv, settings, consumer = 'codex') {
+  return buildNetworkEnv(baseEnv, settings, consumer);
 }
 
 export function ensureProjectSession(store, projectIdValue) {

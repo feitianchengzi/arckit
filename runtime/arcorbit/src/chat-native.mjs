@@ -126,7 +126,7 @@ export function createChatNative({runManager,workSync,workbench,automation,chat,
   if(context.capability?.kind==='skill'&&!binding.skills.some(s=>s.name===context.capability.id))throw Error('该 Skill 已不可用。');
   let ctx;
   try{ctx=await projectContext(project.id,sessionId)}catch(e){if(nativeContext?.capability?.kind==='native'||nativeContext?.refs?.some(r=>r.kind==='task'))throw e;return {prompt:`${text}\n本条用户显式能力与引用：${JSON.stringify(context)}${context.capability?.kind==='skill'?`\n$${context.capability.id}`:''}`,options:{sceneSkillBinding:binding}}}
-  for(const ref of context.refs){if(ref.project_id!==project.id)throw Error('引用属于其他项目。');if(ref.kind==='task')taskIn(ctx,ref.id);else await workspacePath(project.path,ref.path||ref.id)}
+  for(const ref of context.refs){if(ref.project_id!==project.id)throw Error('引用属于其他项目。');if(ref.kind==='task')taskIn(ctx,ref.id);else if(ref.kind!=='git')await workspacePath(project.path,ref.path||ref.id)}
   if(context.capability?.kind==='skill'&&!binding.skills.some(s=>s.name===context.capability.id))throw Error('该 Skill 已不可用。');
   const task=ctx.session.task_id?taskIn(ctx,ctx.session.task_id):null;
   let threadBinding=null;
@@ -145,7 +145,7 @@ export function createChatNative({runManager,workSync,workbench,automation,chat,
   const ctx=await projectContext(session.project_id,session.id);taskIn(ctx,session.task_id);
   const context=normalizeChatContext(input.native_context);
   const binding=await resolveSceneSkills(ctx.local.path);
-  for(const ref of context.refs){if(ref.project_id!==ctx.local.id)throw Error('引用属于其他项目。');if(ref.kind==='task')taskIn(ctx,ref.id);else await workspacePath(ctx.local.path,ref.path||ref.id)}
+  for(const ref of context.refs){if(ref.project_id!==ctx.local.id)throw Error('引用属于其他项目。');if(ref.kind==='task')taskIn(ctx,ref.id);else if(ref.kind!=='git')await workspacePath(ctx.local.path,ref.path||ref.id)}
   if(context.capability?.kind==='skill'&&!binding.skills.some(s=>s.name===context.capability.id&&!s.disabled))throw Error('该 Skill 已不可用。');
   return `${input.text}\n用户补充消息 ${input.client_request_id}；显式能力与引用：${JSON.stringify(context)}${context.capability?.kind==='skill'?`\n用户显式调用 $${context.capability.id}`:''}`;
  }

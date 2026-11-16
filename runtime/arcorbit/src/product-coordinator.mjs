@@ -25,10 +25,10 @@ const TOOLS = [
 export function createProductCoordinator({ dataDir, privateRoot = dataDir, protocol, resolveSceneSkills = async()=>null, getPlatform, getAccountScope, executePlatform, getSettings, getCodexExecutable, assertCodexReady = async()=>{}, createAdapter, runCommand = runProductCommand, git: injectedGit, bindWorkspace = async()=>{} }) {
   if (!protocol) throw new Error('Product protocol is required.');
   const suppliedRun=runCommand;
-  async function commandEnvironment() {
+  async function commandEnvironment(includeNetwork = true) {
     let executable;
     try{executable=getCodexExecutable?.();}catch{/* Codex readiness gates Agent turns, not independent Git/gh operations. */}
-    return buildCommandEnvironment(buildRuntimeEnv({...process.env},await getSettings()),{pathEntries:executable?.pathEntries || []});
+    return buildCommandEnvironment(includeNetwork ? await buildRuntimeEnv({...process.env},await getSettings(), 'application') : {...process.env},{pathEntries:executable?.pathEntries || []});
   }
   runCommand=async(bin,args,options={})=>suppliedRun(bin,args,{...options,env:{...await commandEnvironment(),...options.env}});
   const store = createProductStore(join(dataDir,'products.json'), {version:1,ideas:[],controls:{}});
@@ -387,7 +387,7 @@ export function createProductCoordinator({ dataDir, privateRoot = dataDir, proto
     const cs=createProductStore(join(dataDir,'conversations',`${conversationKey}.json`),{projects:[{id:conversationKey,path:p.workspace,name:p.name}],sessions:{},messages:{},chat:{draft:{project_id:conversationKey,text:''}}});
     const chat=createChatCoordinator({runManager:{readDesktopStore:()=>cs.read(),updateDesktopStore:fn=>cs.update(fn),getSettings},getCodexExecutable,createAdapter,setupReadinessPreflight:assertCodexReady,
       getTurnContext:async({text,yoloMode})=>{
-        const current=await owned(id),env=await commandEnvironment();
+        const current=await owned(id),env=await commandEnvironment(false);
         const sceneSkillBinding=await resolveSceneSkills(current.workspace);
         const skillInvocation=sceneSkillBinding?.skills.some(s=>s.name==='arckit-product-assets')
           ? '使用当前场景直接可发现的 $arckit-product-assets 帮助用户推进当前 Idea。'

@@ -1437,3 +1437,9 @@ dialog.app-dialog [hidden] { display: none !important; }
 }
 #stallDiagnostics [data-prompt-panel] { margin: 12px 0; }
 #stallDiagnostics [data-prompt-panel] > summary { cursor: pointer; }
+
+#settings-network fieldset { min-width: 0; margin: 0 0 16px; padding: 16px 0; border: 0; border-bottom: 1px solid var(--ink-150); }
+#settings-network legend { font-weight: 600; }
+#settings-network p { overflow-wrap: anywhere; }
+
+#settings-network .settings-actions { display: flex; flex-wrap: wrap; gap: 8px; }

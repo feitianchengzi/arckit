@@ -1,0 +1,137 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { normalizeNetworkSettings, mergeNetworkSettings, publicNetworkSettings, proxyEnvironment, validateProxyUrl } from '../src/network-settings.mjs';
+import { createSystemProxyReader, parseMacSystemProxy, parseWindowsSystemProxy, readSystemProxy } from '../src/system-proxy.mjs';
+import { buildNetworkEnv, createNetworkContext, electronProxyConfig } from '../src/network-context.mjs';
+const fixed = url => ({ kind: 'fixed', proxies: { HTTP_PROXY: url, HTTPS_PROXY: url }, no_proxy: 'localhost' });
+const direct = { kind: 'direct', proxies: {}, no_proxy: '' };
+const manual = url => ({ mode: 'manual', manual_url: url });
+test('defaults, legacy migration and normalized persistence are distinct and idempotent', () => {
+  assert.equal(normalizeNetworkSettings().agents.codex.mode, 'system');
+  const n = normalizeNetworkSettings({ codex_proxy: { enabled: true, url: 'http://old:7890' } });
+  assert.deepEqual(n.application, manual('http://old:7890'));
+  assert.deepEqual(n.agents.codex, n.application);
+  const settings = { network: n };
+  const changed = mergeNetworkSettings(settings, { application: { mode: 'direct' } });
+  assert.equal(changed.agents.codex.mode, 'manual');
+  assert.equal(changed.application.manual_url, 'http://old:7890');
+  assert.deepEqual(normalizeNetworkSettings({ network: changed, codex_proxy: { enabled: true, url: 'http://stale' } }), changed);
+  assert.equal(normalizeNetworkSettings({ codex_proxy: { enabled: false } }).agents.codex.mode, 'direct');
+  assert.equal(normalizeNetworkSettings({ codex_proxy: {} }).agents.codex.mode, 'system');
+});
+test('invalid settings fail before saving and credentials are not returned to renderer', () => {
+  for (const value of ['garbage', 'file:///tmp/x', 'http://proxy/path', 'http://proxy?password=secret']) assert.throws(() => validateProxyUrl(value));
+  assert.throws(() => mergeNetworkSettings({}, { agents: { codex: { mode: 'manual' } } }));
+  assert.throws(() => mergeNetworkSettings({}, { application: { mode: 'invalid' } }));
+  const settings = { network: { application: manual('http://user:secret@localhost:7890') } };
+  const n = normalizeNetworkSettings(settings);
+  const view = publicNetworkSettings(n);
+  assert.equal(view.application.manual_url, '');
+  assert.equal(view.application.manual_url_configured, true);
+  assert.equal(JSON.stringify(view).includes('secret'), false);
+  assert.equal(mergeNetworkSettings(settings, { application: { mode: 'manual', manual_url: '' } }).application.manual_url, n.application.manual_url);
+});
+test('direct removes inherited proxy keys; manual overrides without mutating parent environment', async () => {
+  const base = { HTTP_PROXY: 'http://wrong', https_proxy: 'http://wrong', ALL_PROXY: 'http://wrong', No_Proxy: 'wrong', PATH: '/bin', TOKEN: 'untouched' };
+  const env = proxyEnvironment(base, direct);
+  assert.deepEqual(env, { PATH: '/bin', TOKEN: 'untouched' });
+  assert.equal(base.HTTP_PROXY, 'http://wrong');
+  const n = { network: { application: { mode: 'direct' }, agents: { codex: manual('http://agent:7890') } } };
+  const agent = await buildNetworkEnv(base, n);
+  assert.equal(agent.HTTP_PROXY, 'http://agent:7890');
+  assert.equal(agent.https_proxy, agent.HTTP_PROXY);
+  assert.equal((await buildNetworkEnv(base, n, 'application')).HTTP_PROXY, undefined);
+});
+test('system is read for the Agent independently of application; PAC and read errors fail closed', async () => {
+  const n = { network: { application: manual('http://app:7890') } };
+  let value = fixed('http://system:8123');
+  const reader = { get: async () => value };
+  assert.equal((await buildNetworkEnv({}, n, 'codex', reader)).HTTPS_PROXY, 'http://system:8123');
+  value = { kind: 'automatic' };
+  await assert.rejects(buildNetworkEnv({}, n, 'codex', reader), /PAC/);
+  await assert.rejects(buildNetworkEnv({}, n, 'codex', { get: async () => { throw Error('unavailable'); } }), /unavailable/);
+});
+test('system cache coalesces launches, expires and refreshes without retaining errors', async () => {
+  let count = 0, time = 0;
+  const reader = createSystemProxyReader({ now: () => time, ttlMs: 5, read: async () => { count++; return fixed(`http://proxy:${count}`); } });
+  const values = await Promise.all(Array.from({ length: 20 }, () => reader.get()));
+  assert.equal(count, 1);
+  values[0].proxies.HTTP_PROXY = 'modified';
+  assert.equal((await reader.get()).proxies.HTTP_PROXY, 'http://proxy:1');
+  time = 6; await reader.get(); assert.equal(count, 2);
+  await reader.get({ refresh: true }); assert.equal(count, 3);
+  let attempts = 0;
+  const failed = createSystemProxyReader({ read: async () => { if (++attempts === 1) throw Error('failed'); return direct; } });
+  await assert.rejects(failed.get());
+  assert.equal((await failed.get()).kind, 'direct');
+});
+test('system reads time out and invalidation prevents stale cache writes', async () => {
+  const reader = createSystemProxyReader({ read: () => new Promise(() => {}), timeoutMs: 10 });
+  await assert.rejects(reader.get(), /超时/);
+  const resolvers = [];
+  const newer = createSystemProxyReader({ read: () => new Promise(resolve => resolvers.push(resolve)) });
+  const first = newer.get(); await Promise.resolve();
+  const second = newer.get({ refresh: true }); await Promise.resolve();
+  resolvers[1](fixed('http://new:1')); await second;
+  resolvers[0](fixed('http://old:1')); await first;
+  assert.equal((await newer.get()).proxies.HTTP_PROXY, 'http://new:1');
+});
+test('macOS parses fixed, bypass, direct and automatic configurations without guessing a port', () => {
+  const fixedConfig = '<dictionary> {\n HTTPEnable : 1\n HTTPProxy : 127.0.0.1\n HTTPPort : 7890\n HTTPSEnable : 1\n HTTPSProxy : ::1\n HTTPSPort : 8123\n ExceptionsList : <array> {\n 0 : localhost\n 1 : *.example.com\n }\n}';
+  const r = parseMacSystemProxy(fixedConfig);
+  assert.equal(r.proxies.HTTP_PROXY, 'http://127.0.0.1:7890');
+  assert.equal(r.proxies.HTTPS_PROXY, 'http://[::1]:8123');
+  assert.match(r.no_proxy, /localhost/);
+  assert.equal(parseMacSystemProxy('<dictionary> {\n}').kind, 'direct');
+  assert.equal(parseMacSystemProxy('<dictionary> {\n ProxyAutoConfigEnable : 1\n}').kind, 'automatic');
+  assert.throws(() => parseMacSystemProxy('command failed'));
+  assert.throws(() => parseMacSystemProxy('<dictionary> {\n HTTPEnable : 1\n HTTPProxy : localhost\n}'));
+});
+test('Windows recognizes protocol rules, PAC and unsupported bypass instead of silent direct', () => {
+  const r = parseWindowsSystemProxy({ ProxyEnable: 1, ProxyServer: 'http=localhost:7890;https=localhost:8123', ProxyOverride: 'localhost;*.internal' });
+  assert.equal(r.proxies.HTTPS_PROXY, 'http://localhost:8123');
+  assert.equal(parseWindowsSystemProxy({ AutoDetect: true }).kind, 'automatic');
+  assert.equal(parseWindowsSystemProxy({ ProxyEnable: 0 }).kind, 'direct');
+  assert.throws(() => parseWindowsSystemProxy({ ProxyEnable: 1, ProxyServer: 'localhost:7890', ProxyOverride: '<local>' }));
+});
+test('Linux desktop settings take precedence over session variables and unknown desktop fails closed', async () => {
+  const run = async () => ({ stdout: "org.gnome.system.proxy mode 'none'\n" });
+  assert.equal((await readSystemProxy({ platform: 'linux', run, env: { HTTPS_PROXY: 'http://inherited:1' } })).kind, 'direct');
+  const absent = async () => { throw Object.assign(Error('not found'), { code: 'ENOENT' }); };
+  assert.equal((await readSystemProxy({ platform: 'linux', run: absent, env: { HTTPS_PROXY: 'http://session:1' } })).proxies.HTTPS_PROXY, 'http://session:1');
+  await assert.rejects(readSystemProxy({ platform: 'linux', run: absent, env: {} }), /无法读取/);
+});
+test('application session, process environments and connection test targets stay isolated', async () => {
+  let settings = { network: { application: { mode: 'direct' }, agents: { codex: manual('http://agent:7890') } } };
+  const calls = [];
+  const session = { setProxy: async config => calls.push(config), closeAllConnections: async () => {}, forceReloadProxyConfig: async () => {}, fetch: async url => ({ status: 401, url }), resolveProxy: async () => 'DIRECT' };
+  const context = createNetworkContext({ getSettings: async () => settings, applicationSession: session, makeTestSession: () => session, reader: { get: async () => direct, invalidate() {} } });
+  await context.fetch('http://app.invalid');
+  assert.deepEqual(calls[0], { mode: 'direct' });
+  assert.equal((await context.environment({}, 'codex')).HTTPS_PROXY, 'http://agent:7890');
+  await context.test('codex');
+  assert.equal(calls.at(-1).proxyRules, 'http://agent:7890');
+  assert.equal((await context.test('application')).ok, true);
+  await assert.rejects(context.test('other'));
+  settings = { network: { application: manual('http://app:8123'), agents: settings.network.agents } };
+  await context.fetch('http://app.invalid');
+  assert.equal(calls.at(-1).proxyRules, 'http://app:8123');
+  assert.equal((await context.environment({}, 'codex')).HTTPS_PROXY, 'http://agent:7890');
+  session.fetch = async () => ({ status: 407 });
+  assert.equal((await context.test('codex')).ok, false);
+  assert.equal(JSON.stringify(electronProxyConfig(manual('http://user:secret@proxy:1'))).includes('secret'), false);
+});
+
+test('application proxy application/persistence failures preserve the previous choice', async () => {
+  const settings = { network: normalizeNetworkSettings() };
+  const calls = [];
+  const ses = { setProxy: async c => { calls.push(c.mode); }, closeAllConnections: async () => {} };
+  const ctx = createNetworkContext({ getSettings: async () => settings, applicationSession: ses });
+  await assert.rejects(ctx.saveSettings({ network: { application: { mode: 'direct' } } }, async () => { throw Error('disk full'); }), /原配置保留/);
+  assert.deepEqual(calls, ['direct', 'system']);
+  assert.equal(settings.network.application.mode, 'system');
+  let persisted = false;
+  ses.setProxy = async () => { throw Error('session failed'); };
+  await assert.rejects(ctx.saveSettings({ network: { application: { mode: 'direct' } } }, async () => { persisted = true; }), /保存失败/);
+  assert.equal(persisted, false);
+});

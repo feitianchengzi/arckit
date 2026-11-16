@@ -1,7 +1,9 @@
+import { createChatPageTabs } from './chat-page-tabs.mjs';
 import { createChatFilesState, fileParent, fileName, fileDirty, fileFocusFallback } from './chat-files-state.mjs';
 import { createFileDialog, fileEscape as esc } from './chat-files-dialog.mjs';
 import { projectFileGitStatus } from './chat-file-git-status.mjs';
 const button = (action, label, path = '', extra = '') => `<button type="button" data-chat-file="${action}" data-path="${esc(path)}" ${extra}>${label}</button>`;
+const bookmark = retained => `<svg width="14" height="14" viewBox="0 0 20 20" aria-hidden="true"><path d="M6 3h8v14l-4-3-4 3z" fill="${retained?'currentColor':'none'}" stroke="currentColor"/></svg>`;
 const language = path => ({js:'javascript',mjs:'javascript',cjs:'javascript',ts:'typescript',tsx:'typescript',jsx:'javascript',md:'markdown',css:'css',html:'html',py:'python',go:'go'})[path.split('.').pop()] || 'plaintext';
 const treeIcon = kind => kind === 'directory'
   ? '<span class="chat-file-disclosure" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="m5.5 3.5 4.5 4.5-4.5 4.5"/></svg></span>'
@@ -9,12 +11,15 @@ const treeIcon = kind => kind === 'directory'
 let vendorPromise;
 const vendor = () => vendorPromise ||= import('./vendor/release-vendor.js').catch(e => {vendorPromise=null;throw e;});
 
-export function createChatFilesSurface({api, coordinator, getOwner, isVisible, getPanel, setPanel, closeList, openList, notify, setChatSuspended = () => {}, getGitState = () => null, refreshGit = async () => {}}) {
+export function createChatFilesSurface({api, coordinator, getOwner, isVisible, getPanel, setPanel, closeList, openList, notify, setChatSuspended = () => {}, getGitState = () => null, refreshGit = async () => {}, getChatTitle=()=> 'Chat', newChat=async()=>{}, onChatChanged=()=>{}}) {
   const root = document.getElementById('chatView'), sidebar = document.getElementById('chatDetailsPanel');
   const main = root.querySelector('.chat-main');
   const treeHost = document.createElement('section'); treeHost.id = 'chatFilesTree'; treeHost.className = 'chat-files-tree-host'; sidebar.append(treeHost);
+  const chats=createChatPageTabs({coordinator,getTitle:getChatTitle,changed:()=>{render();onChatChanged();}});
   const tabs = document.createElement('div'); tabs.className = 'chat-file-tabs'; tabs.setAttribute('role','tablist'); tabs.setAttribute('aria-label','Chat 和文件'); main.prepend(tabs);
   const pane = document.createElement('section'); pane.className = 'chat-file-pane'; pane.innerHTML = `<div class="chat-file-tools"><strong></strong>${button('save','保存')}${button('reload','重新读取')}${button('disk','查看磁盘')}${button('copy-draft','复制草稿')}${button('reveal','在系统中显示')}${button('editor-retry','重试编辑器')}</div><p class="chat-file-status" role="status"></p><div class="chat-file-editor"></div>`; main.append(pane);
+  const externalHost=document.createElement('section');externalHost.className='chat-git-document';externalHost.hidden=true;pane.append(externalHost);
+  externalHost.addEventListener('click',e=>{const doc=active()?.external;if(doc)void doc.onClick?.(e);});
   const menu = document.createElement('div'); menu.className = 'chat-file-menu'; menu.hidden = true; menu.role = 'menu'; document.body.append(menu);
   const dialog = createFileDialog();
   const model = createChatFilesState({api, changed: render});
@@ -61,13 +66,17 @@ export function createChatFilesSurface({api, coordinator, getOwner, isVisible, g
       if(focusTarget)focusRow(focusTarget);
       if(s)s.focusRecovery=null;
     }
-    tabs.hidden=!s?.tabs.length;
-    const tabHtml=s?button('chat','Chat','','role="tab" aria-selected="'+!s.active+'"')+s.tabs.map(x=>`<span class="chat-file-tab">${button('tab',`${esc(fileName(x.path))}${s.tabs.some(y=>y!==x&&fileName(y.path)===fileName(x.path))?' · '+esc(fileParent(x.path)):''}${fileDirty(x)?' ●':''}`,x.path,`role="tab" title="${esc(x.path)}" aria-selected="${s.active===x.path}"`)}${button('close','×',x.path,`aria-label="关闭 ${esc(x.path)}"`)}</span>`).join('')+button('show-files','文件','','class="chat-file-drawer-toggle"'):'';
+    chats.sync();
+    tabs.hidden=!s;
+    const tabHtml=s?chats.list().map(p=>`<span class="chat-file-tab">${button('chat-page',esc(p.title),p.id,`role="tab" aria-selected="${!s.active&&chats.current()===p.id}"`)}${button('chat-retain',bookmark(p.retained),p.id,`aria-pressed="${!!p.retained}" title="${p.retained?'恢复为临时页':'保留此页'}" aria-label="${p.retained?'恢复为临时页':'保留此页'}"`)}${button('chat-close','×',p.id,`aria-label="关闭 ${esc(p.title)}"`)}</span>`).join('')+s.tabs.map(x=>`<span class="chat-file-tab">${button('tab',`${esc(fileName(x.displayPath||x.path))}${s.tabs.some(y=>y!==x&&fileName(y.path)===fileName(x.path))?' · '+esc(fileParent(x.path)):''}${fileDirty(x)?' ●':''}`,x.path,`role="tab" title="${esc(x.displayPath||x.path)}" aria-selected="${s.active===x.path}"`)}${button('retain',`<svg width="14" height="14" viewBox="0 0 20 20" aria-hidden="true"><path d="M6 3h8v14l-4-3-4 3z" fill="${x.retained?'currentColor':'none'}" stroke="currentColor"/></svg>`,x.path,`title="${x.retained?'恢复为临时页':'保留此页'}" aria-label="${x.retained?'恢复为临时页':'保留此页'}" aria-pressed="${!!x.retained}"`)}${button('close','×',x.path,`aria-label="关闭 ${esc(x.path)}"`)}</span>`).join('')+button('show-files','文件','','class="chat-file-drawer-toggle"'):'';
     if(tabHtml!==lastTabs){tabs.innerHTML=tabHtml;lastTabs=tabHtml;const chosen=tabs.querySelector('[aria-selected="true"]')?.closest('.chat-file-tab');if(chosen){const r=chosen.getBoundingClientRect(),b=tabs.getBoundingClientRect();if(r.right>b.right)tabs.scrollLeft+=r.right-b.right;}}
     if(t||!isVisible())setChatSuspended(true);
     pane.hidden=!t; main.classList.toggle('has-chat-file',Boolean(t));
     if(!t&&isVisible())setChatSuspended(false);
     if(editor&&attached!==t){if(attached&&!attached.model?.isDisposed())attached.view=editor.saveViewState();editor.setModel(null);attached=null;}
+    externalHost.hidden=!t?.external;
+    for(const node of pane.querySelectorAll('.chat-file-tools,.chat-file-status'))node.hidden=Boolean(t?.external);
+    if(t?.external){pane.querySelector('.chat-file-editor').hidden=true;const html=t.external.render();if(externalHost.dataset.key!==t.path||externalHost.innerHTML!==html){const scroll=externalHost.dataset.key===t.path?externalHost.scrollTop:0;externalHost.innerHTML=html;externalHost.dataset.key=t.path;externalHost.scrollTop=scroll;}return;}
     if(t){pane.querySelector('strong').textContent=t.path;pane.querySelector('.chat-file-status').textContent=t.error||(t.unsupported?(t.unsupported+(t.target?' 目标：'+t.target:'')):'')||(t.saving?'正在保存…':fileDirty(t)?'未保存':'已保存');
       pane.querySelector('[data-chat-file="save"]').disabled=t.text==null||Boolean(t.saving)||s.invalid;
       pane.querySelector('[data-chat-file="reload"]').disabled=Boolean(t.saving)||s.invalid;
@@ -107,8 +116,12 @@ export function createChatFilesSurface({api, coordinator, getOwner, isVisible, g
     if(!s)return;assertOwner(s);
     if(name==='git-refresh'){return refreshGit(s.owner.project_id);}
     const t=s.tabs.find(t=>t.path===(path||s.active)), entry=[...s.directories.values()].flatMap(d=>d.entries).find(e=>e.path===(path||s.selected));
+    if(name==='chat-page'){s.active='';await chats.select(path);render();return;}
+    if(name==='chat-close'){await chats.close(path);render();return;}
+    if(name==='chat-retain')return chats.retain(path);
     if(name==='chat'){s.active='';render();document.getElementById('chatInput').focus();return;}
-    if(name==='tab'){s.active=path;render();await model.check(s,t);return;}
+    if(name==='tab'){s.active=path;render();if(!t.external)await model.check(s,t);return;}
+    if(name==='retain'){t.retained=!t.retained;if(!t.retained){for(const other of [...s.tabs])if(other!==t&&!other.retained){if(fileDirty(other)||other.saving)other.retained=true;else model.close(s,other);}s.active=t.path;}render();return;}
     if(name==='open'){
       s.selected=path;
       if(entry?.kind==='directory'){await model.setExpanded(s,path,!s.expanded.has(path));render();focusRow(path);return;}
@@ -116,7 +129,7 @@ export function createChatFilesSurface({api, coordinator, getOwner, isVisible, g
     }
     if(name==='refresh'){await model.select(getOwner(),true);if(model.current()===s&&!s.invalid)await model.refresh(s);return;}
     if(name==='load'||name==='more')return model.list(s,path,name==='more');
-    if(name==='save')return model.save(s,t);
+    if(name==='save')return t?.external?undefined:model.save(s,t);
     if(name==='editor-retry'){if(t){t.error='';t.editorFailed=false;await attach(s,t);render();}return;}
     if(name==='close'){if(t.saving)await t.saving;return confirmDirty(s,[t],'关闭文件？',async()=>{assertOwner(s);model.close(s,t);});}
     if(name==='reload')return dialog.show({title:'重新读取文件？',body:'<p>放弃当前草稿并加载磁盘内容。</p>',actions:[{label:'放弃并重新读取',run:async()=>{assertOwner(s);await model.reload(s,t);}}]});
@@ -167,5 +180,5 @@ export function createChatFilesSurface({api, coordinator, getOwner, isVisible, g
   window.addEventListener('focus',()=>{if(isVisible())void model.select(getOwner(),true).then(()=>{const s=model.current();if(s&&!s.invalid)for(const t of s.tabs)void model.check(s,t);});});
   window.addEventListener('beforeunload',e=>{if(model.dirty().length||model.pendingSaves().length){e.preventDefault();e.returnValue=false;}});
   async function prepareLeave(){await model.settleSaves();const dirty=model.dirty();if(!dirty.length)return true;return dialog.show({title:'保存文件修改后离开？',body:`<p>${dirty.map(({s,t})=>esc(s.name+' / '+t.path)).join('<br>')}</p>`,actions:[{label:'全部保存并继续',run:async()=>{for(const {s,t} of dirty)await model.save(s,t);if(model.dirty().length)throw Error('仍有未保存修改，请处理后继续。');}},{label:'放弃修改并继续',run:async()=>{model.reset();}}]});}
-  return {sync(){const visible=isVisible();if(visible)void model.select(getOwner());else if(wasVisible)void model.deactivate();wasVisible=visible;render();},prepareLeave,reset(){lastGit=null;wasVisible=false;model.reset();},model,editor:()=>editor,fileActive:()=>Boolean(active())};
+  return {chats,async openFile(path){await model.select(getOwner());const s=model.current();if(!s||s.invalid)throw Error('工作区不可用。');await model.openFile(s,path);render();},async addGitReference(ref){const s=model.current();if(!s||s.owner.project_id!==ref.projectId)throw Error('请先打开该项目的 Chat。');let target=chats.current();const opened=chats.list();if(s.active&&opened.length>1){const chosen=await dialog.show({title:'添加到 Chat',body:`<label>选择对话<select name="chat">${opened.map(p=>`<option value="${esc(p.id)}">${esc(p.title)}</option>`).join('')}</select></label>`,actions:[{label:'添加',run:async form=>{target=form.get('chat');}}]});if(!chosen)return;}if(!target){await newChat();chats.sync();target=chats.current();}else if(target!==chats.current())await chats.select(target);const context=structuredClone(coordinator.getState().native_context||{capability:null,refs:[]});const id=`git:${ref.mode}:${ref.commit||''}:${ref.path}`;if(!context.refs.some(r=>r.id===id))context.refs.push({kind:'git',id,label:ref.path.split('/').at(-1),path:ref.path,project_id:ref.projectId,mode:ref.mode,commit:ref.commit||'',revision:ref.revision,content:ref.content.length>63000?ref.content.slice(0,63000)+'\n[内容过长，此引用已截断；请从工作区核对完整差异。]':ref.content});coordinator.setNativeContext(context);await coordinator.flushDraft();s.active='';render();onChatChanged();document.getElementById('chatInput').focus();},async openDocument(doc){await model.select(getOwner());const s=model.current();if(!s||!ownerMatches(s)||s.invalid)throw Error('工作区不可用。');let t=s.tabs.find(t=>t.path===doc.key);if(!t){for(const old of [...s.tabs])if(!old.retained){if(fileDirty(old)||old.saving)old.retained=true;else model.close(s,old);}t={path:doc.key,displayPath:doc.path,text:null,id:crypto.randomUUID(),external:doc};s.tabs.push(t);}else t.external=doc;s.active=t.path;render();},refreshDocument(){render();},showChat(){const s=model.current();if(s)s.active='';render();},sync(){const visible=isVisible();if(visible)void model.select(getOwner());else if(wasVisible)void model.deactivate();wasVisible=visible;render();},prepareLeave,reset(){chats.reset();lastGit=null;wasVisible=false;model.reset();},model,editor:()=>editor,fileActive:()=>Boolean(active())};
 }

@@ -1,3 +1,5 @@
+import { renderGitPatch, gitHunkPatch } from './git-diff-view.mjs';
+import { createFileDialog } from './chat-files-dialog.mjs';
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
 const stamp = value => value ? new Date(value).toLocaleString() : '尚未成功读取';
 const group = (icon, count = null) => ({ icon, count });
@@ -62,101 +64,45 @@ export function gitSummaryButton(id,name,state) {
   return `<button type="button" class="chat-git-summary text-button ${s.muted?'is-muted':''}" data-chat-git-project="${esc(id)}" title="${esc(s.meaning)}" aria-label="${esc(name)} Git：${esc(s.meaning)}">${gitSummaryMarkup(s)}</button>`;
 }
 
-export function createChatGitSurface({api,states,host,getProjects,getPanel,setPanel}) {
-  let projectId='',workspace='',view={kind:'overview'},request=0,markup='',busy=false,error='',data=null,readAt=null;
-  const button=(action,label,attrs='')=>`<button type="button" class="text-button" data-git-action="${action}" ${attrs}>${esc(label)}</button>`;
-  function overview(state) {
-    const v=state?.value;
-    const summary=gitSummary(state);
-    let result=`<p role="status">${esc(summary.meaning)}</p>`;
-    if(!v || v.kind!=='repository')return result+button('refresh','重新读取');
-    const old=state.stale||state.error, comparable=v.tracking && v.comparison_available!==false;
-    result+=`<section><h3>${old?'上次结果 · ':''}分支 ${esc(v.branch||'尚无提交')}</h3><small>本地读取：${esc(stamp(state.read_at))}</small>
-      ${comparable?`<p>${v.ahead&&v.behind?'双方分歧 · ':''}↑ ${v.ahead} 个待推送 · ↓ ${v.behind} 个待拉取</p><small>上游 ${esc(v.tracking)} · 本地缓存</small>`:v.upstream_kind==='local'?'<p>上游为本地分支，无法比较远端</p>':'<p>未设置可比较的上游</p>'}
-      <small>${v.remote?'远端 '+esc(v.remote):'未配置可获取的远端'}</small><small>${state.remote?.checked_at?'远端最近获取：'+esc(stamp(state.remote.checked_at)):'本次观察尚未获取远端更新'}</small>
-      ${state.remote?.error?`<p role="status">远端获取失败，缓存和上次成功时间已保留。</p><details><summary>错误详情</summary><pre>${esc(state.remote.error)}</pre></details>`:''}
-      ${state.watch_error?`<p role="status">文件监听不可用，使用低频校验：${esc(state.watch_error)}</p>`:''}
-      <div class="chat-git-actions">${button('refresh','刷新本地状态',busy?'disabled':'')}${button('fetch',state.remote?.fetching?'正在获取…':'获取远端更新',!v.remote||busy||state.remote?.fetching?'disabled':'')}</div></section>`;
-    result+='<section><h3>修改文件</h3>';
-    for(const f of v.files||[]) {
-      const conflict=(v.conflicted||[]).includes(f.path), untracked=f.index==='?'&&f.working_dir==='?';
-      result+=`<div class="chat-git-file"><strong>${esc(f.path)}</strong>${conflict?'<small>存在冲突</small>':''}<div class="chat-git-actions">`;
-      if(untracked)result+=button('file','未跟踪 · 查看内容',`data-path="${esc(f.path)}" data-mode="untracked"`);
-      else {
-        if(f.index && f.index!==' ' && f.index!=='?') result+=button('file','已暂存差异',`data-path="${esc(f.path)}" data-mode="staged"`);
-        if(conflict || f.working_dir && f.working_dir!==' ')result+=button('file',conflict?'冲突／工作区差异':'未暂存差异',`data-path="${esc(f.path)}" data-mode="worktree"`);
-      }
-      result+='</div></div>';
-    }
-    if(!v.files?.length)result+='<p>没有未提交修改</p>';
-    result+='</section><section><h3>相关提交</h3>';
-    if(comparable){for(const [direction,label] of [['ahead','待推送'],['behind','待拉取']])result+=button('commits',`${label} · ${v[direction]} 个`,`data-direction="${direction}" ${!v[direction]?'disabled':''}`);}
-    else result+='<p>配置远端上游后可比较提交</p>';
-    return result+'</section>';
+export function createChatGitSurface({api,states,host,getProjects,getPanel,setPanel,getProjectId,openDocument,refreshDocument,editFile,newChat,addReference}) {
+  let projectId='',workspace='',snapshot=null,busy=false,error='',epoch=0,tab='changes',message='',last='',observed='';
+  const dialog=createFileDialog(), docs=new Set();
+  const b=(action,label,attrs='')=>`<button type="button" data-git-action="${action}" ${attrs}>${label}</button>`;
+  const selected=()=>getProjects().find(p=>p.id===projectId);
+  async function command(action,extra={}){const id=projectId,token=workspace;if(!token)throw Error('工作区尚未就绪，请刷新。');const result=await api.chatGit(action,{project_id:id,expected_workspace:token,...extra});if(id!==projectId||token!==workspace||result.workspace!==token)throw Error('工作区已变化，结果已丢弃。');return result.data;}
+  async function refresh(){const seq=++epoch;observed=JSON.stringify([states.get(projectId)?.workspace,states.get(projectId)?.version]);busy=true;error='';render();try{if(!states.get(projectId)?.workspace)await states.retry();workspace=states.get(projectId)?.workspace||'';const value=await command('workspace');if(seq===epoch){snapshot=value;for(const doc of docs)if(doc.data.revision!==value.revision)doc.stale=true;refreshDocument?.();}}catch(e){if(seq===epoch)error=e.message;}finally{if(seq===epoch){busy=false;render();}}}
+  async function change(operation,args={}){
+    if(busy)return;busy=true;error='';render();
+    try{let input={revision:snapshot?.revision,...args};if(operation==='push'){if(!snapshot.tracking){const remotes=snapshot.remotes||[];if(!remotes.length)throw Error('尚未配置远端，请先配置仓库远端。');input={...input,setUpstream:true,remote:remotes.find(r=>r.name==='origin')?.name||remotes[0].name,ref:snapshot.branch};}const prep=await command('prepare-change',{operation,args:input});const ok=await dialog.show({title:'推送当前分支？',body:`<p>${esc(prep.branch)}</p><p>${esc(prep.command.join(' '))}</p>`,actions:[{label:'推送',run:async()=>{}}]});if(!ok)return;input={...input,token:prep.token};}
+      const result=await command('change',{operation,args:input});if(result.snapshot)snapshot=result.snapshot;for(const doc of docs)doc.stale=true;if(!result.ok)throw Error(result.error||'Git 操作失败。');
+    }catch(e){error=e.message;}finally{busy=false;render();refreshDocument?.();}
   }
-  function render() {
-    const active=getPanel()==='git';host.hidden=!active;if(!active)return;
-    const project=getProjects().find(p=>p.id===projectId),state=states.get(projectId);
-    if(project && !workspace && state?.workspace)workspace=state.workspace;
-    const invalid=!project || workspace && state?.workspace!==workspace;
-    let body=button('close','返回会话列表')+`<h2>${esc(project?.name||'项目')} · Git</h2><small>实际工作区共享状态 · 不归属于某个会话</small>`;
-    if(invalid) {request++;body+='<p>账号、项目或工作区已变化，请返回列表重新进入。</p>';}
-    else if(view.kind==='overview')body+=overview(state);
-    else {
-      body+=button('back','返回上一级');
-      if(data)body+=`<small>内容读取于 ${esc(stamp(readAt))} · 后续变化不会自动替换正在阅读的内容</small>`+button('retry','重新读取',busy?'disabled':'');
-      if(state?.stale||state?.error)body+='<p role="status">工作区状态待确认；当前内容是上次读取结果。</p>';
-      if(busy)body+='<p role="status">正在读取…</p>';
-      if(data && view.kind==='commits') {
-        body+=`<h3>${view.direction==='ahead'?'待推送':'待拉取'}提交 · 本地缓存</h3>`;
-        for(const c of data.commits)body+=button('commit',`${c.id.slice(0,8)} ${c.subject}`,`data-commit="${esc(c.id)}" title="${esc(c.author+' · '+c.date)}"`);
-        if(!data.commits.length)body+='<p>没有相关提交</p>';
-        if(data.next_offset!==null)body+=button('more','加载更多',busy?'disabled':'');
-      } else if(data && view.kind==='commit') {
-        body+=`<pre>${esc(data.description)}</pre>`;
-        for(const name of data.files)body+=button('file',name,`data-path="${esc(name)}" data-mode="commit" data-commit="${esc(data.id)}"`);
-        if(!data.files.length)body+='<p>此提交没有文件差异</p>';
-      } else if(data && view.kind==='diff')body+=`<h3>${esc(view.path)}</h3><small>${esc(data.label)} · 只读</small><pre tabindex="0">${esc(data.content||'当前没有可显示的差异；文件状态可能已变化。')}</pre>`;
-      if(error)body+=`<p role="alert">${esc(error)}</p>${button('retry','重试')}`;
-    }
-    if(error && view.kind==='overview')body+=`<p role="alert">${esc(error)}</p>`;
-    if(body===markup)return;
-    const scroll=host.scrollTop, focused=host.contains(document.activeElement)?document.activeElement:null;
-    const focus=focused?{...focused.dataset}:null;
-    host.innerHTML=body;markup=body;host.scrollTop=scroll;
-    if(focus)[...host.querySelectorAll('button')].find(b=>Object.keys(focus).every(k=>b.dataset[k]===focus[k]))?.focus({preventScroll:true});
+  function groups(){const all=snapshot?.files||[];return [['worktree','未暂存',all.filter(f=>f.working_dir&&f.working_dir!==' ')],['staged','已暂存',all.filter(f=>f.index&&f.index!==' '&&f.index!=='?')]].map(([mode,label,files])=>`<section class="git-change-group"><h3>${label} <small>${files.length}</small></h3>${files.map(f=>{const untracked=f.index==='?'&&f.working_dir==='?',actual=untracked?'untracked':mode;return `<div class="git-change-row">${b('file',`<span>${esc(f.index==='?'?'A':mode==='staged'?f.index:f.working_dir)}</span><span class="git-change-name">${esc(f.path.split('/').at(-1))}<small>${esc(f.path.split('/').slice(0,-1).join('/'))}</small>`,`data-path="${esc(f.path)}" data-mode="${actual}" class="git-change-open"`)}${b('reference','↗',`data-path="${esc(f.path)}" data-mode="${actual}" title="添加到 Chat" aria-label="添加 ${esc(f.path)} 到 Chat"`)}${b(mode==='staged'?'unstage':'stage',mode==='staged'?'−':'+',`data-path="${esc(f.path)}" aria-label="${mode==='staged'?'取消暂存':'暂存'} ${esc(f.path)}" ${busy?'disabled':''}`)}</div>`;}).join('')}</section>`).join('');}
+  function render(){host.hidden=getPanel()!=='git';if(host.hidden)return;
+    const current=getProjectId?.();if(current&&projectId!==current){projectId=current;workspace=states.get(current)?.workspace||'';snapshot=null;message='';error='';epoch++;queueMicrotask(refresh);}
+    const state=states.get(projectId);const version=JSON.stringify([state?.workspace,state?.version]);if(!busy&&state?.workspace&&version!==observed){observed=version;queueMicrotask(refresh);}const valid=selected()&&workspace===state?.workspace;
+    const body=`<div class="git-repository-head"><strong>${esc(selected()?.name||'工作区')}</strong>${b('refresh','↻',`aria-label="刷新 Git" ${busy?'disabled':''}`)}${b('branch','⑂ '+esc(snapshot?.branch||'选择分支'),'class="git-branch-picker"')}</div><div class="chat-git-actions">${b('fetch','获取',busy?'disabled':'')}${b('pull','拉取',busy?'disabled':'')}${b('push','推送',busy?'disabled':'')}<small title="本地远端跟踪缓存">↑ ${snapshot?.ahead||0} ↓ ${snapshot?.behind||0}</small></div><div class="git-chat-entry">${b('new-chat','＋ 新对话','class="secondary-button"')}</div><div class="chat-git-actions">${b('changes','变更',`aria-pressed="${tab==='changes'}"`)}${b('history','历史',`aria-pressed="${tab==='history'}"`)}</div>${busy?'<small role="status">正在处理…</small>':''}${error?`<p role="alert" class="git-error">${esc(error)}</p>`:''}${!valid?'<p>工作区状态待确认，请刷新。</p>':''}${snapshot?.state?.length?`<div class="git-conflict-banner">${snapshot.conflicted.length} 个文件冲突。点击文件查看并在文件编辑器中解决，再暂存。${b('continue','继续操作')}${b('abort','中止操作')}</div>`:''}<div class="git-change-list">${tab==='changes'?groups():(snapshot?.log||[]).map(c=>b('commit',`${esc(c.message||c.subject||c.hash?.slice(0,8))}<small>${esc(c.hash?.slice(0,8)||'')} · ${esc(c.author_name||'')}</small>`,`data-commit="${esc(c.hash)}" class="git-history-row"`)).join('')}${snapshot&&!snapshot.files.length&&tab==='changes'?'<p class="empty-state">没有未提交修改</p>':''}</div>${tab==='changes'?`<form class="git-commit-form"><input name="message" aria-label="提交说明" placeholder="描述这次提交…" value="${esc(message)}"><button type="submit" ${busy||!snapshot?.files.some(f=>f.index&&f.index!==' '&&f.index!=='?')?'disabled':''}>提交已暂存内容</button></form>`:''}`;
+    if(body!==last){const scroll=host.querySelector('.git-change-list')?.scrollTop||0;const focused=host.contains(document.activeElement)&&document.activeElement.name==='message'?{start:document.activeElement.selectionStart,end:document.activeElement.selectionEnd}:null;host.innerHTML=body;if(focused){const input=host.querySelector('[name=message]');input?.focus({preventScroll:true});input?.setSelectionRange(focused.start,focused.end);}last=body;const list=host.querySelector('.git-change-list');if(list)list.scrollTop=scroll;}
   }
-  async function load(next, append=false) {
-    view=next;error='';busy=true;if(!append)data=null;const seq=++request,token=workspace,id=projectId;
-    render();
-    try {
-      const result=await api.chatGit(next.kind,{...next,project_id:id,expected_workspace:token});
-      if(seq!==request||projectId!==id||states.get(id)?.workspace!==token||result.workspace!==token)return;
-      readAt=Date.now();
-      data=append?{...result.data,commits:[...data.commits,...result.data.commits]}:result.data;
-    }catch(e){if(seq===request)error=e.message;}
-    finally{if(seq===request){busy=false;render();}}
+  async function showDiff(path,mode,commit){const id=projectId,token=workspace;
+    const data=await command('workspace-diff',{path,mode,commit});const doc={key:`git:${id}:${mode}:${commit||''}:${path}`,path,data,stale:false,split:false};docs.add(doc);
+    const isCurrent=()=>id===getProjectId?.()&&token===states.get(id)?.workspace;
+    doc.render=()=>`<div class="git-document-toolbar"><strong>${esc(path)}</strong><small>${mode==='staged'?'HEAD → 暂存区':mode==='commit'?'父提交 → 此提交':'暂存区 → 工作区'}</small>${mode!=='commit'?'<button data-git-doc="edit">编辑文件</button>':''}<button data-git-doc="layout">${doc.split?'统一视图':'并排视图'}</button><button data-git-doc="reload">重新读取</button><button data-git-doc="reference">添加到 Chat</button>${mode!=='commit'?`<button data-git-doc="stage" ${doc.stale||!isCurrent()?'disabled':''}>${mode==='staged'?'取消暂存文件':'暂存文件'}</button>`:''}</div>${doc.stale?'<p class="git-stale">仓库已变化，当前为阅读快照；操作前请重新读取。</p>':''}${renderGitPatch(mode==='untracked'?{...doc.data,patch:''}:doc.data,{split:doc.split,canStage:mode!=='commit'&&mode!=='untracked'&&!doc.stale&&isCurrent(),staged:mode==='staged'})}`;
+    doc.onClick=async event=>{const action=event.target.closest('[data-git-doc]');if(!action)return;try{if(!isCurrent())throw Error('工作区已变化，请重新打开。');if(action.dataset.gitDoc==='edit')await editFile?.(path);else if(action.dataset.gitDoc==='layout')doc.split=!doc.split;else if(action.dataset.gitDoc==='reload'){doc.data=await command('workspace-diff',{path,mode,commit});doc.stale=false;}else if(action.dataset.gitDoc==='reference')await addReference({projectId:id,path,mode,commit,revision:doc.data.revision,content:(mode==='untracked'?doc.data.modified:doc.data.patch)||''});else if(action.dataset.gitDoc==='stage')await change(mode==='staged'?'unstage':'stage',{paths:[path],revision:doc.data.revision});else if(action.dataset.gitDoc==='hunk')await change('patch',{patch:gitHunkPatch(doc.data.patch,+action.dataset.index),reverse:mode==='staged',revision:doc.data.revision});}catch(e){error=e.message;render();}refreshDocument?.();};
+    await openDocument(doc);
   }
-  function close() {request++;setPanel('sessions');queueMicrotask(()=>document.querySelector(`[data-chat-git-project="${CSS.escape(projectId)}"]`)?.focus({preventScroll:true}));}
-  host.addEventListener('click',async e=>{
-    const b=e.target.closest('[data-git-action]');if(!b)return;
-    const action=b.dataset.gitAction;
-    if(action==='close'){close();return;}
-    if(action==='refresh'||action==='fetch'){
-      busy=true;error='';render();const seq=++request;
-      try {if(!states.get(projectId)?.workspace)await states.retry();else await states[action](projectId);}
-      catch(e){if(seq===request)error=e.message;}
-      finally{if(seq===request){busy=false;if(!workspace)workspace=states.get(projectId)?.workspace||'';render();}}return;
-    }
-    if(action==='back'){
-      if(view.parent){void load(view.parent);}
-      else{view={kind:'overview'};request++;busy=false;error='';data=null;render();}
-    }else if(action==='commits')void load({kind:'commits',direction:b.dataset.direction,offset:0});
-    else if(action==='commit')void load({kind:'commit',commit:b.dataset.commit,parent:{kind:'commits',direction:view.direction,offset:0}});
-    else if(action==='file')void load({kind:'diff',path:b.dataset.path,mode:b.dataset.mode,commit:b.dataset.commit,parent:view.kind==='commit'?view:null});
-    else if(action==='more')void load({...view,offset:data.next_offset,range:data.range},true);
-    else if(action==='retry')void load(view.kind==='commits'?{kind:'commits',direction:view.direction,offset:0}:view);
-  });
-  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&getPanel()==='git'&&!document.querySelector('dialog[open]')){e.preventDefault();e.stopImmediatePropagation();close();}},true);
-  return {render,open(id){projectId=id;workspace=states.get(id)?.workspace||'';view={kind:'overview'};data=null;error='';busy=false;request++;setPanel('git');render();host.querySelector('button')?.focus({preventScroll:true});},reset(){request++;projectId='';workspace='';data=null;markup='';host.replaceChildren();}};
+  host.addEventListener('input',e=>{if(e.target.name==='message')message=e.target.value;});
+  host.addEventListener('submit',async e=>{e.preventDefault();if(!message.trim())return;await change('commit',{message});if(!error)message='';render();});
+  host.addEventListener('click',async e=>{const el=e.target.closest('[data-git-action]');if(!el||el.disabled)return;const action=el.dataset.gitAction;try{
+    if(action==='refresh')await refresh();else if(action==='changes'||action==='history'){tab=action;if(!snapshot)await refresh();else render();}
+    else if(action==='file')await showDiff(el.dataset.path,el.dataset.mode);
+    else if(action==='reference'){const data=await command('workspace-diff',{path:el.dataset.path,mode:el.dataset.mode});await addReference({projectId,path:el.dataset.path,mode:el.dataset.mode,revision:data.revision,content:(el.dataset.mode==='untracked'?data.modified:data.patch)||''});}
+    else if(action==='new-chat')await newChat(projectId);
+    else if(action==='fetch'){await states.fetch(projectId);await refresh();}
+    else if(['stage','unstage','pull','push'].includes(action))await change(action,el.dataset.path?{paths:[el.dataset.path]}:{});
+    else if(action==='branch')await dialog.show({title:'分支',body:`<label>分支名称<input name="branch" required list="git-branches"></label><datalist id="git-branches">${(snapshot?.branches||[]).map(name=>`<option value="${esc(name)}">`).join('')}</datalist>`,actions:[{label:'切换',run:async form=>change('switch',{ref:form.get('branch')})},{label:'创建并切换',run:async form=>change('branch',{ref:form.get('branch')})}]});
+    else if(action==='commit'){const data=await command('commit',{commit:el.dataset.commit});await dialog.show({title:'提交详情',body:`<pre>${esc(data.description)}</pre><label>查看文件<select name="file">${data.files.map(path=>`<option value="${esc(path)}">${esc(path)}</option>`).join('')}</select></label>`,actions:[{label:'查看差异',run:async form=>showDiff(form.get('file'),'commit',data.id)}]});}
+    else if(action==='continue'||action==='abort'){const operation=(snapshot?.state||[]).map(marker=>({'MERGE_HEAD':'merge','CHERRY_PICK_HEAD':'cherry-pick','REVERT_HEAD':'revert','rebase-merge':'rebase','rebase-apply':'rebase'}[marker])).find(Boolean);await dialog.show({title:action==='abort'?'中止当前整合操作？':'继续当前整合操作？',body:'<p>请先检查冲突文件及工作区状态。</p>',actions:[{label:action==='abort'?'中止':'继续',run:async()=>change(action,{operation})}]});}
+  }catch(e){error=e.message;render();}});
+  return {render,open(id){projectId=id;workspace=states.get(id)?.workspace||'';snapshot=null;setPanel('git');void refresh();},reset(){epoch++;projectId='';workspace='';snapshot=null;last='';docs.clear();host.replaceChildren();}};
 }

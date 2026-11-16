@@ -1,3 +1,4 @@
+import { createNetworkSettingsForm } from './network-settings-form.mjs';
 import { createStallDiagnostics } from './stall-diagnostics.mjs';
 import { createChatGitSurface, gitSummaryButton, gitSummary, gitSummaryMarkup } from './chat-git-surface.mjs';
 import { createChatGitState } from './chat-git-state.mjs';
@@ -229,6 +230,7 @@ let platformActionBusy = false;
 let platformActionDisabledControls = new Map();
 
 const els = Object.fromEntries(Array.from(document.querySelectorAll("[id]")).map((element) => [element.id, element]));
+const networkSettingsForm = createNetworkSettingsForm({ api, document, onSaved: network => { if (network) state.settings.network = network; } });
 const codexSettingsForm = createCodexSettingsForm({
   api,
   elements: {
@@ -394,8 +396,9 @@ const engineeringSurface = createEngineeringSurface({root: document.getElementBy
 
 document.getElementById('chatSidebarTask').addEventListener('click', () => setChatTaskPanel('detail'));
 chatNativeSurface=createChatNativeSurface({api,coordinator:chatStateCoordinator,getProject:selectedChatProject,getSession:selectedChatSession,render:renderChat,performAction:runAction,closeList:()=>setChatSessionsOpen(false),onTaskOpened:()=>setChatTaskPanel("detail")});
+document.getElementById('chatSidebarGit').addEventListener('click',()=>chatGitSurface.open(selectedChatProject()?.id||''));
 document.getElementById('chatSidebarFiles').addEventListener('click', () => setChatTaskPanel('files'));
-globalThis.arcorbitChatFiles=createChatFilesSurface({api,coordinator:chatStateCoordinator,
+globalThis.arcorbitChatFiles=createChatFilesSurface({api,coordinator:chatStateCoordinator,onChatChanged:()=>renderChat(),getChatTitle:()=>selectedChatSession()?.title||'新对话',newChat:()=>globalThis.arcorbitChatFiles.chats.newPage(selectedChatProject()?.id||'',state.settings.codex.chat),
   setChatSuspended:value=>chatConversationSurface.setSuspended(value),
   getOwner:()=>({session_id:selectedChatSession()?.id||'',project_id:selectedChatProject()?.id||''}),
   isVisible:()=>state.page==='chat',getPanel:()=>chatTaskPanelMode,setPanel:setChatTaskPanel,
@@ -406,7 +409,7 @@ globalThis.arcorbitChatGit = createChatGitState({ api,
   getContext: () => ({ active: state.page === 'chat', scope: globalScope().key,
     project_ids: chatProjectsInScope().map(p => p.id), selected_project_id: chatState().owner.project_id }),
   onChange: scheduleChatGitRender });
-const chatGitSurface = createChatGitSurface({api,states:globalThis.arcorbitChatGit,host:document.getElementById('chatGitPanel'),getProjects:chatProjectsInScope,getPanel:()=>chatTaskPanelMode,setPanel:setChatTaskPanel});
+const chatGitSurface = createChatGitSurface({api,states:globalThis.arcorbitChatGit,host:document.getElementById('chatGitPanel'),getProjects:chatProjectsInScope,getPanel:()=>chatTaskPanelMode,setPanel:setChatTaskPanel,getProjectId:()=>selectedChatProject()?.id||'',openDocument:doc=>globalThis.arcorbitChatFiles.openDocument(doc),refreshDocument:()=>globalThis.arcorbitChatFiles.refreshDocument(),editFile:path=>globalThis.arcorbitChatFiles.openFile(path),newChat:async projectId=>{await globalThis.arcorbitChatFiles.chats.newPage(projectId,state.settings.codex.chat);globalThis.arcorbitChatFiles.showChat();renderChat();els.chatInput.focus();},addReference:ref=>globalThis.arcorbitChatFiles.addGitReference(ref)});
 let chatGitRenderFrame = null;
 function scheduleChatGitRender() {
   if (state.page !== 'chat' || chatGitRenderFrame !== null) return;
@@ -451,7 +454,10 @@ const stallDiagnostics = createStallDiagnostics({
     if (!chatProjectsInScope().some(p=>p.id === projectId)) throw new Error('所选工作区已不可用，请重新选择');
     if (chatState().sending) throw new Error('当前消息正在发送，请稍后重试');
     chatScopeController.capture();
+    await chatStateCoordinator.flushDraft();
+    globalThis.arcorbitChatFiles.chats.beforeNew();
     await chatStateCoordinator.newDraft(projectId, state.settings.codex.chat);
+    globalThis.arcorbitChatFiles.showChat();
     chatStateCoordinator.setDraft(text);
     chatScopeController.capture();
     closeSettings();
@@ -821,7 +827,8 @@ function wireEvents() {
     const projectId = defaultChatDraftProject()?.id || "";
     setChatSessionMenuOpen(false);
     chatScopeController.capture();
-    await chatStateCoordinator.newDraft(projectId, state.settings.codex.chat);
+    await globalThis.arcorbitChatFiles.chats.newPage(projectId, state.settings.codex.chat);
+    globalThis.arcorbitChatFiles.showChat();
     chatScopeController.capture();
     setChatSessionsOpen(false);
     renderChat();
@@ -890,7 +897,6 @@ function wireEvents() {
     if (event.target === els.settingsOverlay) closeSettings();
   });
   els.saveTaskSourceButton.addEventListener("click", () => saveSettingsSection("task_source"));
-  els.saveProxySettingsButton.addEventListener("click", () => saveSettingsSection("codex_proxy"));
   document.querySelectorAll("[data-settings-tab]").forEach(button => button.addEventListener("click", () => selectSettingsSection(button.dataset.settingsTab)));
   els.taskSourceAuthMode.addEventListener("change", renderAuthMode);
   document.querySelectorAll("[data-auth-type]").forEach((button) => button.addEventListener("click", () => {
@@ -1858,7 +1864,9 @@ function renderChat() {
     els.chatSessionList.querySelectorAll("[data-chat-session-id]").forEach((button) => button.addEventListener("click", () => runAction(async () => {
       setChatSessionMenuOpen(false);
       chatScopeController.capture();
+      globalThis.arcorbitChatFiles.chats.capture();
       await chatStateCoordinator.selectSession(button.dataset.chatSessionId);
+      globalThis.arcorbitChatFiles.showChat();
       chatScopeController.capture();
       setChatSessionsOpen(false);
       els.chatInput.focus();
@@ -1868,13 +1876,14 @@ function renderChat() {
       const projectId = button.dataset.chatNewProjectId;
       if (!chatProjectsInScope().some(project => project.id === projectId)) return;
       chatScopeController.capture();
-      await chatStateCoordinator.newDraft(projectId, state.settings.codex.chat);
+      await globalThis.arcorbitChatFiles.chats.newPage(projectId, state.settings.codex.chat);
+      globalThis.arcorbitChatFiles.showChat();
       chatScopeController.capture();
       setChatSessionsOpen(false);
       renderChat();
       els.chatInput.focus();
     })));
-    els.chatSessionList.querySelectorAll("[data-chat-git-project]").forEach(button=>button.addEventListener("click",()=>chatGitSurface.open(button.dataset.chatGitProject)));
+    els.chatSessionList.querySelectorAll("[data-chat-git-project]").forEach(button=>button.addEventListener("click",()=>runAction(async()=>{const id=button.dataset.chatGitProject;if(id!==selectedChatProject()?.id){await globalThis.arcorbitChatFiles.chats.newPage(id,state.settings.codex.chat);renderChat();}chatGitSurface.open(id);})));
     els.chatSessionList.querySelectorAll("[data-chat-project-toggle]").forEach(button => button.addEventListener("click", () => {
       const id = button.dataset.chatProjectToggle;
       if (collapsedChatProjectIds.has(id)) collapsedChatProjectIds.delete(id);
@@ -2669,6 +2678,7 @@ function renderChatTaskPanel() {
   panel.classList.toggle('is-git', git);
   chatGitSurface.render();
   document.getElementById('chatSidebarFiles').setAttribute('aria-pressed', String(files));
+  document.getElementById('chatSidebarGit').setAttribute('aria-pressed', String(git));
 
   document.getElementById('chatSidebarTask').setAttribute('aria-pressed', String(detail));
   els.chatSessionList.hidden = false;
@@ -5945,8 +5955,7 @@ function renderSettingsForm() {
   els.taskSourceAppId.value = settings.task_source.app_id;
   els.taskSourceSessionId.value = settings.task_source.session_id;
   codexSettingsForm.reset(settings);
-  els.codexProxyEnabled.checked = settings.codex_proxy.enabled;
-  els.codexProxyUrl.value = settings.codex_proxy.url;
+  networkSettingsForm.reset(settings.network);
   renderAuthMode();
   renderAuthPanel();
 }
@@ -6100,7 +6109,7 @@ async function saveSettingsSection(section) {
     service_name: els.taskSourceServiceName.value, auth_mode: els.taskSourceAuthMode.value,
     access_token: els.taskSourceToken.value, user_id: els.taskSourceUserId.value,
     username: els.taskSourceUsername.value, app_id: els.taskSourceAppId.value, session_id: els.taskSourceSessionId.value
-  } : { enabled: els.codexProxyEnabled.checked, url: els.codexProxyUrl.value };
+  } : {};
   const disabled = controls.map(control => control.disabled);
   controls.forEach(control => { control.disabled = true; });
   feedback.textContent = "正在保存…";
@@ -6514,7 +6523,7 @@ function normalizeSettings(value = {}) {
   const defaults = defaultSettings();
   return {
     codex: normalizeCodexSettings(value.codex),
-    codex_proxy: { ...defaults.codex_proxy, ...(value.codex_proxy || {}) },
+    network: value.network || defaults.network,
     task_source: { ...defaults.task_source, ...(value.task_source || {}) }
   };
 }
@@ -6522,7 +6531,7 @@ function normalizeSettings(value = {}) {
 function defaultSettings() {
   return {
     codex: normalizeCodexSettings(),
-    codex_proxy: { enabled: false, url: "http://127.0.0.1:7890" },
+    network: { application: { mode: 'system', manual_url: '' }, agents: { codex: { mode: 'system', manual_url: '' } } },
     task_source: { enabled: true, base_url: "https://api.feitianchengzi.com", service_name: "workshop", auth_mode: "nebula", access_token_configured: false, user_id: "", username: "", app_id: "arckit-runtime", session_id: "" }
   };
 }

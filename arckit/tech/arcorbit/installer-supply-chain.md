@@ -351,7 +351,21 @@ checked_at: timestamp
 
 npm 与 Homebrew mutation 只通过已证明 owner adapter 执行。npm 使用 exact npm executable 调用固定 `install --global @openai/codex@latest` 参数；Homebrew 使用 exact brew executable 调用固定 `upgrade --cask codex` 参数。Renderer 不能提供 package spec、registry、cask、argv 或 executable。configured、desktop-runtime、unknown-external 和 inferred owner 不执行 mutation，除非用户进入单独的 standalone migration confirmation。
 
-所有 network-bearing adapter 从同一 `CodexSetupNetworkContext` 获取代理环境。context 规范化 `HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY`、`NO_PROXY` 及小写兼容键，并只注入 installer、release metadata、exact npm、exact brew 和 WSL transport 的受控子进程。它不覆盖用户明确配置的 npm registry 或 Homebrew source identity，不把代理 URL、用户名、密码写入 snapshot、progress 或错误。代理、DNS、TLS、HTTP、registry/cask metadata 与 process failure 使用不同错误 code。
+### 按使用方隔离的网络上下文
+
+`network.application` 与 `network.agents.codex` 各自保存 `mode: system | manual | direct` 和 `manual_url`。规范化只处理保存的选择，不将系统检测结果持久化为手动地址。旧 `codex_proxy` 只在缺少新结构时初始化两份独立配置，旧关闭迁移为直连；新结构优先，迁移幂等。
+
+`network-settings.mjs` 负责验证、迁移、公开投影和环境变量应用；`system-proxy.mjs` 负责本机读取；`network-context.mjs` 负责解析和使用方适配。Desktop Store 的公开读取隐藏含认证地址，受信主进程通过内部读取获得完整配置。含认证地址的空草稿表示保留已有值，错误文本不回显输入。
+
+macOS 从 scutil 的系统动态配置读取 HTTP、HTTPS、SOCKS、例外和自动代理标志。Windows 读取当前用户 Internet Settings 与自动发现标志。Linux 使用 GNOME gsettings；不可用时使用桌面会话代理环境，无法识别来源时报告失败。操作系统只读命令具有超时和输出上限。系统读取为 single-flight，缓存有效期 5 秒，总等待上限 2 秒；主动刷新与系统唤醒使缓存失效。正常启动不运行连通性测试。
+
+固定系统代理保留协议映射和支持的绕过规则；PAC/自动发现返回显式 automatic 类型。不能表达的规则拒绝转换。Agent 环境适配遇到 automatic 或读取失败时阻止新进程并提示修复，不用某一目标的解析结果冒充全局规则。应用 Chromium Session 使用 system、fixed_servers 或 direct；每次模式变化关闭旧连接。实时 WebSocket 从同一 Session 按目标解析代理并通过独立 ProxyAgent 连接，不读取宿主全局代理变量。
+
+进程环境先移除大小写标准代理变量，再应用本使用方的 HTTP_PROXY、HTTPS_PROXY、ALL_PROXY 和 NO_PROXY；本机回环服务保留直连。任何场景 commandEnvironment 或 extraEnvironment 都不能覆盖最后应用的 Agent 代理。聊天 owner 保持本进程的解析结果；重新创建进程时读取当前配置，保存不终止运行中 Agent。Automation 在写入运行中状态之前解析代理，避免失败遗留假运行记录。
+
+安装、更新、npm/Homebrew 与应用资源请求使用 application 上下文；Codex 登录、模型列表、Chat、Automation、Product/Release Agent 和终端接管使用 codex 上下文。安装更新网络不可用时保留本地 executable/auth 健康检查，将更新投影为 check-failed，不将独立 Agent 判定为不可用。终端接管使用权限受限、一次性自删除的环境脚本，凭证不插入终端历史命令或 osascript 参数。
+
+Renderer 只能提交独立配置 patch、刷新和固定使用方的测试动作，不能指定测试目标或可执行命令。连接测试使用临时 Session、请求级使用方认证回调和 8 秒超时，保留所选 Agent 的代理绕过列表，隔离应用认证缓存；返回代表目标的 HTTP 响应与范围说明；测试不保存配置、不启动 Agent、不替代认证验证。代理、DNS、TLS、HTTP、registry/cask metadata 与 process failure 保留相应错误分类。
 
 install、update 和 migration 在 main process 内互斥，并先向 Automation Coordinator、ChatCoordinator 和其它 Codex process owner 查询 active operation。存在 running/starting/waiting-approval Codex task 或 turn 时返回 `CODEX_UPDATE_ACTIVE_TASKS`，携带无敏感的 owner/execution refs；manager 不主动 interrupt 它们。应用退出、窗口销毁或用户取消只在当前 phase 可安全终止时发出 bounded termination，随后 fresh discovery，绝不根据“进程已退出”推断安装成功。
 

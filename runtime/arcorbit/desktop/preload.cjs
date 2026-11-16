@@ -113,6 +113,8 @@ contextBridge.exposeInMainWorld("arckitDesktop", {
   sendChatMessage: (input) => ipcRenderer.invoke("arckit:chat-send", input),
   interruptChat: (input) => ipcRenderer.invoke("arckit:chat-interrupt", input),
   decideChatApproval: (input) => ipcRenderer.invoke("arckit:chat-approval-decision", input),
+  networkStatus: (input) => ipcRenderer.invoke('arckit:network-status', input),
+  testNetwork: (consumer) => ipcRenderer.invoke('arckit:network-test', { consumer }),
   getSettings: () => ipcRenderer.invoke("arckit:get-settings"),
   listCodexModels: () => ipcRenderer.invoke("arckit:list-codex-models"),
   updateSettings: (input) => ipcRenderer.invoke("arckit:update-settings", input),

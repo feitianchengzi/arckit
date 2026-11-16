@@ -1174,3 +1174,21 @@ test("active owner projection covers concurrent Automation and Chat owners", () 
   });
   assert.deepEqual(owners, [{ kind: "automation", id: "EXEC-1" }, { kind: "chat", id: "CHAT-1" }]);
 });
+
+test('application proxy failure is advisory for a healthy authenticated Agent and blocks mutations', async () => {
+  let installerCalls = 0;
+  const manager = createCodexSetupManager({
+    probeExecutable: async () => executable,
+    getNetworkContext: async () => { throw Error('application proxy failed'); },
+    getAgentNetworkContext: async () => ({ env: { HTTPS_PROXY: 'http://agent:7890' } }),
+    installerRunner: async () => { installerCalls++; },
+    processRunner: async ({ args }) => args.at(-1) === '--help'
+      ? { exitCode: 0, stdout: '--device-auth --with-api-key', stderr: '' }
+      : { exitCode: 0, stdout: 'Logged in using ChatGPT', stderr: '' }
+  });
+  const current = await manager.check();
+  assert.equal(current.status, 'ready');
+  assert.equal(current.update.state, 'check-failed');
+  await manager.assertReady();
+  assert.equal(installerCalls, 0);
+});

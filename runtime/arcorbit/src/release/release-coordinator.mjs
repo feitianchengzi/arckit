@@ -53,7 +53,7 @@ export function createReleaseCoordinator({dataDir,getPlatform,getAccountScope,ge
   if(action==='artifact.open'){const path=await workspacePath(p.path,input.path);await openPath(path);return {path};}
   throw new Error('未知 Release 操作。');
  }
- async function runtimeEnv(){const settings=await getSettings();const {buildRuntimeEnv}=await import('../desktop/desktop-store.mjs');return buildRuntimeEnv({...process.env},settings);}
+ async function runtimeEnv(){const settings=await getSettings();const {buildRuntimeEnv}=await import('../desktop/desktop-store.mjs');return await buildRuntimeEnv({...process.env},settings,'application');}
  async function chatFor(p){const key=digest(`${p.scope}\0${p.id}\0${p.path}`);if(chats.has(key))return chats.get(key).chat;
   const store=createProductStore(join(dataDir,'conversations',key+'.json'),{projects:[{id:key,path:p.path,name:p.name}],sessions:{},messages:{},chat:{draft:{project_id:key,text:''}}});
   const chat=createChatCoordinator({runManager:{readDesktopStore:()=>store.read(),updateDesktopStore:fn=>store.update(fn),getSettings},getCodexExecutable,createAdapter,setupReadinessPreflight:async()=>{await checkOwner(p);await assertCodexReady(p.path);},getTurnContext:async({text})=>{
