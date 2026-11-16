@@ -10,7 +10,8 @@ let vendorPromise;
 const vendor = () => vendorPromise ||= import('./vendor/release-vendor.js').catch(e => {vendorPromise=null;throw e;});
 
 export function createChatFilesSurface({api, coordinator, getOwner, isVisible, getPanel, setPanel, closeList, openList, notify, setChatSuspended = () => {}, getGitState = () => null, refreshGit = async () => {}}) {
-  const root = document.getElementById('chatView'), main = root.querySelector('.chat-main'), sidebar = document.getElementById('chatSessionsPanel');
+  const root = document.getElementById('chatView'), sidebar = document.getElementById('chatDetailsPanel');
+  const main = root.querySelector('.chat-main');
   const treeHost = document.createElement('section'); treeHost.id = 'chatFilesTree'; treeHost.className = 'chat-files-tree-host'; sidebar.append(treeHost);
   const tabs = document.createElement('div'); tabs.className = 'chat-file-tabs'; tabs.setAttribute('role','tablist'); tabs.setAttribute('aria-label','Chat 和文件'); main.prepend(tabs);
   const pane = document.createElement('section'); pane.className = 'chat-file-pane'; pane.innerHTML = `<div class="chat-file-tools"><strong></strong>${button('save','保存')}${button('reload','重新读取')}${button('disk','查看磁盘')}${button('copy-draft','复制草稿')}${button('reveal','在系统中显示')}${button('editor-retry','重试编辑器')}</div><p class="chat-file-status" role="status"></p><div class="chat-file-editor"></div>`; main.append(pane);

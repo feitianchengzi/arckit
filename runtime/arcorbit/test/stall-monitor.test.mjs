@@ -34,7 +34,12 @@ test('watchdog writes during a real blocked main event loop, with fresh recovery
   assert.equal(names.length, 1);
   const during = JSON.parse(readFileSync(join(directory, names[0]), 'utf8'));
   assert.equal(during.source, 'main'); assert.equal(during.recovered_at, null);
-  const reports = await until(async () => { const r = await monitor.pending(); return r.length && r[0].content.includes('metrics_after') && r; });
+  // Concurrent tests can cause additional stalls while we await recovery.
+  // Check the incident observed during simulatedMainWork, not the global count.
+  const reports = await until(async () => {
+    const matching = (await monitor.pending()).filter(report => JSON.parse(report.content).id === during.id);
+    return matching.length && JSON.parse(matching[0].content).metrics_after && matching;
+  });
   const recovered = JSON.parse(await readFile(join(directory, names[0]), 'utf8'));
   assert.ok(recovered.recovered_at); assert.ok(recovered.max_heartbeat_gap_ms >= 150);
   assert.equal(recovered.metrics_before.processes[0].cpu_percent, 12);

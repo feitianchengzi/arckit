@@ -48,10 +48,10 @@ app.whenReady().then(async()=>{
     const coordinator=createChatStateCoordinator({api:arckitDesktop,createRequestId:()=>crypto.randomUUID()});
     await coordinator.initialize({projects:[{id:'p',name:'Project'}],sessions:[{id:'s',project_id:'p'}],selected_session_id:'s',draft:{text:'前 后',project_id:'p'}});
     globalThis.fixture={owner:{session_id:'s',project_id:'p'},panel:'files',visible:true,coordinator,gitState:null,gitRefreshes:0};
-    const setPanel=mode=>{fixture.panel=mode;document.getElementById('chatSessionList').hidden=mode!=='sessions';document.getElementById('newChatButton').hidden=mode!=='sessions';document.getElementById('chatTaskInspector').hidden=mode!=='detail';document.getElementById('chatSessionsPanel').classList.toggle('is-files',mode==='files');for(const [id,value]of [['chatSidebarFiles','files'],['chatSidebarTask','detail'],['chatSidebarSessions','sessions']])document.getElementById(id).setAttribute('aria-pressed',String(mode===value));fixture.surface?.sync();};
+    const setPanel=mode=>{fixture.panel=mode;document.getElementById('chatSessionList').hidden=false;document.getElementById('newChatButton').hidden=false;document.getElementById('chatTaskInspector').hidden=mode!=='detail';document.getElementById('chatDetailsPanel').classList.toggle('is-files',mode==='files');for(const [id,value]of [['chatSidebarFiles','files'],['chatSidebarTask','detail']])document.getElementById(id).setAttribute('aria-pressed',String(mode===value));fixture.surface?.sync();};
     fixture.setPanel=setPanel;fixture.surface=createChatFilesSurface({api:arckitDesktop,coordinator,getOwner:()=>fixture.owner,isVisible:()=>fixture.visible,getPanel:()=>fixture.panel,setPanel,setChatSuspended:value=>fixture.conversation?.setSuspended?.(value),
       getGitState:()=>fixture.gitState,refreshGit:async()=>{fixture.gitRefreshes++;},
-      closeList:()=>{document.body.classList.remove('chat-sessions-open');document.querySelector('.chat-main').inert=false;},openList:()=>{document.body.classList.add('chat-sessions-open');document.querySelector('.chat-main').inert=innerWidth<=760;},notify:text=>{fixture.notice=text;}});
+      closeList:()=>{document.body.classList.remove('chat-details-open');document.querySelector('.chat-main').inert=false;},openList:()=>{document.body.classList.add('chat-details-open');document.querySelector('.chat-main').inert=false;},notify:text=>{fixture.notice=text;}});
     globalThis.arcorbitChatFiles=fixture.surface;setPanel('files');
     fixture.conversation=createConversationSurface({element:document.getElementById('chatTranscript'),jumpButton:document.getElementById('chatJumpLatestButton'),deferOffscreenLayout:true});
     document.getElementById('chatInput').value='前 后';
@@ -129,6 +129,13 @@ app.whenReady().then(async()=>{
     assert.deepEqual(errors,[]);assert.deepEqual(requests,[]);return;
   }
   releaseVendor();await waitFor('fixture.surface.editor()?.getModel()?.getValue()==="let a = 1;\\n"');
+  assert(await run(`(()=>{const main=document.querySelector('.chat-main'),tabs=document.querySelector('.chat-file-tabs'),pane=document.querySelector('.chat-file-pane'),tree=document.getElementById('chatFilesTree');return tabs.parentElement===main&&main.firstElementChild===tabs&&pane.parentElement===main&&tree.parentElement.id==='chatDetailsPanel'&&pane.getBoundingClientRect().height>300&&tabs.getBoundingClientRect().bottom<=pane.getBoundingClientRect().top;})()`));
+  await action('chat');
+  assert(await run(`!document.querySelector('.chat-main').classList.contains('has-chat-file')&&document.querySelector('.chat-file-pane').hidden`));
+  await action('tab','a.js');
+  assert(await run(`document.querySelector('.chat-main').classList.contains('has-chat-file')&&!document.querySelector('.chat-file-pane').hidden`));
+  checks.push('file tree stays right while top tabs switch the central Chat/editor workspace');
+
   assert.equal(await run('fixture.surface.model.current().active'),'a.js');
   assert.equal(await run('fixture.surface.model.current().tabs.length'),2);
   await action('close','src/app.js');await action('close','a.js');

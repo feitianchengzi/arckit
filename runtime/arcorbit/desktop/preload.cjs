@@ -48,10 +48,8 @@ contextBridge.exposeInMainWorld("arckitDesktop", {
   setAppearance: preference => ipcRenderer.invoke("arckit:appearance-set", preference),
   onAppearanceChanged: listener => { const handler = (_event, value) => listener(value); ipcRenderer.on("arckit:appearance-changed", handler); return () => ipcRenderer.removeListener("arckit:appearance-changed", handler); },
   setWorkspaceSurface: surface => ipcRenderer.invoke('arckit:workspace-surface',surface),
-  projectWorkbenchSnapshot: () => ipcRenderer.invoke('arckit:project-workbench-snapshot'),
   projectWorkbenchDetail: id => ipcRenderer.invoke('arckit:project-workbench-detail',id),
   projectWorkbenchCommand: (action,input) => ipcRenderer.invoke('arckit:project-workbench-command',action,input),
-  onProjectWorkbenchEvent: listener => { const handler=(_event,value)=>listener(value);ipcRenderer.on('arckit:project-workbench-event',handler);return()=>ipcRenderer.off('arckit:project-workbench-event',handler); },
   engineeringSnapshot: () => ipcRenderer.invoke('arckit:engineering-snapshot'),
   engineeringUpdate: input => ipcRenderer.invoke('arckit:engineering-update', input),
   onEngineeringEvent: listener => { const handler = (_event, value) => listener(value); ipcRenderer.on('arckit:engineering-event', handler); return () => ipcRenderer.removeListener('arckit:engineering-event', handler); },
@@ -154,8 +152,6 @@ contextBridge.exposeInMainWorld("arckitDesktop", {
   updateWorkset: (input) => ipcRenderer.invoke("arckit:platform-workset-update", input),
   deleteWorkset: (worksetId) => ipcRenderer.invoke("arckit:platform-workset-delete", worksetId),
   setActiveWorkset: (worksetId) => ipcRenderer.invoke("arckit:platform-workset-active", worksetId),
-  setTodayProjects: (projectIds) => ipcRenderer.invoke("arckit:platform-today-projects", projectIds),
-  setTodayPreference: (input) => ipcRenderer.invoke("arckit:platform-today-preference", input),
   setWorkspacePreference: (projectId, input) => (
     ipcRenderer.invoke("arckit:platform-workspace-preference", projectId, input)
   ),

@@ -38,7 +38,7 @@ test('both hosts render identical complete details and preserve their own editor
  const chat=h.document.getElementById('chatTaskInspector'),work=h.document.getElementById('platformWorkInspector');
  assert.equal(chat.innerHTML,work.innerHTML);
  const editor=chat.querySelector('textarea');editor.value='unsent comment';chat.scrollTop=120;
- h.context.setChatTaskPanel('sessions');assert.equal(chat.hidden,true);h.context.setChatTaskPanel('detail');
+ h.context.setChatTaskPanel('files');assert.equal(chat.hidden,true);h.context.setChatTaskPanel('detail');
  assert.equal(chat.querySelector('textarea'),editor);assert.equal(editor.value,'unsent comment');
  h.task.content='Agent changed content';h.context.renderChatTaskPanel();h.context.renderPlatformWorkInspector(h.task);
  assert.match(chat.textContent,/Agent changed content/);assert.match(work.textContent,/Agent changed content/);

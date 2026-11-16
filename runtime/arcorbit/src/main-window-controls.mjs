@@ -15,6 +15,7 @@ export function mainWindowChromeOptions(platform = process.platform) {
 export function mainWindowState(window) {
   return {
     maximized: Boolean(window?.isMaximized?.() || window?.isFullScreen?.()),
+    fullscreen: Boolean(window?.isFullScreen?.()),
     minimized: Boolean(window?.isMinimized?.())
   };
 }

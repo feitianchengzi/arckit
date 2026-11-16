@@ -13,7 +13,7 @@ async function fixture(t,extra={}) {
   const material=join(root,'source');await mkdir(material);await writeFile(join(material,'README.md'),'Demo for designers');
   let scope='server:user-a';let creates=0;
   const platform={projects:[],organizations:[{id:'o1',name:'Team'}],active_workset:{id:'set',project_ids:[]},errors:[]};
-  const options={runCommand:async(bin,args,options)=>{if(bin==='gh')throw new Error('GitHub discovery unavailable in isolated test');return runProductCommand(bin,args,options);},dataDir:join(root,'app'),protocol,skillPath:join(root,'skill','SKILL.md'),getPlatform:async()=>structuredClone(platform),getAccountScope:async()=>scope,getSettings:async()=>({}),getCodexExecutable:()=>({command:'codex',pathEntries:[]}),
+  const options={runCommand:async(bin,args,options)=>{if(bin==='gh')throw new Error('GitHub discovery unavailable in isolated test');return runProductCommand(bin,args,options);},dataDir:join(root,'app'),protocol,getPlatform:async()=>structuredClone(platform),getAccountScope:async()=>scope,getSettings:async()=>({}),getCodexExecutable:()=>({command:'codex',pathEntries:[]}),
     executePlatform:async(_action,input)=>{creates++;const remote={id:`p${creates}`,name:input.name,git_url:input.git_url,organization_id:input.organization_id};platform.projects.push(remote);return remote;},
     bindWorkspace:async(id,path)=>{platform.projects.find(p=>p.id===id).local_project_path=path;platform.active_workset.project_ids.push(id);},...extra};
   const coordinator=createProductCoordinator(options);t.after(async()=>{await coordinator.close();await rm(root,{recursive:true,force:true});});
@@ -103,15 +103,18 @@ test('two independent Git caches share exact records and reject concurrent publi
 });
 
 test('scene Chat persists thread in private cwd, includes exact user request and uses real product proposal tool',async t=>{
- const calls=[];const f=await fixture(t,{getSettings:async()=>({codex:{yolo_mode:true}}),createAdapter:()=>({async *runTurn(call){calls.push(call);await call.options.onThreadBound({threadId:'thread-idea'});yield {type:'codex.turn.started',turn_id:'turn-1'};
+ const calls=[],roots=[];let binding={fingerprint:'first',skills:[{name:'arcforge-on-demand'}],onDemand:[{qualifiedName:'arckit-product-assets'}]};
+ const f=await fixture(t,{resolveSceneSkills:async root=>{roots.push(root);return binding;},getSettings:async()=>({codex:{yolo_mode:true}}),createAdapter:()=>({async *runTurn(call){calls.push(call);await call.options.onThreadBound({threadId:'thread-idea'});yield {type:'codex.turn.started',turn_id:'turn-1'};
  const ctx=await call.options.dynamicToolProvider({tool:'product_context',arguments:{}});await call.options.dynamicToolProvider({tool:'product_propose',arguments:{revision:ctx.record.revision,patch:{vision:'Agent proposal'},reason:'User input'}});
  yield {type:'codex.item.completed',params:{item:{id:'tool-1',type:'dynamicToolCall',tool:'product_propose',arguments:{revision:0},contentItems:[{type:'inputText',text:'proposal saved'}],success:true}}};
  yield {type:'codex.item.completed',params:{item:{id:'answer',type:'agentMessage',text:'请查看左侧建议'}}};yield {type:'codex.turn.completed',turn:{status:'completed'}};},async interrupt(){},close(){}})});
  const c=f.coordinator,p=await c.command('create');let chat=await c.chatAction({id:p.id,action:'send',text:'请整理一个面向设计师的产品',client_request_id:'request-1'});
  for(let i=0;i<50;i++){chat=await c.chatAction({id:p.id,action:'snapshot'});if(chat.sessions[0]?.status==='completed')break;await new Promise(r=>setTimeout(r,10));}
  assert.equal(chat.sessions[0].status,'completed');assert.equal(calls[0].options.yoloMode,true);assert.match(calls[0].prompt,/当前用户显式开启 YOLO/);assert.match(calls[0].prompt,/请整理一个面向设计师的产品/);assert.equal(calls[0].projectRoot,p.workspace);assert.match(chat.messages.find(m=>m.kind==='tool').content,/proposal saved/);assert.equal((await c.detail(p.id)).proposal.patch.vision,'Agent proposal');assert.equal((await c.detail(p.id)).record.vision,'');
+ assert.equal(calls[0].options.sceneSkillBinding,binding);assert.equal(calls[0].options.skillInputs,undefined);assert.match(calls[0].prompt,/宿主.*显式调用 \$arcforge-on-demand/);assert.deepEqual(roots,[p.workspace]);
+ binding={fingerprint:'disabled',skills:[],onDemand:[]};
  await c.close();const fresh=createProductCoordinator(f.options);t.after(()=>fresh.close());await fresh.chatAction({id:p.id,action:'send',session_id:chat.selected_session_id,text:'继续',client_request_id:'request-2'});
- for(let i=0;i<50&&calls.length<2;i++)await new Promise(r=>setTimeout(r,10));assert.equal(calls[1].options.threadId,'thread-idea');await fresh.close();
+ for(let i=0;i<50&&calls.length<2;i++)await new Promise(r=>setTimeout(r,10));assert.equal(calls[1].options.threadId,'thread-idea');assert.equal(calls[1].options.sceneSkillBinding,binding);assert.doesNotMatch(calls[1].prompt,/\$arcforge-on-demand/);assert.match(calls[1].prompt,/未启用按需入口/);await fresh.close();
 });
 
 test('blank Idea can create a private GitHub repository and user-selected checkout with authenticated bounded commands',async t=>{
@@ -288,4 +291,16 @@ test('formal directory containment distinguishes siblings, ancestors, descendant
   assert.equal(workspaceContains(root,inside,paths),true);assert.equal(workspaceContains(root,root,paths),true);
   for(const target of [sibling,ancestor,other])assert.equal(workspaceContains(root,target,paths),false,target);
  }
+});
+
+test('Idea Chat respects explicit direct skill selection without sending a skill path',async t=>{
+ const binding={fingerprint:'direct',skills:[{name:'arcforge-on-demand'},{name:'arckit-product-assets'}],onDemand:[]};
+ const calls=[];
+ const f=await fixture(t,{resolveSceneSkills:async()=>binding,createAdapter:()=>({async *runTurn(call){calls.push(call);yield {type:'codex.turn.completed',turn:{status:'completed'}};},close(){},async interrupt(){}})});
+ const p=await f.coordinator.command('create');
+ await f.coordinator.chatAction({id:p.id,action:'send',text:'整理资料',client_request_id:'direct-selection'});
+ for(let i=0;i<50&&!calls.length;i++)await new Promise(r=>setTimeout(r,10));
+ assert.equal(calls.length,1);assert.equal(calls[0].options.skillInputs,undefined);
+ assert.match(calls[0].prompt,/直接可发现的 \$arckit-product-assets/);
+ assert.doesNotMatch(calls[0].prompt,/\$arcforge-on-demand/);
 });

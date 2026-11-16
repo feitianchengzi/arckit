@@ -10,7 +10,6 @@ import { createChatNativeSurface } from './chat-native-surface.mjs';
 let chatNativeSurface=null;
 import { initializeGlobalTopbarMenus } from './global-topbar-menus.mjs';
 import { productScope, includesProject, scopedChatProjects, syncSummary, createChatScopeController } from './global-context.mjs';
-import { createProjectWorkbenchSurface } from './project-workbench-surface.mjs';
 import { applyWorkSyncHealth } from './work-sync-health.mjs';
 import { workbenchExecutionTarget } from '../../src/automation/execution-history.mjs';
 import { openMemberAddSheet } from "./project-member-add.mjs";
@@ -35,7 +34,6 @@ import {
 import { renderRestrictedMarkdown, resolveWorkTaskReference, workTaskReference, workTaskReferenceSelection } from "./restricted-markdown.mjs";
 import { summarizeAutomationExecution } from "../../src/desktop/automation-execution-summary.mjs";
 import { createConversationSurface } from "./conversation-surface.mjs";
-import { createKeyedDetailSurface } from "./keyed-detail-surface.mjs";
 import {
   buildTaskCommentContent,
   normalizeTaskAttachmentUrl,
@@ -71,7 +69,6 @@ import {
   deriveWorkEligibilityGuidance,
   isCurrentProjectUser
 } from "../../src/desktop/today-guidance.mjs";
-import { deriveTodayWorkspace } from "../../src/desktop/today-workspace.mjs";
 import { createRetrievalStore, isCurrentSelection, createTriageGate } from "./retrieval-state.mjs";
 
 const api = window.arckitDesktop;
@@ -164,20 +161,6 @@ const state = {
   codexInstallMethod: "",
   page: "command",
   selectedProjectId: "all",
-  todaySelectedProjectId: "all",
-  todaySelectionEpoch: 0,
-  todayMode: "",
-  todaySelectedItemId: "",
-  todayProjectSearch: "",
-  todayDrafts: {},
-  todayResult: null,
-  todaySubmittingItemId: "",
-  todayActionError: "",
-  todaySetupByProject: {},
-  todaySetupOperationProjectId: "",
-  todayPreferenceHydrated: false,
-  todayPreferenceTimer: 0,
-  todayLastPersistedPreference: "",
   selectedState: "pending",
   acceptanceFeedbackOnly: false,
   selectedTaskId: "",
@@ -283,7 +266,7 @@ let toastTimer;
 let verificationTimer;
 let workFilterTimer;
 const taskInspectorRenders = new WeakMap();
-let chatTaskPanelMode = "sessions";
+let chatTaskPanelMode = "detail";
 let chatTaskDetailOwner = "";
 let chatTaskDetailStatus = "idle";
 let chatTaskDetailError = "";
@@ -336,10 +319,10 @@ let globalScopeEpoch = 0;
 const scopeViewSelections = new Map();
 function rememberScopeViews() {
   const key=globalScope().key;
-  const selection={work:state.selectedPlatformTaskId,feedback:state.selectedFeedbackId,today:state.todaySelectedItemId};
+  const selection={work:state.selectedPlatformTaskId,feedback:state.selectedFeedbackId};
   scopeViewSelections.set(key,selection);
   try{localStorage.setItem(`arcorbit:scope-views:${key}`,JSON.stringify(selection));}catch{}
-  return {work:[...(state.workQuery.projection?.tasks||[]),...(state.platform.tasks||[])].find(t=>String(t.id)===selection.work),feedback:(state.platform.feedback_v1||[]).find(f=>String(f.id)===selection.feedback),today:todayWorkspaceView().selected_item};
+  return {work:[...(state.workQuery.projection?.tasks||[]),...(state.platform.tasks||[])].find(t=>String(t.id)===selection.work),feedback:(state.platform.feedback_v1||[]).find(f=>String(f.id)===selection.feedback)};
 }
 function rememberedScopeViews() { const key=globalScope().key;try{return scopeViewSelections.get(key)||JSON.parse(localStorage.getItem(`arcorbit:scope-views:${key}`)||'{}');}catch{return {};} }
 
@@ -358,28 +341,21 @@ async function performGlobalScopeChange(projectId, worksetId = '', {skipProduct 
   if (worksetId) await api.setActiveWorkset(worksetId);
   if (epoch !== globalScopeEpoch) return;
   state.selectedProjectId = String(projectId || 'all');
-  state.todaySelectedProjectId = state.selectedProjectId;
-  const todaySelectionEpoch = ++state.todaySelectionEpoch;
   state.selectedTaskId = ''; setPlatformTaskSelectionIntent(''); state.selectedFeedbackId = '';
   state.workQueryOffset = 0; workQueryState.clear();
   state.workQuery = {key:'', projection:null, loading:false, error:''};
   if (!worksetId) {
-    projectWorkbenchSurface.scopeChanged();
     renderCommandBar(); renderWorkset(); renderChat();
   }
   await refreshSnapshot({quiet:true,afterMutation:true});
   if (epoch !== globalScopeEpoch) return;
   await chatScopeController.reconcile();
-  await projectWorkbenchSurface.scopeChanged();
   if (!skipProduct && ['product','product-detail','idea','idea-add'].includes(state.page)) await productSurface.scopeChanged();
   const remembered=rememberedScopeViews();
   const work=previousObjects.work&&includesProject(globalScope(),previousObjects.work.project_id)?String(previousObjects.work.id):remembered.work||'';
   setPlatformTaskSelectionIntent(work);
   state.selectedFeedbackId=previousObjects.feedback&&includesProject(globalScope(),previousObjects.feedback.project_id)?String(previousObjects.feedback.id):remembered.feedback||'';
-  if (todaySelectionEpoch === state.todaySelectionEpoch) {
-    state.todaySelectedItemId=previousObjects.today&&includesProject(globalScope(),previousObjects.today.project_id)?previousObjects.today.id:remembered.today||'';
-    scheduleTodayPreferencePersistence();
-  }
+
   if (state.page === 'work') await refreshWorkQuery();
   render();
 }
@@ -414,19 +390,8 @@ const releaseSurface = createReleaseSurface({
   api, normalizeChatSnapshot, formatTime, performAction: runAction,
   navigateSetup: () => showPage("command")
 });
-const projectWorkbenchSurface = createProjectWorkbenchSurface({
-  root:document.getElementById('projectWorkbenchView'),api,navigate:showPage,getScope:globalScope,openTaskChat:openWorkTaskChat,
-  openSettings:()=>document.getElementById('settingsButton').click(),
-  onSyncHealth: snapshot => {
-    for (const key of ['source_status', 'synced_at', 'realtime']) if (snapshot[key] !== undefined) state.snapshot[key] = snapshot[key];
-    for (const key of ['enabled', 'queue_paused', 'queue', 'active_executions', 'attention_items', 'recovery_items']) {
-      if (snapshot.global_runtime?.[key] !== undefined) state.snapshot[key] = snapshot.global_runtime[key];
-    }
-    renderNavigation(); renderGlobalStatus();
-  }
-});
 const engineeringSurface = createEngineeringSurface({root: document.getElementById('engineeringView'), api, navigate: showPage, chatButton: document.getElementById('chatSkillsButton')});
-document.getElementById('chatSidebarSessions').addEventListener('click', () => setChatTaskPanel('sessions'));
+
 document.getElementById('chatSidebarTask').addEventListener('click', () => setChatTaskPanel('detail'));
 chatNativeSurface=createChatNativeSurface({api,coordinator:chatStateCoordinator,getProject:selectedChatProject,getSession:selectedChatSession,render:renderChat,performAction:runAction,closeList:()=>setChatSessionsOpen(false),onTaskOpened:()=>setChatTaskPanel("detail")});
 document.getElementById('chatSidebarFiles').addEventListener('click', () => setChatTaskPanel('files'));
@@ -434,7 +399,7 @@ globalThis.arcorbitChatFiles=createChatFilesSurface({api,coordinator:chatStateCo
   setChatSuspended:value=>chatConversationSurface.setSuspended(value),
   getOwner:()=>({session_id:selectedChatSession()?.id||'',project_id:selectedChatProject()?.id||''}),
   isVisible:()=>state.page==='chat',getPanel:()=>chatTaskPanelMode,setPanel:setChatTaskPanel,
-  closeList:()=>setChatSessionsOpen(false),openList:()=>setChatSessionsOpen(true),notify:showToast,
+  closeList:()=>{if(window.innerWidth<=1100)document.dispatchEvent(new document.defaultView.Event('chat-details-close'));},openList:()=>document.dispatchEvent(new document.defaultView.Event('chat-details-open')),notify:showToast,
   getGitState:projectId=>globalThis.arcorbitChatGit?.get(projectId),
   refreshGit:projectId=>globalThis.arcorbitChatGit?.get(projectId)?.workspace?globalThis.arcorbitChatGit.refresh(projectId):globalThis.arcorbitChatGit?.retry()});
 globalThis.arcorbitChatGit = createChatGitState({ api,
@@ -467,10 +432,6 @@ const workbenchConversationSurface = createConversationSurface({
   formatTime,
   onExternalLink: (url) => runAction(() => api.openWorkExternalLink(url)),
   performAction: runAction,
-});
-const todayDetailSurface = createKeyedDetailSurface({
-  host: els.todayOperator,
-  scrollSelector: ".today-operator-scroll"
 });
 
 initializeWindowControls({
@@ -531,13 +492,7 @@ async function boot() {
     }
   }).catch(() => {});
   api.onSetupEvent((readiness) => {
-    if (state.todaySetupOperationProjectId) {
-      state.todaySetupByProject[state.todaySetupOperationProjectId] = readiness;
-      state.todayActionError = "";
-      updateTaskCreationAutomation();
-      if (state.page === "today") renderToday();
-      return;
-    }
+
     state.setup = readiness;
     state.setupActionError = "";
     updateTaskCreationAutomation();
@@ -610,8 +565,7 @@ async function boot() {
     }
   });
   window.setInterval(() => {
-    const refresh = state.page === "project-workbench" ? refreshProjectWorkbench()
-      : state.page === "work" ? refreshWorkQuery({ quiet: true }) : refreshSnapshot({ quiet: true });
+    const refresh = state.page === "work" ? refreshWorkQuery({ quiet: true }) : refreshSnapshot({ quiet: true });
     refresh.catch(() => {});
   }, 30_000);
   window.setInterval(() => {
@@ -627,8 +581,8 @@ function wireEvents() {
     button.disabled = true;
     els.settingsSyncFeedback.textContent = '正在同步项目与事情…';
     try {
-      await api.projectWorkbenchCommand('sync', {});
-      await projectWorkbenchSurface.refresh();
+      await api.syncWork();
+      await refreshSnapshot({ quiet: true, afterMutation: true });
       els.settingsSyncFeedback.textContent = '项目与事情已同步。';
       showToast('项目与事情已同步');
     } catch {
@@ -814,7 +768,7 @@ function wireEvents() {
   document.getElementById('chatSessionsToggle').addEventListener('click', () => {
     setChatProjectMenuOpen(false);
     setChatSessionMenuOpen(false);
-    setChatSessionsOpen(!document.body.classList.contains('chat-sessions-open'));
+    setChatSessionsOpen(window.innerWidth > 760 ? document.body.classList.contains('chat-sessions-collapsed') : !document.body.classList.contains('chat-sessions-open'), true);
   });
   document.getElementById('chatSessionsClose').addEventListener('click', () => setChatSessionsOpen(false, true));
   window.matchMedia('(max-width: 760px)').addEventListener('change', () => setChatSessionsOpen(false));
@@ -1027,9 +981,7 @@ function wireEvents() {
         await changeGlobalScope(projectId,workset.id===state.platform.active_workset?.id?'':workset.id);
       }else if(state.selectedProjectId!==projectId)await changeGlobalScope(projectId);
       document.getElementById('globalRuntimeMenu').open=false;
-      showPage('project-workbench');
-      await projectWorkbenchSurface.refresh();
-      await projectWorkbenchSurface.selectTask(button.dataset.globalTask);
+      await openWorkTaskChat({ id: button.dataset.globalTask, project_id: projectId });
     });
   });
   document.getElementById('globalOpenAutomation').addEventListener('click', () => { document.getElementById('globalRuntimeMenu').open=false; showPage('command'); });
@@ -1520,7 +1472,7 @@ async function refreshSnapshot({ quiet = false, surface = "all", afterMutation =
         state: state.page === "tasks" ? state.selectedState : ""
       }),
       api.platformSnapshot({
-        sections: workSurface ? ["tasks"] : ["overview", "organizations", "members", "tasks", "feedback", "today"],
+        sections: workSurface ? ["tasks"] : ["overview", "organizations", "members", "tasks", "feedback"],
         task_filters: state.page === "work" ? platformTaskFilters() : {},
         // 内部工作台不显示已解决的反馈
         feedback_filters: { show_resolved: false }
@@ -1543,7 +1495,6 @@ async function refreshSnapshot({ quiet = false, surface = "all", afterMutation =
     // 检索结果由 retrievalStore 按 feedback id 独立缓存，
     // 快照刷新替换 platform 对象不再丢失/闪烁（旧版把 retrieval 挂在对象上做拷贝保留）。
     state.platform = platform;
-    hydrateTodayPreference(platform.ui_preferences?.today);
     if (!workSurface) state.feedbackSnapshotEpoch += 1;
     syncWorkInspectorWidth(platform);
     const scopeIds = new Set((state.platform.organization_scopes || []).map((item) => String(item.id)));
@@ -1645,37 +1596,21 @@ function mergeWorkPlatformSnapshot(current, incoming) {
   };
 }
 
-// The workbench owns its event subscriptions. Only poll its data and account status;
-// rebuilding legacy snapshots here duplicates work on the same renderer thread.
-async function refreshProjectWorkbench() {
-  const authentication = normalizeAuthentication(await api.getAuthStatus());
-  if (state.page !== "project-workbench") return;
-  state.authentication = authentication;
-  renderPageVisibility();
-  renderNavigation();
-  routeAuthentication();
-  if (authentication.authenticated) await projectWorkbenchSurface.refresh();
-}
-
 function scheduleRefresh(delay = 80) {
-  if (state.page === "project-workbench") return;
   if (refreshQueued) return;
   refreshQueued = true;
   window.setTimeout(async () => {
     refreshQueued = false;
-    if (state.page === "project-workbench") return;
     const refresh = state.page === "work" ? refreshWorkQuery({ quiet: true }) : refreshSnapshot({ quiet: true, afterMutation: state.page === "chat" });
     await refresh.catch((error) => showToast(error.message));
   }, delay);
 }
 
 function scheduleAutomationRefresh(delay = 80) {
-  if (state.page === "project-workbench") return;
   if (automationRefreshQueued) return;
   automationRefreshQueued = true;
   window.setTimeout(async () => {
     automationRefreshQueued = false;
-    if (state.page === "project-workbench") return;
     if (state.refreshing) {
       scheduleAutomationRefresh(delay);
       return;
@@ -1826,7 +1761,6 @@ async function refreshChat({ quiet = false, resetOwner = false } = {}) {
         await chatScopeController.reconcile();
       } finally {
         renderChat();
-        if (state.page === "today") renderToday();
       }
     }
     return result;
@@ -2110,9 +2044,7 @@ function render() {
   renderNavigation();
   renderCommandBar();
   renderWorkset();
-  if (state.page === "project-workbench") return;
   // Hidden workspaces are rendered when navigated to, using the latest state.
-  if (state.page === 'today') renderToday();
   if (state.page === 'chat') renderChat();
   if (state.page === 'organization') renderOrganization();
   if (state.page === 'work') renderPlatformWork();
@@ -2205,10 +2137,11 @@ function handleChatSessionMenuKeydown(event) {
 
 function setChatSessionsOpen(open, restoreFocus = false) {
   const narrow = window.matchMedia('(max-width: 760px)').matches;
-  const visible = Boolean(open && narrow && state.page === 'chat');
+  const visible = Boolean(open && state.page === 'chat');
+  if (narrow || restoreFocus || open) document.body.classList.toggle('chat-sessions-collapsed', !visible);
   document.body.classList.toggle('chat-sessions-open', visible);
   document.getElementById('chatSessionsToggle').setAttribute('aria-expanded', String(visible));
-  document.querySelector('#chatView .chat-main').inert = visible;
+  document.querySelector('#chatView .chat-main').inert = visible && narrow;
   if (visible) document.getElementById('chatSessionsClose').focus();
   else if (restoreFocus) document.getElementById('chatSessionsToggle').focus();
 }
@@ -2216,13 +2149,11 @@ function renderPageVisibility() {
   void globalThis.arcorbitChatGit?.sync();
   if(state.page!=='chat')chatConversationSurface.setSuspended(true);
   document.body.classList.toggle('chat-active', state.page === 'chat');
-  const workspaceSurface = state.page === 'project-workbench' ? 'workbench' : state.page === 'chat' ? 'chat' : 'legacy';
+  const workspaceSurface = state.page === 'chat' ? 'chat' : 'legacy';
   if (workspaceSurface !== renderedWorkspaceSurface) {
     renderedWorkspaceSurface = workspaceSurface;
     void api.setWorkspaceSurface?.(workspaceSurface);
   }
-  document.body.classList.toggle('project-workbench-active',state.page==='project-workbench');
-  projectWorkbenchSurface.show(state.page==='project-workbench' && state.authentication.authenticated);
   engineeringSurface.show(state.page === 'engineering', state.page === 'chat');
   if(state.page==='operations')renderOperationsScope();
   releaseSurface.show({active:state.page === "release", projectId:state.selectedProjectId, workset:state.platform.active_workset});
@@ -2234,7 +2165,6 @@ function renderPageVisibility() {
 
 function renderNavigation() {
   const snapshot = state.snapshot;
-  els.attentionNavCount.textContent = String(snapshot.attention_items.filter(scopedTaskFilter).length + snapshot.recovery_items.length);
   els.organizationNavCount.textContent = String((state.platform.organization_scopes || []).length);
   els.workNavCount.textContent = String(state.platform.tasks.filter((task) => !task.terminal && platformItemMatchesSelectedProject(task)).length);
   els.automationNavCount.textContent = String(snapshot.queue.filter(scopedTaskFilter).length + (snapshot.active_executions || []).length);
@@ -2270,7 +2200,7 @@ function renderCommandBar() {
     ? organizationScope?.name || "个人项目"
     : project?.name || state.platform.active_workset?.name || "项目集全部";
   els.pageTitle.textContent = {
-    "project-workbench":"Thing", today: "Today", chat: "Chat", product: "Product", "product-detail": "产品详情", "idea-add": "添加 Idea", idea: "Idea", organization: "Organization", engineering: "Engineering",
+    chat: "Chat", product: "Product", "product-detail": "产品详情", "idea-add": "添加 Idea", idea: "Idea", organization: "Organization", engineering: "Engineering",
     work: "Work", feedback: "Feedback", command: "Automation", release: "Release", operations: "Operations",
     tasks: STATE_LABELS[state.selectedState], workbench: "人工介入", recovery: "恢复中心"
   }[state.page] || "ArcOrbit";
@@ -2307,432 +2237,10 @@ function renderWorkset() {
   document.getElementById('globalScopeSummary').textContent=currentProject()?.name || state.platform.active_workset?.name || '产品范围';
 }
 
-function todayWorkspaceView() {
-  return deriveTodayWorkspace({
-    platform: state.platform,
-    automation: state.snapshot,
-    setup: state.setup,
-    setupByProject: state.todaySetupByProject,
-    chat: chatState().snapshot,
-    feedbackLinkRecoveries: state.feedbackLinkRecoveries,
-    selectedProjectId: state.todaySelectedProjectId,
-    projectScopeIds: globalScope().projectIds,
-    selectedMode: state.todayMode,
-    selectedItemId: state.todaySelectedItemId
-  });
-}
-
 function renderOperationsScope() {
   const names=(state.platform.projects||[]).filter(p=>includesProject(globalScope(),p.id)).map(p=>p.name);
   document.getElementById('operationsScope').textContent=names.length?`当前范围：${names.join('、')}`:'当前产品集没有产品';
   document.getElementById('operationsEmpty').textContent=names.length?'当前范围尚无已接入的运营记录。运营能力处于规划阶段。':'请先在顶部选择包含产品的产品集。';
-}
-
-function renderToday() {
-  productSurface.renderToday();
-  const view = todayWorkspaceView();
-  const projectSelectionChanged = state.todaySelectedProjectId !== view.selected_project_id;
-  state.todaySelectedProjectId = view.selected_project_id;
-  if (projectSelectionChanged) {
-    state.todaySelectionEpoch += 1;
-    state.todayActionError = "";
-    state.todayResult = null;
-    scheduleTodayPreferencePersistence();
-  }
-  state.todayMode = view.mode;
-  state.todaySelectedItemId = view.selected_item_id;
-  const visibleProjects = view.projects.filter((project) => !state.todayProjectSearch || `${project.name} ${project.id}`.toLowerCase().includes(state.todayProjectSearch.toLowerCase()));
-  const sourceTone = state.platform.source_status === "healthy" ? "success" : state.platform.source_status === "degraded" ? "warning" : "danger";
-  els.todaySummary.textContent = view.counts.responsibilities
-    ? `${view.counts.responsibilities} 项明确责任正在等待你；普通工作继续留在各自页面。`
-    : "当前没有需要你介入的责任；这里只展示必要的自动状态。";
-  els.platformHealthBadge.className = `health-badge ${sourceTone}`;
-  els.platformHealthBadge.textContent = state.platform.source_status === "healthy" ? "来源已同步" : state.platform.source_status === "degraded" ? "部分来源未知" : sourceStatusLabel(state.platform.source_status);
-  els.todayFreshness.textContent = state.platform.generated_at ? `读取于 ${formatDateTime(state.platform.generated_at)}` : "尚无可信快照";
-  els.platformErrorHost.innerHTML = view.counts.unknown_sources
-    ? `<div class="platform-error"><strong>${view.counts.unknown_sources} 个来源状态未知</strong><span>保留最近可信责任；不会用 0 覆盖未知。</span><button class="secondary-button compact" data-today-retry-sources type="button">重试失败来源</button></div>`
-    : "";
-  els.todayInterventionCount.textContent = String(view.counts.responsibilities);
-  els.todayConfigurationCount.textContent = String(view.counts.configuration_incomplete);
-  document.querySelectorAll("[data-today-mode]").forEach((button) => {
-    const active = button.dataset.todayMode === view.mode;
-    button.classList.toggle("is-active", active);
-    button.setAttribute("aria-selected", String(active));
-    button.addEventListener("click", () => {
-      state.todayMode = button.dataset.todayMode;
-      state.todaySelectedItemId = "";
-      state.todayActionError = "";
-      scheduleTodayPreferencePersistence();
-      renderToday();
-    }, { once: true });
-  });
-  els.todayProjectSearch.value = state.todayProjectSearch;
-  els.todayProjectSearch.oninput = () => { state.todayProjectSearch = els.todayProjectSearch.value; renderToday(); };
-  els.todayProjectRail.innerHTML = [
-    `<button class="today-project-row ${view.selected_project_id === "all" ? "is-active" : ""}" data-today-project="all" type="button"><span><strong>全部项目</strong><small>${view.projects.length} 个相关项目</small></span><em>${view.counts.responsibilities}</em></button>`,
-    ...visibleProjects.map((project) => `<button class="today-project-row ${view.selected_project_id === project.id ? "is-active" : ""}" data-today-project="${escapeHtml(project.id)}" type="button"><i>${escapeHtml((project.name || "P").slice(0, 1).toUpperCase())}</i><span><strong>${escapeHtml(project.name || project.id)}</strong><small>${todayProjectStatus(project)}</small></span>${project.responsibility_count ? `<em>${project.responsibility_count}</em>` : ""}</button>`)
-  ].join("");
-  els.todayProjectRail.querySelectorAll("[data-today-project]").forEach((button) => button.addEventListener("click", () => {
-    state.todaySelectedProjectId = button.dataset.todayProject;
-    state.todaySelectionEpoch += 1;
-    state.todayResult = null;
-    state.todaySelectedItemId = "";
-    state.todayActionError = "";
-    scheduleTodayPreferencePersistence();
-    renderToday();
-  }));
-  const items = view.mode === "configuration" ? view.configurations : view.interventions;
-  const readyHandoff = view.mode === "configuration" && view.non_human_summary.ready_projects > 0 && items.length
-    ? `<div class="today-ready-handoff"><span><strong>${view.non_human_summary.ready_projects} 个项目已可使用</strong><small>按真实需要到 Work 新建待办</small></span><button class="secondary-button compact" data-today-open-work type="button">前往 Work</button></div>`
-    : "";
-  els.todayResponsibilityList.innerHTML = items.length
-    ? `${readyHandoff}${items.map((item) => todayResponsibilityRow(item, view.selected_item_id)).join("")}`
-    : todayEmptyState(view);
-  els.todayResponsibilityList.querySelectorAll("[data-today-item]").forEach((button) => button.addEventListener("click", () => {
-    state.todaySelectedItemId = button.dataset.todayItem;
-    state.todayActionError = "";
-    scheduleTodayPreferencePersistence();
-    renderToday();
-  }));
-  els.todayAutomaticSummary.innerHTML = `<strong>系统状态</strong><span>${view.non_human_summary.ready_projects} 个项目可自动工作 · ${view.non_human_summary.running_projects} 个正在推进${view.non_human_summary.automatic_recovery_projects ? ` · ${view.non_human_summary.automatic_recovery_projects} 个自动恢复中` : ""}</span>`;
-  todayDetailSurface.render({
-    contextId: `${view.mode}:${view.selected_item?.id || "empty"}`,
-    html: `${renderTodayResult()}${renderTodayOperator(view.selected_item, view)}`
-  });
-  wireTodayOperatorDraft(view.selected_item);
-  els.todayOperator.querySelectorAll("[data-today-action]").forEach((button) => {
-    button.onclick = () => runAction(() => performTodayAction(view.selected_item, button.dataset.todayAction));
-  });
-  els.todayOperator.querySelector("[data-today-acceptance-issue]")?.addEventListener("click", () => {
-    runAction(() => openTodayAcceptanceIssue(view.selected_item));
-  });
-  els.todayOperator.querySelector("[data-today-edit-task]")?.addEventListener("click", () => {
-    runAction(() => editTodayTaskContent(view.selected_item));
-  });
-  els.todayResponsibilityList.querySelector("[data-today-open-work]")?.addEventListener("click", () => showPage("work"));
-  els.todayResponsibilityList.querySelector("[data-today-empty-add]")?.addEventListener("click", () => runAction(editCurrentWorkset));
-  els.todayAddProjectButton.onclick = () => runAction(editCurrentWorkset);
-  els.platformErrorHost.querySelector("[data-today-retry-sources]")?.addEventListener("click", () => runAction(() => refreshSnapshot()));
-  els.attentionNavCount.textContent = view.counts.unknown_sources ? `${view.counts.responsibilities}+?` : String(view.counts.responsibilities);
-}
-
-function renderTodayResult() {
-  if (!state.todayResult && !state.todayActionError) return "";
-  if (state.todayActionError) return `<div class="today-action-result is-error"><strong>来源未确认操作</strong><span>${escapeHtml(state.todayActionError)}</span></div>`;
-  return `<div class="today-action-result is-success"><strong>来源已确认</strong><span>${escapeHtml(state.todayResult.message)} · ${escapeHtml(state.todayResult.source_object_id || "")} · ${escapeHtml(formatDateTime(state.todayResult.confirmed_at))}</span></div>`;
-}
-
-function todayProjectStatus(project) {
-  if (!project.in_today_scope) return project.responsibility_count ? `${project.responsibility_count} 项需要你处理` : "责任来源项目";
-  if (project.configuration.blocker?.code === "project_source_unknown") return "状态未知";
-  if (!project.configuration.ready) return project.configuration.blocker?.label || "配置未完成";
-  if (project.automatic_status === "running") return "自动推进中";
-  return "配置完成 · 当前待命";
-}
-
-function todayResponsibilityRow(item, selectedId) {
-  const selected = item.id === selectedId ? "is-active" : "";
-  const label = todayKindLabel(item.kind);
-  return `<button class="today-responsibility-row ${selected}" data-today-item="${escapeHtml(item.id)}" type="button"><span class="today-responsibility-kind">${escapeHtml(label)}</span><strong>${escapeHtml(item.title || "需要处理")}</strong><p>${escapeHtml(item.reason || "")}</p><small>${escapeHtml(projectName(item.project_id))}${item.updated_at ? ` · ${escapeHtml(formatDateTime(item.updated_at))}` : ""}</small></button>`;
-}
-
-function todayKindLabel(kind) {
-  return ({ project_configuration: "项目配置", chat_approval: "Chat 授权", automation_attention: "Automation 决定", automation_recovery: "Automation 恢复", feedback_link_recovery: "Feedback 收口", work_replacement_recovery: "Work 移动收口", work_pending_review: "Work 确认", work_completed: "Work 验收", work_blocked: "Work 阻塞" })[kind] || "人工责任";
-}
-
-function todayEmptyState(view) {
-  if (view.mode === "configuration" && view.counts.configured_projects === 0) return `<div class="today-list-empty"><strong>产品集暂无项目</strong><p>在产品集管理中选择要展示的项目。</p><button class="primary-button" data-today-empty-add type="button">管理产品集</button></div>`;
-  if (view.mode === "configuration") return `<div class="today-list-empty"><strong>当前范围配置完成</strong><p>项目已满足 Automation 执行前置；创建待办请前往 Work。</p><button class="secondary-button" data-today-open-work type="button">前往 Work 新建待办</button></div>`;
-  return `<div class="today-list-empty"><strong>没有需要你处理的事情</strong><p>Automation 和其他页面会在责任明确交给你时发布到这里。</p></div>`;
-}
-
-function renderTodayOperator(item, view) {
-  if (!item) return `<div class="today-operator-empty"><span>✓</span><h2>${view.mode === "configuration" ? "选择一个项目继续配置" : "当前无需人工介入"}</h2><p>${view.mode === "configuration" ? "项目之间独立检查；配置一个项目不会中断其他项目。" : "普通待办、完整运行进度和已处理历史不会出现在 Today。"}</p></div>`;
-  const project = view.projects.find((candidate) => candidate.id === item.project_id) || item.context || {};
-  if (item.kind === "project_configuration") return renderTodayConfigurationOperator(item, project);
-  const automationTimeline = item.source === "automation" ? `<section class="today-operator-section"><h3>人机接力</h3><div class="today-handoff-timeline"><span class="is-complete">自动执行</span><span class="is-current">等待你</span><span>来源校验</span><span>恢复原执行</span></div></section>` : "";
-  const contextRows = [
-    ["项目", project.name || projectName(item.project_id)],
-    ["来源", todayKindLabel(item.kind)],
-    ["对象", item.source === "work" && item.kind !== "work_replacement_recovery"
-      ? `待办 ${item.source_object_id || ""} · ${displayTaskTitle(item)}`
-      : `${todayKindLabel(item.kind)} · ${item.source_object_id || "—"}`],
-    ["最近同步", item.updated_at ? formatDateTime(item.updated_at) : "当前快照"]
-  ];
-  const needsDraft = item.source === "automation";
-  const busy = state.todaySubmittingItemId === item.id;
-  const acceptanceIssueButton = item.actions.includes("raise_acceptance_issue")
-    ? `<button class="secondary-button" data-today-acceptance-issue type="button" ${busy ? "disabled aria-busy=\"true\"" : ""}>${busy ? "正在等待来源…" : "提出验收问题"}</button>`
-    : "";
-  const editTaskButton = item.source === "work" && canManagePlatformTask(item)
-    ? `<button class="secondary-button" data-today-edit-task="${escapeHtml(item.source_object_id || "")}" type="button" ${busy ? "disabled" : ""}>编辑待办</button>`
-    : "";
-  const directActions = item.actions.filter((action) => action !== "raise_acceptance_issue");
-  return `<div class="today-operator-scroll"><header class="today-operator-header"><div><p class="eyebrow">${escapeHtml(todayKindLabel(item.kind))}</p><h2>${escapeHtml(item.title)}</h2><p>${escapeHtml(project.name || projectName(item.project_id))}</p></div><span class="status-pill ${busy ? "in_progress" : "pending_review"}">${busy ? "提交中" : "等待你"}</span></header><section class="today-operator-section today-reason"><h3>为什么需要你</h3><p>${escapeHtml(item.reason)}</p><small>不处理会使当前来源对象保持等待或留下未收口事务。</small></section>${renderTodaySourceContext(item)}<section class="today-operator-section"><h3>关联身份</h3><dl class="today-facts">${contextRows.map(([label, value]) => `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}</dd></div>`).join("")}</dl></section>${automationTimeline}<section class="today-operator-section"><h3>操作</h3>${needsDraft ? `<label class="today-field"><span>补充说明</span><textarea data-today-draft data-detail-focus-key="draft" rows="4" placeholder="切换项目或责任项不会丢失当前输入。"></textarea></label>` : `<p class="today-action-explanation">提交后由来源确认新状态；确认前不会从 Today 移除。</p>`}</section></div><footer class="today-operator-actions">${acceptanceIssueButton}${editTaskButton}${directActions.map((action, index) => `<button class="${index === 0 ? "primary-button" : "secondary-button"}" data-today-action="${escapeHtml(action)}" type="button" ${busy ? "disabled aria-busy=\"true\"" : ""}>${busy ? "正在等待来源…" : escapeHtml(todayActionLabel(action))}</button>`).join("")}</footer>`;
-}
-
-function renderTodaySourceContext(item) {
-  if (item.source === "chat") return todayContextSection("请求边界", [
-    ["会话", item.context?.session_title || item.context?.session_id],
-    ["Turn", item.context?.turn_id],
-    ["Request", item.source_object_id],
-    ["工具动作", item.context?.approval_method || item.context?.content],
-    ["授权范围", "仅当前请求；拒绝结果同样返回原 turn"]
-  ]);
-  if (item.kind === "work_replacement_recovery") return todayContextSection("部分成功事务", [
-    ["源待办", item.source_task_id],
-    ["目标待办", item.target_task_id],
-    ["目标项目", projectName(item.target_project_id)],
-    ["恢复边界", "只删除源待办，绝不再次创建目标待办"]
-  ]);
-  if (item.source === "work") {
-    const feedbackItems = item.acceptance_feedback_items || [];
-    const acceptanceIssues = item.state === "completed" ? `<div class="acceptance-feedback-panel"><div class="section-title-row"><div><h3>验收问题与进展</h3><p>${feedbackItems.length} 项验收问题</p></div></div><div class="acceptance-feedback-list">${feedbackItems.length ? feedbackItems.map((issue) => `<div class="acceptance-feedback-item" data-today-acceptance-feedback="${escapeHtml(issue.feedback_id || "")}"><span><strong>${escapeHtml(issue.original_feedback || issue.title || issue.feedback_id || "验收问题")}</strong><small>${escapeHtml(issue.feedback_id || "")}${issue.progress ? ` · ${escapeHtml(issue.progress)}` : ""}</small></span><span class="status-pill ${feedbackTone(issue.status)}">${escapeHtml(issue.status || "unknown")}</span></div>`).join("") : `<div class="empty-state compact">尚未提出验收问题。</div>`}</div></div>` : "";
-    return `<section class="today-operator-section"><h3>完整待办上下文</h3><p class="today-source-copy">${escapeHtml(item.content || item.blocked_reason || "来源未提供更多内容。")}</p><dl class="today-facts">${todayFactRows([["状态", STATE_LABELS[item.state] || item.state], ["提交者", taskCreatorName(item)], ["执行人", taskExecutorName(item)], ["版本", item.version], ["优先级", formatPriority(item.task_priority)]])}</dl>${acceptanceIssues}</section>`;
-  }
-  if (item.source === "feedback") return todayContextSection("关联事务", [
-    ["Feedback", item.feedback_id || item.source_object_id],
-    ["已创建 Task", item.task_id],
-    ["事务身份", item.transaction_id || item.idempotency_key || item.source_item_id],
-    ["恢复边界", "只重试关联，不创建第二个 Task"]
-  ]);
-  if (item.source === "automation") return todayContextSection(item.kind === "automation_recovery" ? "恢复证据" : "决定上下文", [
-    ["Task", item.task_id],
-    ["Run / Execution", item.run_id || item.execution_id],
-    ["Case", item.case_id],
-    ["Thread / Session", item.thread_id || item.session_id],
-    ["冻结范围", item.freeze_scope || "当前项目 lane"],
-    ["恢复类型", item.source_kind || item.type]
-  ]);
-  return "";
-}
-
-function todayFactRows(rows) {
-  return rows.filter(([, value]) => value !== undefined && value !== null && String(value) !== "").map(([label, value]) => `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(String(value))}</dd></div>`).join("");
-}
-
-function todayContextSection(title, rows) {
-  const facts = todayFactRows(rows);
-  return facts ? `<section class="today-operator-section"><h3>${escapeHtml(title)}</h3><dl class="today-facts">${facts}</dl></section>` : "";
-}
-
-function renderTodayConfigurationOperator(item, project) {
-  const configuration = item.configuration;
-  const setup = todayProjectSetup(project);
-  const setupDetails = configuration.blocker?.code === "setup_action_required" ? renderTodaySetupDetails(setup) : "";
-  const actions = todayConfigurationActions(item, setup);
-  return `<div class="today-operator-scroll"><header class="today-operator-header"><div><p class="eyebrow">PROJECT CONFIGURATION</p><h2>${escapeHtml(project.name || item.project_id)}</h2><p>当前设备上的 Automation 执行前置</p></div><span class="status-pill ${configuration.ready ? "accepted" : "pending_review"}">${configuration.ready ? "READY" : "待配置"}</span></header><section class="today-operator-section today-reason"><h3>当前唯一阻塞</h3><p>${escapeHtml(configuration.blocker?.label || "配置完成")}</p><small>待办数量、全局自动领取、队列和第一次运行不属于项目配置。</small></section><section class="today-operator-section"><h3>四项完成口径</h3><div class="today-readiness-list">${configuration.steps.map((step) => `<div class="${step.complete ? "is-complete" : ""}"><i>${step.complete ? "✓" : "○"}</i><span><strong>${escapeHtml(step.label)}</strong><small>${step.complete ? "已确认" : step.id === configuration.blocker?.code ? "当前" : "等待前置"}</small></span></div>`).join("")}</div></section>${setupDetails}<section class="today-operator-section"><h3>项目与设备</h3><dl class="today-facts"><div><dt>项目</dt><dd>${escapeHtml(project.name || item.project_id)}</dd></div><div><dt>本地目录</dt><dd>${escapeHtml(project.local_project_path || "尚未选择")}</dd></div><div><dt>参与范围</dt><dd>当前用户 · 当前设备</dd></div></dl></section></div><footer class="today-operator-actions">${actions.map((action, index) => `<button class="${index === 0 ? "primary-button" : "secondary-button"}" data-today-action="${escapeHtml(action)}" type="button">${escapeHtml(todayActionLabel(action))}</button>`).join("")}</footer>`;
-}
-
-function todayProjectSetup(project = {}) {
-  const projectId = String(project.id || "");
-  const localProjectId = String(project.local_project_id || "");
-  return state.todaySetupByProject[projectId] || state.todaySetupByProject[localProjectId] || null;
-}
-
-function todayConfigurationActions(item, setup) {
-  if (item.configuration?.blocker?.code !== "setup_action_required" || !setup) return item.actions;
-  if (setup.can_apply) return ["apply_project_setup", "check_setup"];
-  if (setup.can_recover) return ["recover_project_setup", "check_setup"];
-  if (["blocked", "conflict"].includes(setup.status)) return ["copy_project_setup_guide", "check_setup"];
-  return item.actions;
-}
-
-function renderTodaySetupDetails(setup) {
-  if (!setup) return "";
-  const counts = setup.drift?.counts || {};
-  const targets = (setup.plan?.project_roots || []).slice(0, 4);
-  const conflicts = setup.source_upgrade?.items || setup.drift?.conflicts || [];
-  return `<section class="today-operator-section"><h3>项目 Setup 事实</h3><dl class="today-facts"><div><dt>检查状态</dt><dd>${escapeHtml(String(setup.status || "unknown"))}</dd></div><div><dt>变更摘要</dt><dd>新增 ${Number(counts.missing || 0)} · 变化 ${Number(counts.changed || 0)} · 冲突 ${conflicts.length}</dd></div>${targets.length ? `<div class="wide"><dt>写入目标</dt><dd>${targets.map((target) => escapeHtml(target)).join("<br>")}</dd></div>` : ""}${setup.error?.message ? `<div class="wide"><dt>阻塞原因</dt><dd>${escapeHtml(setup.error.message)}</dd></div>` : ""}</dl><p class="today-action-explanation">写入或恢复会先显示准确边界并要求确认；操作完成后只重新计算此项目。</p></section>`;
-}
-
-function todayActionLabel(action) {
-  return ({ bind_workspace: "选择本地目录", check_setup: "重新检查项目环境", apply_project_setup: "确认写入项目环境", recover_project_setup: "备份并恢复", copy_project_setup_guide: "复制恢复说明", enable_project: "允许本机参与", retry_project_source: "重试项目来源", allow_once: "本次允许", decline_and_continue: "拒绝并继续", submit_intervention: "提交决定", confirm_external_dependency: "已处理，重新检查", retry_start: "重试同一启动", feedback_continue: "补充说明并继续", retry_case_reuse: "复用已有 Case", retry_as_new_case: "作为新事项继续", retry_sync: "重新同步", retry_cli_handoff: "重试交接", retry_complete: "重试写回", accept_server_state: "接受服务器事实", mark_blocked: "标记阻塞", confirm_work: "确认可处理", accept_work: "标记已验收", raise_acceptance_issue: "提出验收问题", return_work: "返回待处理", cancel_work: "取消待办", retry_feedback_link: "仅重试关联", retry_task_replacement: "重试删除源待办", keep_task_replacement: "保留两份" })[action] || action;
-}
-
-function wireTodayOperatorDraft(item) {
-  const textarea = els.todayOperator.querySelector("[data-today-draft]");
-  if (textarea && item) {
-    const draft = state.todayDrafts[item.id] || "";
-    if (textarea !== document.activeElement && textarea.value !== draft) textarea.value = draft;
-    textarea.oninput = () => {
-      state.todayDrafts[item.id] = textarea.value;
-      scheduleTodayPreferencePersistence(300);
-    };
-  }
-}
-
-async function openTodayAcceptanceIssue(item) {
-  if (!item?.actions?.includes("raise_acceptance_issue")) throw new Error("当前待办不再允许提出验收问题，请刷新后重试。");
-  const returnFocus = document.activeElement;
-  const action = openPlatformAction({
-    title: "提出验收问题",
-    lead: "待办保持已完成；提交后问题进入独立处理队列，并在当前详情中显示状态与进展。",
-    confirmLabel: "提出验收问题",
-    fields: [platformField("message", "验收问题", {
-      type: "textarea",
-      required: true,
-      placeholder: "描述结果与验收标准的差异…"
-    })],
-    onSubmit: async (values) => {
-      state.todayDrafts[item.id] = String(values.message || "");
-      await performTodayAction(item, "raise_acceptance_issue");
-      return { close: true };
-    }
-  });
-  await action;
-  (els.todayOperator.querySelector("[data-today-acceptance-issue]") || returnFocus)?.focus({ preventScroll: true });
-}
-
-function todayPreference() {
-  return {
-    selected_project_id: state.todaySelectedProjectId,
-    selected_mode: state.todayMode,
-    selected_item_id: state.todaySelectedItemId,
-    drafts: state.todayDrafts
-  };
-}
-
-function hydrateTodayPreference(preference = {}) {
-  if (state.todayPreferenceHydrated) return;
-  state.todaySelectedProjectId = String(preference.selected_project_id || "all");
-  state.todayMode = ["intervention", "configuration"].includes(preference.selected_mode) ? preference.selected_mode : "";
-  state.todaySelectedItemId = String(preference.selected_item_id || "");
-  state.todayDrafts = preference.drafts && typeof preference.drafts === "object" ? { ...preference.drafts } : {};
-  state.todayPreferenceHydrated = true;
-  state.todayLastPersistedPreference = JSON.stringify(todayPreference());
-}
-
-function scheduleTodayPreferencePersistence(delay = 80) {
-  window.clearTimeout(state.todayPreferenceTimer);
-  state.todayPreferenceTimer = window.setTimeout(async () => {
-    const preference = todayPreference();
-    const serialized = JSON.stringify(preference);
-    if (serialized === state.todayLastPersistedPreference) return;
-    try {
-      await api.setTodayPreference(preference);
-      state.todayLastPersistedPreference = serialized;
-    } catch (error) {
-      showToast(`Today 状态保存失败：${error?.message || String(error)}`, true);
-    }
-  }, delay);
-}
-
-async function performTodayAction(item, action) {
-  if (!item || state.todaySubmittingItemId) return;
-  state.todaySubmittingItemId = item.id;
-  state.todayActionError = "";
-  state.todayResult = null;
-  renderToday();
-  try {
-    const draft = String(state.todayDrafts[item.id] || "").trim();
-    if (action === "allow_once" || action === "decline_and_continue") {
-      await api.decideChatApproval({ session_id: item.context?.session_id, request_id: item.source_object_id, decision: action === "allow_once" ? "accept" : "decline" });
-      await refreshChat({ quiet: true });
-    } else if (action === "submit_intervention") {
-      if (!draft) throw new Error("请先填写要交给 Agent 的决定或事实。");
-      await api.submitIntervention({ execution_id: item.execution_id || state.snapshot.selected_execution_id, taskId: item.task_id, message: draft });
-      await refreshSnapshot({ quiet: true });
-    } else if (action === "confirm_external_dependency") {
-      await api.confirmAutomationExternalDependency({ execution_id: item.execution_id || state.snapshot.selected_execution_id });
-      await refreshSnapshot({ quiet: true });
-    } else if (item.kind === "automation_recovery") {
-      if (action === "feedback_continue" && !draft) throw new Error("请先填写补充说明。");
-      await api.resolveAutomationRecovery({ recoveryId: item.source_item_id, action, message: action === "feedback_continue" ? draft : "" });
-      await refreshSnapshot({ quiet: true });
-    } else if (action === "confirm_work") {
-      await executeManagedAction("task.update", { task_id: item.source_object_id, state: "pending", expected_state: "pending_review" }, "待办已确认为待处理");
-    } else if (action === "accept_work") {
-      const openIssues = (item.acceptance_feedback_items || []).filter((issue) => !["resolved", "cancelled"].includes(issue.status));
-      if (openIssues.length) throw new Error(`仍有 ${openIssues.length} 个验收问题未解决，暂不能标记已验收。`);
-      await executeManagedAction("task.update", { task_id: item.source_object_id, state: "accepted", expected_state: "completed" }, "待办已验收");
-    } else if (action === "raise_acceptance_issue") {
-      if (!draft) throw new Error("请先描述验收问题。");
-      const idempotencyKey = globalThis.crypto?.randomUUID?.() || `${item.source_object_id}-${Date.now()}`;
-      await api.submitAcceptanceFeedback({ taskId: item.source_object_id, message: draft, idempotencyKey });
-      await refreshSnapshot({ quiet: true, afterMutation: true });
-    } else if (action === "return_work" || action === "cancel_work") {
-      const nextState = action === "return_work" ? "pending" : "cancelled";
-      await executeManagedAction("task.update", { task_id: item.source_object_id, state: nextState, expected_state: "blocked" }, action === "return_work" ? "待办已返回待处理" : "待办已取消");
-    } else if (action === "retry_feedback_link") {
-      await retryFeedbackTaskLink(item.source_object_id);
-    } else if (action === "retry_task_replacement") {
-      await retryTaskProjectReplacement(item.source_object_id);
-    } else if (action === "keep_task_replacement") {
-      await keepTaskProjectReplacement(item.source_object_id);
-    } else if (action === "bind_workspace") {
-      await bindProjectWorkspace(item.context, { surface: "today" });
-    } else if (action === "check_setup") {
-      await checkSetupReadinessForSelection(item.context?.local_project_id, { presentSetup: false });
-      await refreshSnapshot({ quiet: true });
-    } else if (["apply_project_setup", "recover_project_setup", "copy_project_setup_guide"].includes(action)) {
-      const completed = await performTodayProjectSetupAction(item, action);
-      if (!completed) return;
-      await refreshSnapshot({ quiet: true });
-    } else if (action === "enable_project") {
-      await api.setProjectParticipation(item.project_id, true);
-      await refreshSnapshot({ quiet: true, afterMutation: true });
-    } else if (action === "retry_project_source") {
-      await refreshSnapshot({ quiet: true });
-    } else {
-      throw new Error(`Today 尚不支持动作 ${action}。`);
-    }
-    delete state.todayDrafts[item.id];
-    if (action !== "raise_acceptance_issue") state.todaySelectedItemId = "";
-    scheduleTodayPreferencePersistence();
-    state.todayResult = { item_id: item.id, source_object_id: item.source_object_id, message: `${todayKindLabel(item.kind)}已完成，来源状态已更新`, confirmed_at: new Date().toISOString() };
-  } catch (error) {
-    state.todayActionError = error?.message || String(error);
-    throw error;
-  } finally {
-    state.todaySubmittingItemId = "";
-    renderToday();
-    if (state.todayResult) window.setTimeout(() => { state.todayResult = null; if (state.page === "today") renderToday(); }, 4200);
-  }
-}
-
-async function performTodayProjectSetupAction(item, action) {
-  const localProjectId = String(item.context?.local_project_id || "");
-  const setup = todayProjectSetup(item.context);
-  if (!localProjectId || !setup) throw new Error("项目 Setup 事实已变化，请重新检查。");
-  if (action === "copy_project_setup_guide") {
-    await navigator.clipboard.writeText(setupRecoveryGuide(setup));
-    showToast("项目恢复说明已复制。", false);
-    return true;
-  }
-  state.todaySetupOperationProjectId = localProjectId;
-  try {
-    if (action === "apply_project_setup") {
-      const targets = (setup.plan?.project_roots || []).join("\n") || item.context?.local_project_path || localProjectId;
-      if (!window.confirm(`将按当前 fresh plan 写入此项目的受管理能力：\n\n${targets}\n\nPlan digest：${setup.plan?.digest || "未提供"}\n\n未列出的项目和目录不会改变。是否继续？`)) return false;
-      state.todaySetupByProject[localProjectId] = await api.applySetupPlan({ planDigest: setup.plan?.digest });
-      return true;
-    }
-    const upgrade = setup.source_upgrade || {};
-    const recoveryAction = upgrade.can_backup_and_restore
-      ? "backup-and-restore"
-      : upgrade.can_backup_and_reinstall
-        ? "backup-and-reinstall"
-        : upgrade.can_backup_and_overwrite_selected ? "backup-and-overwrite-selected" : "";
-    if (!recoveryAction) throw new Error("当前检查没有可执行的安全恢复路径，请复制恢复说明。");
-    let selectedPaths = [];
-    if (recoveryAction === "backup-and-overwrite-selected") {
-      const eligible = (upgrade.items || []).filter((entry) => entry.recovery_eligible);
-      const values = await openPlatformAction({
-        title: `恢复 ${item.context?.name || "项目"} 的 Setup`,
-        lead: `先备份所选同名能力，再使用当前 ArcOrbit 应用包恢复。备份位置：${upgrade.recovery_root || "由主进程确定"}`,
-        confirmLabel: "备份并恢复所选",
-        fields: [platformCheckboxGroup("paths", "选择可安全恢复的目标", eligible.map((entry) => ({ value: entry.path, label: entry.name || entry.path, detail: entry.reason || entry.path })))]
-      });
-      if (!values) return false;
-      selectedPaths = Array.isArray(values.paths) ? values.paths : values.paths ? [values.paths] : [];
-      if (!selectedPaths.length) throw new Error("请至少选择一个可恢复目标。");
-    } else if (!window.confirm("ArcOrbit 会先完整备份当前内容，再按 fresh assessment 恢复此项目的受管理能力。未列出的内容不会改变。是否继续？")) return false;
-    state.todaySetupByProject[localProjectId] = await api.recoverSetupUpgrade({ assessmentDigest: upgrade.digest, action: recoveryAction, selectedPaths });
-    return true;
-  } finally {
-    state.todaySetupOperationProjectId = "";
-  }
 }
 
 async function performGuidanceAction(guidance, { task = guidance.task, workspace = guidance.workspace } = {}) {
@@ -2749,7 +2257,7 @@ async function performGuidanceAction(guidance, { task = guidance.task, workspace
       return;
     case "bind_workspace": await bindProjectWorkspace(workspace); return;
     case "check_setup": await checkSetupReadinessForSelection(workspace?.local_project_id, {
-      presentSetup: !["organization", "today", "chat"].includes(state.page)
+      presentSetup: !["organization", "chat"].includes(state.page)
     }); return;
     case "enable_project":
       await api.setProjectParticipation(workspace.id, true);
@@ -2809,7 +2317,7 @@ async function bindAutomationWorkspace(remoteProjectId, localProjectId, { surfac
   if (localProjectId) {
     try {
       // 本地目录绑定是个人工作区设置：默认原位检查，不弹全屏 Setup/登录检测页。
-      // 仅显式 surface === "setup" 才呈现全屏（与 Today/organization/Chat 原位语义一致）。
+      // 仅显式 surface === "setup" 才呈现全屏（与 organization/Chat 原位语义一致）。
       await checkSetupReadinessForSelection(localProjectId, { presentSetup: surface === "setup" });
     } catch (error) {
       setupError = error;
@@ -3121,7 +2629,8 @@ async function openWorkTaskChat(task, initialDraft = "") {
 }
 
 function setChatTaskPanel(mode) {
-  chatTaskPanelMode = mode;
+  chatTaskPanelMode = mode === "sessions" ? "detail" : mode;
+  document.dispatchEvent(new document.defaultView.Event("chat-details-open"));
   renderChatTaskPanel();
   globalThis.arcorbitChatFiles?.sync();
 }
@@ -3154,16 +2663,16 @@ async function refreshChatTaskDetail() {
 function renderChatTaskPanel() {
   const host = document.getElementById('chatTaskInspector');
   const detail = chatTaskPanelMode === 'detail', files = chatTaskPanelMode === 'files', git = chatTaskPanelMode === 'git';
-  const panel = document.getElementById('chatSessionsPanel');
+  const panel = document.getElementById('chatDetailsPanel');
   panel.classList.toggle('is-task-detail', detail);
   panel.classList.toggle('is-files', files);
   panel.classList.toggle('is-git', git);
   chatGitSurface.render();
   document.getElementById('chatSidebarFiles').setAttribute('aria-pressed', String(files));
-  document.getElementById('chatSidebarSessions').setAttribute('aria-pressed', String(!detail&&!files&&!git));
+
   document.getElementById('chatSidebarTask').setAttribute('aria-pressed', String(detail));
-  els.chatSessionList.hidden = detail || files || git;
-  els.newChatButton.hidden = detail || files || git;
+  els.chatSessionList.hidden = false;
+  els.newChatButton.hidden = false;
   host.hidden = !detail;
   const owner = chatTaskOwner();
   if (owner !== chatTaskDetailOwner) {
@@ -4548,7 +4057,7 @@ async function editCurrentWorkset() {
   const selected = new Set(activeWorkset.project_ids || []);
   const values = await openPlatformAction({
     title: `管理 ${activeWorkset.name}`,
-    lead: "同时选择要在 Today、Work、Automation 和 Feedback 展示的产品；不会改变组织治理或 Automation participation。",
+    lead: "同时选择要在 Work、Automation 和 Feedback 展示的产品；不会改变组织治理或 Automation participation。",
     confirmLabel: "保存推进范围",
     fields: [platformCheckboxGroup("project_ids", "展示产品", (state.platform.projects || []).map((project) => ({ value: project.id, label: project.name, detail: project.organization_id ? organizationName(project.organization_id) : "个人项目", checked: selected.has(String(project.id)) })))]
   });
@@ -4761,13 +4270,6 @@ async function editTask(taskId, { focusField = "" } = {}) {
   });
   if (focusField) els.platformActionForm.querySelector(`[name="${focusField}"]`)?.focus();
   await action;
-}
-
-async function editTodayTaskContent(item) {
-  if (!item || item.source !== "work" || !canManagePlatformTask(item)) throw new Error("当前待办不可编辑。");
-  const taskId = String(item.source_object_id || "");
-  if (!taskId) throw new Error("当前待办缺少来源身份。");
-  await editTask(taskId);
 }
 
 async function submitTaskEdit(task, rawValues) {
@@ -6335,12 +5837,9 @@ function invalidatePlatformTaskSelectionContext() {
 function showPage(page) {
   renderWorkset();
   setChatSessionsOpen(false);
-  const leavingProjectWorkbench = state.page === "project-workbench" && page !== state.page;
   document.body.classList.remove('page-navigation-open');
   document.getElementById('legacyPagesButton').setAttribute('aria-expanded','false');
   state.page = page;
-  if (leavingProjectWorkbench) void refreshSnapshot({ quiet: true, afterMutation: true }).catch(error => showToast(error.message));
-  if(page==='project-workbench') { renderPageVisibility();renderNavigation();renderCommandBar();renderWorkset();return; }
   if (["product", "product-detail", "idea", "idea-add"].includes(page)) {
     renderPageVisibility(); renderNavigation(); renderCommandBar();
     productSurface.show(page).catch(error => showToast(error.message));
@@ -6649,13 +6148,11 @@ async function checkSetupReadinessForSelection(projectId = selectedSetupProjectI
   state.setupActionError = "";
   resetSetupCleanupSelection();
   const readiness = await api.checkSetupReadiness(projectId ? { projectId } : undefined);
-  if (projectId) state.todaySetupByProject[String(projectId)] = readiness;
   state.setup = readiness;
   if (presentSetup || isBlockingSetupStatus(readiness)) {
     state.setupPresentationRequested = true;
     renderSetup();
   } else if (state.page === "organization") renderOrganization();
-  else if (state.page === "today") renderToday();
   else render();
   return readiness;
 }
@@ -6975,7 +6472,6 @@ async function syncAutomationNow() {
     await api.syncWork();
     await refreshSnapshot({ quiet: true, afterMutation: true });
     if(state.page==='chat') await refreshChat({quiet:true});
-    if(state.page==='project-workbench') await projectWorkbenchSurface.refresh();
     if(['product','product-detail','idea','idea-add'].includes(state.page)) await productSurface.show(state.page);
     showToast("工作空间同步已完成，请查看顶部各来源状态。");
   } finally {
@@ -7156,8 +6652,7 @@ function emptyPlatformSnapshot() {
     user: null,
     worksets: [],
     active_workset: null,
-    today_project_ids: [],
-    ui_preferences: { work_inspector_width_px: WORK_INSPECTOR_DEFAULT_WIDTH, today: { selected_project_id: "all", selected_mode: "", selected_item_id: "", drafts: {} } },
+    ui_preferences: { work_inspector_width_px: WORK_INSPECTOR_DEFAULT_WIDTH },
     projects: [],
     organizations: [],
     organization_scopes: [],
@@ -7167,7 +6662,6 @@ function emptyPlatformSnapshot() {
     product_workspaces: [],
     members: [],
     tasks: [],
-    today_tasks: [],
     task_trees: [],
     task_replacements: [],
     feedback_v1: [],

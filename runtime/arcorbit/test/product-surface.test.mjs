@@ -16,7 +16,7 @@ async function fixture(t,{failAgent=false,getScope=()=>null}={}) {
  const storage=new Map();Object.assign(globalThis,{document,window,localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},requestAnimationFrame:fn=>setTimeout(fn,0),cancelAnimationFrame:clearTimeout});
  window.confirm=()=>true;window.HTMLElement.prototype.scrollTo=function({top}){this.scrollTop=top;};window.HTMLInputElement.prototype.setSelectionRange=()=>{};
  const platform={projects:[{id:'p1',name:'Design review',git_url:url}],organizations:[{id:'o1',name:'Design team'}],active_workset:{id:'set',project_ids:[]},errors:[]};const errors=[],turns=[],tools=[],contexts=[];
- const c=createProductCoordinator({runCommand:async(bin,args,options)=>{if(bin==='gh')throw new Error('No test GitHub account');return runProductCommand(bin,args,options);},dataDir:join(root,'app'),protocol,skillPath:join(root,'SKILL.md'),getPlatform:async()=>structuredClone(platform),getAccountScope:async()=> 'local:user',getSettings:async()=>({}),getCodexExecutable:()=> 'codex',assertCodexReady:async()=>{if(failAgent)throw new Error('请先配置 Codex');},executePlatform:async(_a,input)=>{const p={id:'p2',name:input.name,git_url:input.git_url};platform.projects.push(p);return p;},bindWorkspace:async(id,path)=>{platform.projects.find(p=>p.id===id).local_project_path=path;platform.active_workset.project_ids=[id];},
+ const c=createProductCoordinator({runCommand:async(bin,args,options)=>{if(bin==='gh')throw new Error('No test GitHub account');return runProductCommand(bin,args,options);},dataDir:join(root,'app'),protocol,getPlatform:async()=>structuredClone(platform),getAccountScope:async()=> 'local:user',getSettings:async()=>({}),getCodexExecutable:()=> 'codex',assertCodexReady:async()=>{if(failAgent)throw new Error('请先配置 Codex');},executePlatform:async(_a,input)=>{const p={id:'p2',name:input.name,git_url:input.git_url};platform.projects.push(p);return p;},bindWorkspace:async(id,path)=>{platform.projects.find(p=>p.id===id).local_project_path=path;platform.active_workset.project_ids=[id];},
  createAdapter:()=>({async *runTurn({options,prompt}){
   turns.push(prompt);await options.onThreadBound({threadId:'THREAD-IDEA'});yield{type:'codex.turn.started',turn_id:'TURN-IDEA'};
   const call=async(tool,args={})=>{tools.push(tool);return options.dynamicToolProvider({tool,arguments:args});};
@@ -121,11 +121,11 @@ test('signed-out product surfaces skip snapshots and resume loading after login'
   api:{productSnapshot:async()=>{calls++;return {ideas:[],records:[],projects:[],organizations:[],errors:[]};}},
   isAuthenticated:()=>authenticated,getPlatform:()=>({}),performAction:fn=>fn(),navigate:()=>{}
  });
- surface.renderToday();await surface.show('idea');
+ await surface.show('idea');
  assert.equal(calls,0);
  authenticated=true;await surface.show('idea');assert.equal(calls,1);
- authenticated=false;surface.reset();surface.renderToday();await surface.show('idea');
- assert.equal(calls,1);assert.equal(document.getElementById('todayProductContinuity').innerHTML,'');
+ authenticated=false;surface.reset();await surface.show('idea');
+ assert.equal(calls,1);
 });
 
 

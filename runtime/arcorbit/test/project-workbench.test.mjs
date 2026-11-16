@@ -9,7 +9,6 @@ import { createWorkshopPlatformAdapter } from '../src/workshop-platform-adapter.
 import { createSceneStore } from '../src/workbench/scene-store.mjs';
 import { acquireTaskTurn, taskTurnOwner } from '../src/workbench/task-turn-lock.mjs';
 import { createWorkbenchAgentBridge, workbenchAgentOptions } from '../src/workbench/agent-bridge.mjs';
-import { visibleTasks,runtimeGroups,taskMode } from '../desktop/renderer/project-workbench-model.mjs';
 
 async function fixture(t,{adapter}={}){
  const root=await mkdtemp(join(tmpdir(),'arcorbit-workbench-'));t.after(()=>rm(root,{recursive:true,force:true}));
@@ -118,10 +117,9 @@ test('scene store accepts identical requests once and refuses reused ids with di
  const root=await mkdtemp(join(tmpdir(),'scene-store-'));t.after(()=>rm(root,{recursive:true,force:true}));const s=createSceneStore({dataDir:root});const args={expected_revision:0,request_id:'one',action:'plan.set',input:{items:['a']}};let count=0;await s.change('u','1',args,scene=>{scene.plan=['a'];count++;});await s.change('u','1',args,()=>count++);assert.equal(count,1);await assert.rejects(s.change('u','1',{...args,input:{items:['b']}},()=>{}),/其他操作/);
 });
 test('task leases permit independent tasks and reject two owners of the same task',()=>{const a=acquireTaskTurn('project','a','chat');assert.throws(()=>acquireTaskTurn('project','a','auto'),/已有 Agent/);const b=acquireTaskTurn('project','b','auto');a();b();});
-test('runtime list prioritizes real attention, clears cross-project ambiguity, and filters single-line task titles',()=>{const s={tasks:[{id:'1',project_id:'p',content:'# First\nbody',state:'pending'},{id:'2',project_id:'q',content:'Second',state:'completed'}],runtime:{attention_items:[{task_id:'2',reason:'review'}],active_executions:[{task_id:'1',phase:'running'}]}};assert.equal(runtimeGroups(s)[0].items[0].id,'2');assert.deepEqual(visibleTasks(s,{project:'attention'}).map(t=>t.id),['2']);assert.deepEqual(visibleTasks(s,{project:'all',search:'first'}).map(t=>t.id),['1']);});
 test('primary navigation contains one legacy menu with every former main page',async()=>{
- const html=await readFile(new URL('../desktop/renderer/index.html',import.meta.url),'utf8');const legacy=html.split('id="legacyPagesMenu"')[1].split('id="accountButton"')[0];for(const id of ['today','chat','product','idea','work','command','release','operations','feedback','organization','engineering'])assert.match(legacy,new RegExp(`data-page="${id}"`));
- const source=await readFile(new URL('../desktop/renderer/project-workbench-surface.mjs',import.meta.url),'utf8');assert.doesNotMatch(source,/design\/|fixture|model\.js/);assert.match(html,/id="projectWorkbenchView"/);
+ const html=await readFile(new URL('../desktop/renderer/index.html',import.meta.url),'utf8');const legacy=html.split('id="legacyPagesMenu"')[1].split('id="accountButton"')[0];for(const id of ['chat','product','idea','work','command','release','operations','feedback','organization','engineering'])assert.match(legacy,new RegExp(`data-page="${id}"`));
+ assert.doesNotMatch(html,/projectWorkbenchView|data-page="project-workbench"/);
 });
 test('runtime bridge uses real loopback transport and revokes a run grant',async t=>{
  const f=await fixture(t);const bridge=createWorkbenchAgentBridge({coordinator:f.c,getAccountScope:()=>Promise.resolve('account:7')});t.after(()=>bridge.close());
@@ -152,22 +150,6 @@ test('MCP fallback exposes the same scoped scene commands for restored threads',
  result=(await request('tools/call',{name:'arcorbit_call',arguments:{action:'acceptance.accept',expected_revision:1,request_id:'forbidden',input:{}}})).result;assert.equal(result.isError,true);
  bridge.revoke('restored');assert.match((await request('tools/list')).error,/expired/);
 });
-
-// Count source reads instead of relying on machine-dependent timing thresholds.
-test('workbench resolves runtime modes once for the whole task list',()=>{
- let reads=0;
- const tasks=Array.from({length:1000},(_,i)=>({get id(){reads++;return String(i);},state:'pending'}));
- const snapshot={tasks,runtime:{queue:tasks.map(t=>({task_id:t.id})),attention_items:[{task_id:'0',reason:'review'}]}};
- reads=0;
- const groups=runtimeGroups(snapshot),modes=new Map(groups.flatMap(g=>g.items.map(i=>[i.id,g.group])));
- assert.equal(taskMode(tasks[0],snapshot,null,modes),'待介入');
- for(const task of tasks.slice(1))assert.equal(taskMode(task,snapshot,null,modes),'已排队');
- assert(reads<=tasks.length*3,`expected linear task reads, got ${reads}`);
- snapshot.scenes={'1':{pause_requested:true}};
- assert.equal(taskMode(tasks[1],snapshot,{current_turn_owner:'auto:run'},modes),'正在暂停');
- assert.equal(taskMode(tasks[1],snapshot,null,modes),'已暂停');
-});
-
 
 test('global runtime remains canonical when Thing filters its automatic queue', async t => {
  const f=await fixture(t);

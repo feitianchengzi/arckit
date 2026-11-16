@@ -331,3 +331,33 @@ test('environment checks surface stable catalog retirement and require separate 
   await assert.rejects(access(old));
  } finally {await rm(f.root,{recursive:true,force:true});}
 });
+
+test('product assets source policy installs in catalog and defaults to on-demand in Chat and Auto', async () => {
+ const f=await fixture();
+ try {
+  const manifest=JSON.parse(await readFile(new URL('../../../arcforge.skill-project.json',import.meta.url),'utf8'));
+  const policy=manifest.availability.skills.find(s=>s.path==='definition/skills/arckit-product-assets');
+  assert.equal(policy.mode,'user-on-demand');
+  await skill(path.join(f.source,policy.path),'arckit-product-assets');
+  const sourceManifest=JSON.parse(await readFile(path.join(f.source,'arcforge.skill-project.json'),'utf8'));
+  sourceManifest.availability.skills.push(policy);
+  await writeFile(path.join(f.source,'arcforge.skill-project.json'),JSON.stringify(sourceManifest));
+  const plan=await f.catalog.prepare();await f.catalog.install({planDigest:plan.installation.planDigest,confirmed:true});
+  for(const scene of ['chat','automation']) {
+   const binding=await f.manager.resolveScene(scene,f.project);
+   assert.ok(!binding.skills.some(s=>s.name==='arckit-product-assets'));
+   assert.ok(binding.onDemand.some(s=>s.qualifiedName==='arckit-product-assets'));
+   const demand=await createOnDemandTools(binding);
+   const result=await demand.dynamicToolProvider({tool:'arcforge_catalog',arguments:{action:'resolve',query:'arckit-product-assets'}});
+   assert.equal(result.status,'resolved');
+   assert.equal(result.resolved.installedPath,path.join(f.home,'.arcforge/catalog/arckit-product-assets'));
+   assert.match(await readFile(path.join(result.resolved.installedPath,'SKILL.md'),'utf8'),/name: arckit-product-assets/);
+  }
+  let state=await f.manager.snapshot();
+  state=await f.manager.update({scene:'chat',expectedRevision:state.revision,changes:[{id:'builtin:arckit-product-assets',mode:'direct'}]});
+  assert.ok((await f.manager.resolveScene('chat',f.project)).skills.some(s=>s.name==='arckit-product-assets'));
+  await f.manager.update({scene:'chat',expectedRevision:state.revision,changes:[{id:'builtin:arckit-product-assets',mode:'disabled'}]});
+  const disabled=await createOnDemandTools(await f.manager.resolveScene('chat',f.project));
+  assert.equal((await disabled.dynamicToolProvider({tool:'arcforge_catalog',arguments:{action:'resolve',query:'arckit-product-assets'}})).status,'not-found');
+ } finally {await rm(f.root,{recursive:true,force:true});}
+});

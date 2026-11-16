@@ -38,24 +38,13 @@ test('Chat restores per-scope sessions and unsent drafts without interrupting or
  assert.equal(sessions[0].status,'running');assert.deepEqual(sessions.map(s=>s.project_id),['local-A','local-B']);
 });
 
-test('Today scope expansion keeps the current valid responsibility before remembered selection',async()=>{
- const {readFile}=await import('node:fs/promises'),{default:vm}=await import('node:vm');
- const source=await readFile(new URL('../desktop/renderer/renderer.js',import.meta.url),'utf8');
- const fn=source.slice(source.indexOf('async function performGlobalScopeChange('),source.indexOf('\nlet chatComposer;'));
- const state={page:'today',selectedProjectId:'A',todaySelectionEpoch:0,todaySelectedItemId:'current'};
- const context={state,globalScopeEpoch:0,scheduleTodayPreferencePersistence(){},rememberScopeViews:()=>({today:{id:'current',project_id:'A'}}),rememberedScopeViews:()=>({today:'remembered'}),chatScopeController:{capture(){},async reconcile(){}},chatStateCoordinator:{async flushDraft(){}},setPlatformTaskSelectionIntent(){},workQueryState:{clear(){}},projectWorkbenchSurface:{async scopeChanged(){}},renderCommandBar(){},renderWorkset(){},renderChat(){},refreshSnapshot:async()=>{},render(){},globalScope:()=>({projectIds:state.selectedProjectId==='all'?['A','B']:[state.selectedProjectId]}),includesProject:(scope,id)=>scope.projectIds.includes(id)};
- const change=vm.runInNewContext('('+fn+')',context);
- await change('all');assert.equal(state.todaySelectedItemId,'current');
- await change('B');assert.equal(state.todaySelectedItemId,'remembered');
-});
-
 test('global runtime navigation changes workset and product before selecting the target task',async()=>{
  const {readFile}=await import('node:fs/promises'),{default:vm}=await import('node:vm');
  const source=await readFile(new URL('../desktop/renderer/renderer.js',import.meta.url),'utf8');
  const start=source.indexOf("document.getElementById('globalRuntimeObjects').addEventListener");
  const code=source.slice(start,source.indexOf("  document.getElementById('globalOpenAutomation')",start));
  let listener,request;const calls=[],menu={open:true};const state={selectedProjectId:'A',platform:{active_workset:{id:'first'},worksets:[{id:'second',project_ids:['B']}]}};
- vm.runInNewContext(code,{state,document:{getElementById:id=>id==='globalRuntimeObjects'?{addEventListener:(_event,fn)=>listener=fn}:menu},runAction:fn=>(request=fn()),includesProject:()=>false,globalScope:()=>({}),changeGlobalScope:async(...args)=>calls.push(['scope',...args]),showPage:p=>calls.push(['page',p]),projectWorkbenchSurface:{refresh:async()=>calls.push(['refresh']),selectTask:async id=>calls.push(['task',id])}});
+ vm.runInNewContext(code,{state,document:{getElementById:id=>id==='globalRuntimeObjects'?{addEventListener:(_event,fn)=>listener=fn}:menu},runAction:fn=>(request=fn()),includesProject:()=>false,globalScope:()=>({}),changeGlobalScope:async(...args)=>calls.push(['scope',...args]),showPage:p=>calls.push(['page',p]),openWorkTaskChat:async task=>calls.push(['chat',task.id,task.project_id])});
  listener({target:{closest:()=>({dataset:{globalProject:'B',globalTask:'task-B'}})}});await request;
- assert.deepEqual(calls,[['scope','B','second'],['page','project-workbench'],['refresh'],['task','task-B']]);assert.equal(menu.open,false);
+ assert.deepEqual(calls,[['scope','B','second'],['chat','task-B','B']]);assert.equal(menu.open,false);
 });

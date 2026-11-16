@@ -869,32 +869,8 @@ test("desktop primary surface is a simultaneous multi-product platform while pre
     readFile(chatStateCoordinatorPath, "utf8")
   ]);
 
-  assert.match(html, /PERSONAL · TODAY/);
-  for (const id of ["todayProjectRail", "todayResponsibilityList", "todayOperator", "todayInterventionMode", "todayConfigurationMode"]) {
-    assert.match(html, new RegExp(`id="${id}"`));
-  }
-  assert.doesNotMatch(html, /跨产品下一步|todayPrimaryAction|todayMetricGrid|todayProductGrid|todayWorkList|todayAttentionList/);
-  assert.match(source, /deriveTodayWorkspace/);
-  assert.match(source, /async function performTodayAction\(item, action\)/);
-  assert.match(source, /els\.todayAddProjectButton\.onclick = \(\) => runAction\(editCurrentWorkset\)/);
-  assert.match(source, /async function editCurrentWorkset\(\)[\s\S]+同时选择要在 Today、Work、Automation 和 Feedback 展示的产品/);
-  assert.match(source, /api\.updateWorkset\(\{ id: activeWorkset\.id, project_ids: projectIds \}\)/);
-  assert.match(source, /function hydrateTodayPreference\(preference = \{\}\)/);
-  assert.match(source, /api\.setTodayPreference\(preference\)/);
-  assert.match(source, /setupByProject: state\.todaySetupByProject/);
-  assert.match(source, /sections: workSurface \? \["tasks"\] : \["overview", "organizations", "members", "tasks", "feedback", "today"\]/);
-  for (const capability of ["decideChatApproval", "submitIntervention", "confirmAutomationExternalDependency", "resolveAutomationRecovery", "submitAcceptanceFeedback", "retryFeedbackTaskLink", "setProjectParticipation"]) {
-    assert.match(source, new RegExp(capability));
-  }
-  assert.match(source, /state\.todaySubmittingItemId = item\.id[\s\S]*state\.todayResult = \{ item_id: item\.id/);
-  assert.match(source, /catch \(error\) \{\s*state\.todayActionError = error\?\.message \|\| String\(error\);\s*throw error;/);
-  assert.match(source, /delete state\.todayDrafts\[item\.id\]/);
-  assert.match(source, /来源已确认/);
-  assert.match(styles, /\.today-workspace \{[^}]*grid-template-columns: minmax\(210px, 250px\) minmax\(300px, 370px\) minmax\(420px, 1fr\)/);
-  for (const page of ["today", "organization", "work", "command", "feedback"]) {
-    assert.match(html, new RegExp(`data-page="${page}"`));
-  }
-  assert.match(html, /data-page-view="today"/);
+  assert.doesNotMatch(html, /data-page="today"|id="todayView"/);
+  assert.match(html, /data-page="product"[\s\S]*data-page="chat"/);
   assert.match(html, /data-page-view="organization"/);
   assert.match(html, /data-page-view="work"/);
   assert.match(html, /data-page-view="feedback"/);
@@ -1079,9 +1055,9 @@ test("desktop keeps the remaining lifecycle previews inert while Chat is a real 
   assert.match(sidebar, /class="primary-nav"/);
   assert.doesNotMatch(html, /id="projectWorkbenchNav"|class="legacy-pages-menu"/);
   const orderedLabels = [
-    "PERSONAL", "Today", "Chat", "Thing", "PRODUCT", "Product",
-    "PRODUCT LIFECYCLE", "Idea", "Work", "Automation", "Release", "Operations", "Feedback",
-    "ORGANIZATION", "Organization", "Engineering"
+    "产品", "Product", "Chat",
+    "Idea", "Work", "Automation", "Release", "Operations", "Feedback",
+    "组织", "Organization", "Engineering"
   ];
   let cursor = -1;
   for (const label of orderedLabels) {
@@ -1796,11 +1772,6 @@ test("Work exposes local-projection filters, task hierarchy, complete detail, su
   assert.match(source, /function setPlatformTaskSelectionIntent\(taskId = ""\) \{[\s\S]+markPlatformTaskSelectionIntent\(\);[\s\S]+state\.selectedPlatformTaskId = String\(taskId \|\| ""\)/);
   assert.match(source, /function invalidatePlatformTaskSelectionContext\(\) \{[\s\S]+state\.platformTaskSelectionContextEpoch \+= 1;[\s\S]+setPlatformTaskSelectionIntent\(""\);[\s\S]+async function logout\(\)[\s\S]+invalidatePlatformTaskSelectionContext\(\)/);
   assert.match(source, /data-platform-task-select[\s\S]+setPlatformTaskSelectionIntent\(row\.dataset\.platformTaskSelect\)/);
-  assert.match(source, /data-today-open-work/);
-  assert.match(source, /function todayConfigurationActions\(item, setup\)/);
-  assert.match(source, /apply_project_setup: "确认写入项目环境"/);
-  assert.match(source, /recover_project_setup: "备份并恢复"/);
-  assert.match(source, /checkSetupReadinessForSelection\(item\.context\?\.local_project_id, \{ presentSetup: false \}\)/);
   // organization 选择本地目录后必须留在本页：默认不弹全屏 Setup/登录检测，且 setup 事件不得抢占
   assert.match(source, /async function bindProjectWorkspace\(workspace, \{ surface = "inline" \} = \{\}\)/);
   assert.match(source, /bindProjectWorkspace\(findWorkspace\(button\.dataset\.organizationBindWorkspace\), \{ surface: "organization" \}\)/);
@@ -1811,11 +1782,6 @@ test("Work exposes local-projection filters, task hierarchy, complete detail, su
   assert.match(source, /showToast\("已绑定本地目录；聊天草稿已保留"\)/);
   assert.match(source, /api\.onSetupEvent\(\(readiness\) => \{[\s\S]*if \(state\.setupPresentationRequested \|\| isBlockingSetupStatus\(readiness\)\)[\s\S]*renderSetup\(\);[\s\S]*else if \(state\.page === "organization"\) renderOrganization\(\)/);
   assert.match(source, /state\.setupPresentationRequested = false;\s+els\.setupReadiness\.classList\.add\("hidden"\)/);
-  assert.match(source, /state\.todaySetupByProject\[localProjectId\] = await api\.applySetupPlan/);
-  assert.match(source, /state\.todaySetupByProject\[localProjectId\] = await api\.recoverSetupUpgrade/);
-  assert.match(source, /function renderTodaySourceContext\(item\)/);
-  assert.match(source, /work_replacement_recovery: "Work 移动收口"/);
-  assert.match(source, /retryTaskProjectReplacement\(item\.source_object_id\)/);
   assert.match(source, /function renderPlatformWork\(\)[\s\S]+state\.selectedPlatformTaskId = String\(tasks\[0\]\?\.id \|\| ""\)/);
   assert.match(source, /api\.onAutomationEvent\(\(\) => \{\s*scheduleAutomationRefresh\(\);/);
   assert.match(source, /function scheduleAutomationRefresh\(delay = 80\)[\s\S]+if \(state\.refreshing\) \{\s*scheduleAutomationRefresh\(delay\);\s*return;\s*\}[\s\S]+refreshSnapshot\(\{ quiet: true \}\)/);
@@ -1832,44 +1798,6 @@ test("Work exposes local-projection filters, task hierarchy, complete detail, su
   assert.match(styles, /\.task-markdown-detail/);
   assert.match(styles, /\.task-markdown-detail blockquote/);
   assert.match(styles, /\.task-markdown-link[^}]+cursor: pointer/);
-});
-
-test("Today directly renders acceptance issue progress and preserves valid selection after submission", async () => {
-  const source = await readFile(rendererPath, "utf8");
-  const todayRender = source.slice(source.indexOf("function renderToday()"), source.indexOf("\nfunction renderTodayResult"));
-  const todayOperator = source.slice(source.indexOf("function renderTodayOperator(item, view)"), source.indexOf("\nfunction renderTodaySourceContext"));
-  const sourceContext = source.slice(source.indexOf("function renderTodaySourceContext(item)"), source.indexOf("\nfunction todayFactRows"));
-  const acceptanceSheet = source.slice(source.indexOf("async function openTodayAcceptanceIssue(item)"), source.indexOf("\nfunction todayPreference"));
-  const actionFlow = source.slice(source.indexOf("async function performTodayAction(item, action)"), source.indexOf("\nasync function performTodayProjectSetupAction"));
-  const editFlow = source.slice(source.indexOf("async function editTodayTaskContent(item)"), source.indexOf("\nasync function submitTaskEdit"));
-  const manageRule = source.slice(source.indexOf("function canManagePlatformTask(task)"), source.indexOf("\nfunction servicePriority"));
-
-  assert.match(source, /createKeyedDetailSurface/);
-  assert.match(todayRender, /todayDetailSurface\.render\(\{[\s\S]+contextId: `\$\{view\.mode\}:\$\{view\.selected_item\?\.id \|\| "empty"\}`/);
-  assert.doesNotMatch(todayRender, /els\.todayOperator\.innerHTML\s*=/);
-  assert.match(todayOperator, /const needsDraft = item\.source === "automation"/);
-  assert.doesNotMatch(todayOperator, /验收问题或补充说明/);
-  assert.match(sourceContext, /验收问题与进展/);
-  assert.match(sourceContext, /class="acceptance-feedback-list"/);
-  assert.match(sourceContext, /issue\.original_feedback/);
-  assert.match(sourceContext, /issue\.status/);
-  assert.match(sourceContext, /issue\.progress/);
-  assert.doesNotMatch(sourceContext, /<details|today-context-disclosure/);
-  assert.match(actionFlow, /await api\.submitAcceptanceFeedback\([^\n]+\n\s+await refreshSnapshot\(\{ quiet: true, afterMutation: true \}\)/);
-  assert.match(actionFlow, /if \(action !== "raise_acceptance_issue"\) state\.todaySelectedItemId = ""/);
-  assert.match(todayOperator, /data-today-acceptance-issue/);
-  assert.match(todayOperator, /\$\{acceptanceIssueButton\}\$\{editTaskButton\}/);
-  assert.match(todayOperator, /filter\(\(action\) => action !== "raise_acceptance_issue"\)/);
-  assert.match(acceptanceSheet, /openPlatformAction\(\{[\s\S]+title: "提出验收问题"/);
-  assert.match(acceptanceSheet, /platformField\("message", "验收问题", \{[\s\S]+type: "textarea"/);
-  assert.match(acceptanceSheet, /await performTodayAction\(item, "raise_acceptance_issue"\)/);
-  assert.match(acceptanceSheet, /querySelector\("\[data-today-acceptance-issue\]"\)[\s\S]+focus/);
-  assert.match(todayOperator, /item\.source === "work" && canManagePlatformTask\(item\)/);
-  assert.match(todayOperator, /data-today-edit-task/);
-  assert.match(todayRender, /editTodayTaskContent\(view\.selected_item\)/);
-  assert.match(editFlow, /await editTask\(taskId\)/);
-  assert.doesNotMatch(editFlow, /openPlatformAction|platformField|executeManagedAction/);
-  assert.match(manageRule, /if \(task\.state !== "in_progress"\) return true;[\s\S]+findWorkspace\(task\.project_id\)/);
 });
 
 test("Work opens allowed Markdown links through a bounded main-process capability", async () => {
@@ -2553,59 +2481,6 @@ test('Automation presents every current closeout disposition with the shared clo
     assert.equal(presentation.title, '任务收尾结果');
     assert.deepEqual(presentation.fields.find((field) => field.label === 'Status').values, [status]);
   }
-});
-
-test('workbench activation follows Workshop authentication through startup, login and logout', async () => {
-  const source = await readFile(rendererPath, 'utf8');
-  const start = source.indexOf('function renderPageVisibility()');
-  const end = source.indexOf('\nfunction renderNavigation()', start);
-  const activations = [], surfaces = [];
-  const state = { page: 'project-workbench', authentication: { authenticated: false }, platform: {} };
-  const context = vm.createContext({
-    state,
-    document: { body: { classList: { toggle() {} } }, querySelectorAll: () => [] },
-    renderedWorkspaceSurface: "",
-    api: { setWorkspaceSurface: surface => surfaces.push(surface) },
-    projectWorkbenchSurface: { show: active => activations.push(active) },
-    engineeringSurface: { show() {} }, releaseSurface: { show() {} },
-    chatConversationSurface: { setSuspended() {} }
-  });
-  vm.runInContext(source.slice(start, end), context);
-  for (const authenticated of [false, true, false]) {
-    state.authentication.authenticated = authenticated;
-    vm.runInContext('renderPageVisibility()', context);
-  }
-  assert.deepEqual(activations, [false, true, false]);
-  assert.deepEqual(surfaces, ['workbench']);
-  for (const page of ['chat', 'chat', 'command']) {
-    state.page = page;
-    vm.runInContext('renderPageVisibility()', context);
-  }
-  assert.deepEqual(surfaces, ['workbench', 'chat', 'legacy']);
-  assert.deepEqual(activations.slice(3), [false, false, false]);
-});
-
-test('workbench polling checks authentication without loading legacy snapshots', async () => {
-  const source = await readFile(rendererPath, 'utf8');
-  const start = source.indexOf('async function refreshProjectWorkbench()');
-  const end = source.indexOf('\nfunction scheduleRefresh(', start);
-  let authentication = { authenticated: true }, reads = 0, refreshes = 0, routes = 0;
-  const state = { page: 'project-workbench', authentication: {} };
-  const context = vm.createContext({ state,
-    api: { getAuthStatus: async () => { reads++;return authentication; } },
-    normalizeAuthentication: value => value,
-    renderPageVisibility() {}, renderNavigation() {}, routeAuthentication() { routes++; },
-    projectWorkbenchSurface: { refresh: async () => { refreshes++; } }
-  });
-  vm.runInContext(source.slice(start, end), context);
-  await vm.runInContext('refreshProjectWorkbench()', context);
-  assert.equal(reads, 1);assert.equal(refreshes, 1);assert.equal(routes, 1);
-  authentication = { authenticated: false, status: 'logged_out' };
-  await vm.runInContext('refreshProjectWorkbench()', context);
-  assert.equal(state.authentication.status, 'logged_out');assert.equal(refreshes, 1);assert.equal(routes, 2);
-  state.page = 'work';
-  await vm.runInContext('refreshProjectWorkbench()', context);
-  assert.equal(refreshes, 1);assert.equal(routes, 2);
 });
 
 test('feedback 实时刷新：onWorkSyncEvent 命中 feedback.message.created 时刷新打开的会话', async () => {

@@ -38,7 +38,7 @@ try {
     try {
       await win.loadFile(join(here, '../../desktop/renderer/index.html'));
       await pause();
-      for (const page of ['command', 'chat', 'project-workbench']) {
+      for (const page of ['command', 'chat']) {
         win.setSize(1440, 960);
         await js(`document.querySelector('[data-page="${page}"]').click()`);
         await pause();

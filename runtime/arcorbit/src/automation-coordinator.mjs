@@ -80,7 +80,7 @@ export function createAutomationCoordinator(options) {
   }
 
   async function ensureKnownLanes(store = null) {
-    store ||= await runManager.readDesktopStore();
+    store ||= await readAutomationStore(runManager);
     const automation = ensureExecutionCollections(store.automation || {});
     const keys = new Set([
       ...Object.keys(automation.active_executions),
@@ -97,7 +97,7 @@ export function createAutomationCoordinator(options) {
       : {
           schema_version: "desktop-state-view/v1",
           revision: 0,
-          state: await runManager.readDesktopStore()
+          state: await readAutomationStore(runManager)
         });
     const projectedStore = sharedWorkSync.attachLocalProjection({
       ...stateView.state,
@@ -118,6 +118,14 @@ export function createAutomationCoordinator(options) {
   }
 
   async function getSnapshot(filter = {}, stateView = null) {
+    return querySnapshot(value => value, filter, stateView);
+  }
+
+  async function querySnapshot(select, filter = {}, stateView = null) {
+    return structuredClone(select(await buildSnapshot(filter, stateView)));
+  }
+
+  async function buildSnapshot(filter = {}, stateView = null) {
     const queryContext = await captureQueryContext(stateView);
     const { store } = await ensureKnownLanes(queryContext.store);
     const [base, laneSnapshots] = await Promise.all([
@@ -234,7 +242,7 @@ export function createAutomationCoordinator(options) {
   async function reconcileReadinessRecoveries() {
     if (readinessRecoveryPromise) return readinessRecoveryPromise;
     readinessRecoveryPromise = (async () => {
-      const store = await runManager.readDesktopStore();
+      const store = await readAutomationStore(runManager);
       const automation = ensureExecutionCollections(store.automation || {});
       const recoveries = (automation.recovery_items || []).filter((item) => item.type === "readiness_failed");
       if (recoveries.length === 0) return false;
@@ -324,9 +332,9 @@ export function createAutomationCoordinator(options) {
   async function enqueueTask(taskId) {
     const projection = await sharedWorkSync.getSnapshot();
     const task = projection.tasks.find(item => String(item.id) === String(taskId));
-    if(task?.state==='in_progress' && Object.values((await runManager.readDesktopStore()).automation.active_executions || {}).some(e=>String(e.task_id)===String(taskId)))return getSnapshot();
+    if(task?.state==='in_progress' && Object.values((await readAutomationStore(runManager)).automation.active_executions || {}).some(e=>String(e.task_id)===String(taskId)))return getSnapshot();
     if (!task || task.state !== 'pending' || String(task.executor_id) !== String(projection.user?.id)) throw new Error('只有分配给自己的待处理事情可以 Auto。');
-    const store = await runManager.readDesktopStore();
+    const store = await readAutomationStore(runManager);
     if (!store.automation.project_bindings?.[task.project_id]) throw new Error('项目尚未绑定本地工作区。');
     await updateAutomation(automation => { automation.requested_tasks ||= {}; automation.requested_tasks[task.id] = String(task.project_id); });
     await sync();
@@ -439,7 +447,7 @@ export function createAutomationCoordinator(options) {
   }
 
   async function submitAcceptanceFeedback(input) {
-    const store = sharedWorkSync.attachLocalProjection(await runManager.readDesktopStore());
+    const store = sharedWorkSync.attachLocalProjection(await readAutomationStore(runManager));
     const sourceTaskId = String(input?.taskId || input?.task_id || input?.source_task_id || "");
     const sourceTask = store.automation.snapshot?.tasks?.find((item) => String(item.id) === sourceTaskId);
     const projectId = String(input?.source_project_id || input?.project_id || sourceTask?.project_id || "");
@@ -472,7 +480,7 @@ export function createAutomationCoordinator(options) {
   }
 
   async function updateTaskState(input) {
-    const store = sharedWorkSync.attachLocalProjection(await runManager.readDesktopStore());
+    const store = sharedWorkSync.attachLocalProjection(await readAutomationStore(runManager));
     const task = store.automation.snapshot?.tasks?.find((item) => String(item.id) === String(input?.taskId || input?.task_id));
     const laneKey = String(store.automation.project_bindings?.[String(task?.project_id || "")] || "");
     return laneKey ? ensureLane(laneKey).updateTaskState(input) : sharedWorkSync.updateTaskState(input);
@@ -524,6 +532,7 @@ export function createAutomationCoordinator(options) {
       for (const coordinator of laneCoordinators.values()) coordinator.dispose();
     },
     getSnapshot,
+    querySnapshot,
     sync,
     refreshProject,
     handleTaskProjectionChanged,
@@ -551,9 +560,32 @@ export function createAutomationCoordinator(options) {
   };
 }
 
+// Internal reads own mutable Automation controls but share the committed task
+// graph. Public snapshots copy only after projection. Legacy adapters retain
+// their owned-read contract when no immutable state view is available.
+async function readAutomationStore(runManager) {
+  if (!runManager.captureDesktopStateView) return runManager.readDesktopStore();
+  const { state } = await runManager.captureDesktopStateView();
+  const { snapshot, realtime, ...controls } = state.automation || {};
+  return {
+    ...state,
+    automation: {
+      ...structuredClone(controls),
+      ...(snapshot ? { snapshot: { ...snapshot } } : {}),
+      ...(realtime ? { realtime: { ...realtime } } : {})
+    }
+  };
+}
+
 function createLaneRunManager(runManager, workspaceKey, { subscribe = true } = {}) {
   return new Proxy(runManager, {
     get(target, property) {
+      if (property === "captureDesktopStateView" && typeof target.captureDesktopStateView === "function") {
+        return async () => {
+          const view = await target.captureDesktopStateView();
+          return { ...view, state: projectLaneStore(view.state, workspaceKey) };
+        };
+      }
       if (property === "readDesktopStore") {
         return async () => projectLaneStore(await target.readDesktopStore(), workspaceKey);
       }
@@ -586,7 +618,7 @@ function createLaneTaskStateBoundary(sharedWorkSync, runManager, workspaceKey) {
     return projected;
   }
   async function localSnapshot() {
-    return attachLocalProjection(projectLaneStore(await runManager.readDesktopStore(), workspaceKey)).automation.snapshot;
+    return attachLocalProjection(projectLaneStore(await readAutomationStore(runManager), workspaceKey)).automation.snapshot;
   }
   return {
     attachLocalProjection,
@@ -848,7 +880,7 @@ function createLaneAutomationCoordinator({
       : null;
     const selectedProjectId = String(filter.project_id || "all");
     const selectedState = TASK_STATES.includes(filter.state) ? filter.state : "";
-    const tasks = automation.snapshot.tasks
+    const tasks = (filter.include_tasks === false ? [] : automation.snapshot.tasks)
       .filter((task) => selectedProjectId === "all" || String(task.project_id) === selectedProjectId)
       .filter((task) => !selectedState || task.state === selectedState)
       .map((task) => enrichTask(task, {
@@ -2836,7 +2868,7 @@ function createLaneAutomationCoordinator({
   }
 
   async function readStore() {
-    const store = await runManager.readDesktopStore();
+    const store = await readAutomationStore(runManager);
     return workSync.attachLocalProjection(store);
   }
 

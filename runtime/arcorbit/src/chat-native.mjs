@@ -14,24 +14,28 @@ export function createChatNative({runManager,workSync,workbench,automation,chat,
  const leases=new Map(),turns=new Map(),queues=new Map();
  // Catalog, authorization and task context use metadata only. Receipts still update messages.
  const readStore=()=>runManager.readDesktopChatMetadata?.() || runManager.readDesktopStore();
+ const queryWork=select=>workSync.querySnapshot ? workSync.querySnapshot(select) : workSync.getSnapshot().then(select);
+ const projectCatalog=work=>work.project_catalog?.length?work.project_catalog:work.projects||[];
  const updateStore=fn=>runManager.updateDesktopStoreWithMessages?.(fn) || runManager.updateDesktopStore(fn);
  async function projectContext(projectId,sessionId=''){
-  const [scope,store,work]=await Promise.all([getAccountScope(),readStore(),workSync.getSnapshot()]);
+  const [scope,store]=await Promise.all([getAccountScope(),readStore()]);
   if(!scope)throw Error('请先登录 Workshop 后使用待办能力。');
   const local=store.projects.find(p=>p.id===projectId);if(!local)throw Error('本地工作区不可用。');
   const session=sessionId?findSessionById(store,sessionId)?.session:null;
   if(sessionId&&(!session||session.project_id!==projectId))throw Error('会话与工作区不匹配。');
   if(session?.workbench_account_scope&&session.workbench_account_scope!==scope)throw Error('会话属于另一个账号。');
-  const projects=work.project_catalog?.length?work.project_catalog:work.projects || [];
-  const remote=projects.filter(p=>store.automation.project_bindings?.[p.id]===projectId);
-  const project=session?.remote_project_id?remote.find(p=>String(p.id)===String(session.remote_project_id)):remote.length===1?remote[0]:null;
-  if(!project)throw Error('请为当前工作区绑定唯一的可访问项目。');
+  const {project,work}=await queryWork(snapshot=>{
+   const remote=projectCatalog(snapshot).filter(p=>store.automation.project_bindings?.[p.id]===projectId);
+   const project=session?.remote_project_id?remote.find(p=>String(p.id)===String(session.remote_project_id)):remote.length===1?remote[0]:null;
+   if(!project)throw Error('请为当前工作区绑定唯一的可访问项目。');
+   return {project,work:{tasks:(snapshot.tasks||[]).filter(t=>String(t.project_id)===String(project.id)),tags:(snapshot.tags||[]).filter(t=>String(t.project_id)===String(project.id))}};
+  });
   return {scope,store,work,local,project,session};
  }
  async function authorizeSession(session,accessContext){
   if(!session.workbench_account_scope)return true;
   if(accessContext){
-   accessContext.nativeScope ||= Promise.all([getAccountScope(),workSync.getSnapshot()]);
+   accessContext.nativeScope ||= Promise.all([getAccountScope(),queryWork(snapshot=>({project_catalog:projectCatalog(snapshot)}))]);
    const [scope,work]=await accessContext.nativeScope,store=accessContext.store;
    return scope===session.workbench_account_scope&&(work.project_catalog?.length?work.project_catalog:work.projects||[]).some(p=>String(p.id)===String(session.remote_project_id)&&store.automation.project_bindings?.[p.id]===session.project_id);
   }

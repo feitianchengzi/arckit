@@ -1,12 +1,12 @@
 /* A single product-wide control surface, independent of the active page. */
-body, body.project-workbench-active { --commandbar-height:var(--layout-commandbar-height); }
-.app-stage, .chat-active .app-stage, .project-workbench-active .app-stage { grid-template-rows:var(--layout-commandbar-height) minmax(0,1fr); }
-.commandbar, .chat-active .commandbar, .project-workbench-active .commandbar { display:flex; height:var(--layout-commandbar-height); padding:0 18px; z-index:50; }
+body{ --commandbar-height:var(--layout-commandbar-height); }
+.app-stage, .chat-active .app-stage{ grid-template-rows:var(--layout-commandbar-height) minmax(0,1fr); }
+.commandbar, .chat-active .commandbar{ display:flex; height:var(--layout-commandbar-height); padding:0 18px; z-index:50; }
 .commandbar-actions { flex:1; min-width:0; width:100%; gap:8px; }
-.commandbar .product-set-cluster, .project-workbench-active .commandbar #productSetCluster { display:flex; margin-right:auto; min-width:0; }
+.commandbar .product-set-cluster{ display:flex; margin-right:auto; min-width:0; }
 .commandbar .workset-control, .commandbar .product-scope-control { min-width:0; }
 .commandbar select { max-width:180px; min-width:0; text-overflow:ellipsis; }
-.commandbar .automation-toggle, .project-workbench-active .commandbar .automation-toggle { display:flex; }
+.commandbar .automation-toggle{ display:flex; }
 .global-status-menu { position:relative; flex:none; -webkit-app-region:no-drag; }
 .global-status-menu > summary { display:flex; align-items:center; min-height:36px; cursor:pointer; color:var(--semantic-text); list-style:none; font-size:var(--type-label); white-space:nowrap; }
 .global-status-menu > summary { gap:8px; padding:0 9px; border:1px solid var(--semantic-control-border); border-radius:6px; background:var(--semantic-elevated); box-sizing:border-box; }
@@ -22,10 +22,6 @@ body, body.project-workbench-active { --commandbar-height:var(--layout-commandba
 .global-popover small { color:var(--semantic-muted); font-size:var(--type-caption); }
 .global-popover button { margin-top:8px; }
 .commandbar summary,.commandbar details,.commandbar a { -webkit-app-region:no-drag; }
-.pw-shell { grid-template-rows:minmax(0,1fr); }
-.pw-top { display:none; }
-.pw-shell .pw-list { top:0; }
-.pw-composer-head > .pw-list-toggle { margin-left:auto; }
 .profile-button > .account-avatar { grid-row:1 / 3; }
 :root[data-window-control-mode="custom"] .commandbar { padding-right:154px; }
 @media(max-width:1100px) {
@@ -35,11 +31,11 @@ body, body.project-workbench-active { --commandbar-height:var(--layout-commandba
  .commandbar #accountSync span { max-width:125px; overflow:hidden; text-overflow:ellipsis; }
 }
 @media(max-width:760px) {
- body,body.project-workbench-active,body.chat-active { --sidebar-width:0px; min-width:0; }
+ body,body.chat-active { --sidebar-width:0px; min-width:0; }
  .desktop-app > .sidebar { display:none; }
  .page-navigation-toggle { display:flex; align-items:center; justify-content:center; width:36px; }
  body.page-navigation-open .desktop-app > .sidebar { display:flex; position:fixed; inset:0 auto 0 0; width:220px; padding-top:54px; z-index:80; box-shadow:var(--shadows-small); }
- .commandbar,.chat-active .commandbar,.project-workbench-active .commandbar { padding-left:50px; padding-right:8px; }
+ .commandbar,.chat-active .commandbar{ padding-left:50px; padding-right:8px; }
  :root[data-window-control-mode="native-macos"] .commandbar { padding-left:124px; }
  :root[data-window-control-mode="custom"] .commandbar { padding-right:146px; }
  .commandbar-actions { gap:4px; overflow-x:auto; scrollbar-width:thin; }
@@ -76,3 +72,43 @@ body, body.project-workbench-active { --commandbar-height:var(--layout-commandba
 
 /* Quick capture stays outside the compact status menu. */
 .commandbar #globalCreateTaskButton { flex:none; -webkit-app-region:no-drag; }
+
+/* One shared toolbar; the native control corner has no vertical divider. */
+body, body.chat-active{ --layout-commandbar-height:44px; }
+.desktop-app { padding-top:0; }
+.commandbar, .chat-active .commandbar{
+ position:fixed; top:0; left:0; right:0; height:44px; padding:0 16px 0 100px;
+ z-index:75; background:var(--semantic-canvas); -webkit-app-region:drag;
+}
+.commandbar-actions { width:auto; }
+.commandbar .product-set-cluster { margin-right:24px; }
+.commandbar .global-scope-menu { margin-right:auto; }
+.window-controls { z-index:100; }
+@media(min-width:761px) {
+ .desktop-app > .sidebar,
+ :root[data-window-control-mode="native-macos"] .desktop-app > .sidebar {
+   position:relative; padding:52px 8px 12px; border-right:0;
+ }
+ .desktop-app > .sidebar::after { content:""; position:absolute; right:0; top:44px; bottom:0; width:1px; background:var(--semantic-divider); pointer-events:none; }
+ :root[data-window-fullscreen="true"] .desktop-app > .sidebar { padding-top:4px; }
+ :root[data-window-fullscreen="true"] .sidebar-brand { position:relative; z-index:76; }
+ :root[data-window-fullscreen="true"] .commandbar { padding-left:76px; }
+}
+@media(max-width:760px) {
+ .page-navigation-toggle, :root[data-window-control-mode="native-macos"] .page-navigation-toggle { top:4px; left:84px; }
+ :root[data-window-control-mode="native-macos"] .commandbar { padding-left:124px; }
+ :root[data-window-fullscreen="true"] .page-navigation-toggle { left:8px; }
+ :root[data-window-fullscreen="true"] .commandbar { padding-left:50px; }
+ .global-status-menu[open] .global-popover,
+ .commandbar .global-scope-menu[open] #productSetCluster,
+ .global-controls-menu[open] .global-controls-content { top:48px; }
+}
+/* The fixed toolbar still owns track one; content starts below it. */
+.app-stage > .view-host { grid-row:2; }
+@media(min-width:761px) {
+ :root[data-window-fullscreen="true"][data-window-control-mode] .desktop-app > .sidebar { padding-top:4px; }
+ :root[data-window-fullscreen="true"][data-window-control-mode] .commandbar { padding-left:76px; }
+ .commandbar #globalCreateTaskButton { margin-left:auto; }
+}
+
+.workspace-settings-actions { display:flex; gap:10px; flex-wrap:wrap; }

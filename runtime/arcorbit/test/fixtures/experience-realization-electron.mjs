@@ -26,7 +26,7 @@ app.whenReady().then(async () => {
     await window.loadFile(join(fixtureDir, "../../desktop/renderer/index.html"));
     await wait(300);
     const result = await window.webContents.executeJavaScript(`(async () => {
-      const pages = ["today", "work", "feedback", "command", "chat", "idea", "organization", "release", "operations", "engineering"];
+      const pages = ["work", "feedback", "command", "chat", "idea", "organization", "release", "operations", "engineering"];
       const visible = (node) => {
         const style = getComputedStyle(node);
         const rect = node.getBoundingClientRect();
@@ -94,25 +94,6 @@ app.whenReady().then(async () => {
         document.body.append(conversationSample);
       }
       const conversationFontPx = Number.parseFloat(getComputedStyle(conversationSample).fontSize);
-      document.querySelector('[data-page="today"]').click();
-      await new Promise((resolve) => setTimeout(resolve, 120));
-      const todayWorkspace = document.querySelector(".today-workspace");
-      const todayPanes = [...todayWorkspace.children].map((node) => node.getBoundingClientRect().width);
-      document.querySelector("#todayAddProjectButton").click();
-      await new Promise((resolve) => setTimeout(resolve, 80));
-      const worksetProjects = [...document.querySelectorAll('#platformActionFields [name="project_ids"]')];
-      const today = {
-        workspace_columns: getComputedStyle(todayWorkspace).gridTemplateColumns.split(" ").length,
-        pane_widths: todayPanes,
-        project_rows: document.querySelectorAll("#todayProjectRail .today-project-row").length,
-        responsibility_rows: document.querySelectorAll("#todayResponsibilityList .today-responsibility-row").length,
-        sheet_visible: !document.querySelector("#platformActionOverlay").classList.contains("hidden"),
-        sheet_title: document.querySelector("#platformActionTitle").textContent,
-        workset_project_options: worksetProjects.map((input) => input.value),
-        selected_workset_projects: worksetProjects.filter((input) => input.checked).map((input) => input.value),
-        page_remains_active: document.querySelector('[data-page-view="today"]').classList.contains("is-active")
-      };
-      document.querySelector("#closePlatformActionButton").click();
       return {
         pages,
         visible_text_below_11: visibleTextBelow11,
@@ -133,17 +114,10 @@ app.whenReady().then(async () => {
         core_navigation_text_icons: navigation.filter((item) => [...item.childNodes].some((node) => node.nodeType === Node.ELEMENT_NODE && node.matches("span:not(.nav-item-status)") && node.textContent.trim())).length,
         table_font_px: tableFontPx,
         conversation_font_px: conversationFontPx,
-        today
       };
     })()`);
     window.setContentSize(1100, 800);
     await wait(160);
-    result.today_narrow = await window.webContents.executeJavaScript(`(() => ({
-      project_rail_display: getComputedStyle(document.querySelector(".today-project-rail")).display,
-      workspace_columns: getComputedStyle(document.querySelector(".today-workspace")).gridTemplateColumns.split(" ").length,
-      responsibility_visible: document.querySelector(".today-responsibility-rail").getBoundingClientRect().width > 0,
-      operator_visible: document.querySelector(".today-operator").getBoundingClientRect().width > 0
-    }))()`);
     process.stdout.write(`${JSON.stringify(result)}\n`);
   } finally {
     window.destroy();

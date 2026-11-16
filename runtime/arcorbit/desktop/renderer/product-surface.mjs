@@ -37,7 +37,7 @@ export function createProductSurface({api,normalizeChatSnapshot,formatTime,perfo
   async function load(refresh=false) {
     if(!isAuthenticated())return;
     if(listPromise)return listPromise;
-    listPromise=(async()=>{const next=await api.productSnapshot({refresh});if(!isAuthenticated())return;snapshot=next;loaded=true;renderToday();})();
+    listPromise=(async()=>{const next=await api.productSnapshot({refresh});if(!isAuthenticated())return;snapshot=next;loaded=true;})();
     try{await listPromise;}finally{listPromise=null;}
   }
   function inScope(p) {
@@ -239,16 +239,6 @@ export function createProductSurface({api,normalizeChatSnapshot,formatTime,perfo
     }));
   }
   function renderCurrent(){if(page==='product')renderList();else if(page==='idea')renderList(true);else if(page==='idea-add')renderIntake();else if(page==='product-detail')renderDetail();}
-  function renderToday() {
-    const host=el('todayProductContinuity');if(!host)return;
-    if(!isAuthenticated()){host.innerHTML='';return;}
-    const platform=getPlatform();const unread=(platform.product_workspaces||[]).filter(w=>inScope({remote_project_id:w.project_id||w.id})).filter(w=>Number(w.feedback_management?.unread_count)>0);
-    const pending=(snapshot.records||[]).filter(inScope).filter(p=>p.kind==='temporary'||p.kind==='product'&&p.record.revision>0||p.kind==='formal'&&p.sync.status==='local');
-    host.innerHTML=`<div>${button('new','＋ 添加 Idea')}</div><div><strong>继续整理</strong>${pending.slice(0,5).map(p=>`<button type="button" data-resume="${esc(p.id)}">${esc(p.name)} · ${esc(label(p))}</button>`).join('')||'<span>没有未完成录入</span>'}</div><div><strong>反馈新消息</strong>${unread.map(w=>`<button type="button" data-feedback-project="${esc(w.project_id||w.id)}">${esc(w.name||w.project_name||'项目')} · ${Number(w.feedback_management.unread_count)} 条未读</button>`).join('')||'<span>查看 Feedback 来源消息</span>'}</div>`;
-    bind(host);host.querySelectorAll('[data-resume]').forEach(b=>b.onclick=()=>action(()=>open(b.dataset.resume)));
-    host.querySelectorAll('[data-feedback-project]').forEach(b=>b.onclick=()=>action(()=>navigate('feedback',b.dataset.feedbackProject)));
-    if(!loaded&&!loading&&api.productSnapshot){loading=true;load(true).catch(()=>{}).finally(()=>{loading=false;});}
-  }
   api.onProductEvent?.(event=>{
     if(event.product_id===current?.id && chat && event.messages && chat.applyStreamEvent(event)){renderChat();return;}
     clearTimeout(eventTimer);eventTimer=setTimeout(()=>{
@@ -261,5 +251,5 @@ export function createProductSurface({api,normalizeChatSnapshot,formatTime,perfo
       }).catch(()=>{});
     },100);
   });
-  return {reset(){epoch++;contextKey='';scopeSelections.clear();current=null;chat=null;loaded=false;snapshot={ideas:[],records:[],projects:[],organizations:[],errors:[]};for(const id of ['productListHost','productDetailHost','ideaListHost','ideaEditor','ideaTranscript','todayProductContinuity'])el(id).innerHTML='';},async show(next){if(page!==next)epoch++;page=next;if(!isAuthenticated()||!api.productSnapshot)return;await load(!loaded||['product','idea'].includes(next));if(current && !snapshot.records.some(p=>p.id===current.id)){current=null;chat=null;}await scopeChanged(next==='product-detail');renderCurrent();if(page==='idea-add'&&current)await loadChat();},scopeChanged,renderToday};
+  return {reset(){epoch++;contextKey='';scopeSelections.clear();current=null;chat=null;loaded=false;snapshot={ideas:[],records:[],projects:[],organizations:[],errors:[]};for(const id of ['productListHost','productDetailHost','ideaListHost','ideaEditor','ideaTranscript'])el(id).innerHTML='';},async show(next){if(page!==next)epoch++;page=next;if(!isAuthenticated()||!api.productSnapshot)return;await load(!loaded||['product','idea'].includes(next));if(current && !snapshot.records.some(p=>p.id===current.id)){current=null;chat=null;}await scopeChanged(next==='product-detail');renderCurrent();if(page==='idea-add'&&current)await loadChat();},scopeChanged};
 }

@@ -12,10 +12,18 @@ export function initializeWindowControls({ api, closeButton, minimizeButton, max
     closeButton.tabIndex = -1;
     minimizeButton.tabIndex = -1;
     maximizeButton.tabIndex = -1;
-    return () => {};
+    let epoch = 0;
+    const apply = state => {
+      if (globalThis.document?.documentElement) document.documentElement.dataset.windowFullscreen = String(Boolean(state?.fullscreen));
+    };
+    const unsubscribe = api.onWindowState(state => { epoch++; apply(state); });
+    const initialEpoch = epoch;
+    Promise.resolve(api.getWindowState()).then(state => { if (epoch === initialEpoch) apply(state); }).catch(onError);
+    return typeof unsubscribe === "function" ? unsubscribe : () => {};
   }
 
   const applyState = (state = {}) => {
+    if (globalThis.document?.documentElement) document.documentElement.dataset.windowFullscreen = String(Boolean(state.fullscreen));
     const maximized = Boolean(state.maximized);
     maximizeButton.classList.toggle("is-maximized", maximized);
     maximizeButton.setAttribute("aria-label", maximized ? "还原窗口" : "最大化窗口");

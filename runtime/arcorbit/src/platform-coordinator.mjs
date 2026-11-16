@@ -1,10 +1,11 @@
+import { snapshotFromStore } from './work-sync-coordinator.mjs';
 import { matchesLocalTask } from './task-filter.mjs';
 import { randomUUID } from "node:crypto";
 import { normalizeWorkset } from "./desktop/desktop-store.mjs";
 import { normalizeWorkInspectorWidth } from "./desktop/work-inspector-preference.mjs";
 import { taskAttachmentHasObjectKey } from "./work-task-attachment-content.mjs";
 
-const SECTION_NAMES = new Set(["overview", "organizations", "members", "tasks", "feedback", "tags", "today"]);
+const SECTION_NAMES = new Set(["overview", "organizations", "members", "tasks", "feedback", "tags"]);
 const TASK_STATES = ["pending_review", "pending", "in_progress", "completed", "accepted", "cancelled", "blocked"];
 
 export function createPlatformCoordinator({ runManager, platformSource, workSync, automationCoordinator, now = () => new Date().toISOString() }) {
@@ -66,8 +67,10 @@ export function createPlatformCoordinator({ runManager, platformSource, workSync
       ? await runManager.captureDesktopStateView() : null;
     const [store, automation, workProjection, organizationsResult, participatingProjectsResult] = await Promise.all([
       stateView?.state || runManager.readDesktopStore(),
-      automationCoordinator.getSnapshot({}, stateView),
-      workSync.getSnapshot({}, stateView),
+      automationCoordinator.querySnapshot
+        ? automationCoordinator.querySnapshot(platformAutomationSnapshot, { include_tasks: false }, stateView)
+        : automationCoordinator.getSnapshot({}, stateView),
+      stateView ? snapshotFromStore(stateView.state) : workSync.getSnapshot(),
       capture("organizations", () => platformSource.listOrganizations()),
       capture("projects", () => platformSource.listProjects())
     ]);
@@ -128,7 +131,6 @@ export function createPlatformCoordinator({ runManager, platformSource, workSync
     ]);
     const selectedIds = new Set(activeWorkset?.project_ids || []);
     const selectedProjects = projectCatalog.filter((project) => selectedIds.has(String(project.id)));
-    const todayProjectIds = new Set(platform.today_project_ids || []);
     const automationProjects = new Map((automation.projects || []).map((project) => [String(project.id), project]));
     const bindingFactsById = localBindingFacts(store, automation);
 
@@ -202,33 +204,12 @@ export function createPlatformCoordinator({ runManager, platformSource, workSync
       };
     });
 
-    // Today spans the accessible Catalog, independently of Automation's task/view filters.
-    // Join only presentation fields from the independent issue owner; never persist them in Work.
-    const todayIssues = new Map();
-    if (sections.has("today")) {
-      for (const issue of store.automation?.acceptance_feedback_items || []) {
-        if (!issue.source_project_id || !issue.source_task_id) continue;
-        const key = JSON.stringify([String(issue.source_project_id), String(issue.source_task_id)]);
-        const items = todayIssues.get(key) || [];
-        items.push({
-          feedback_id: issue.feedback_id, original_feedback: issue.original_feedback,
-          status: issue.status, progress: issue.progress,
-          created_at: issue.created_at, updated_at: issue.updated_at
-        });
-        todayIssues.set(key, items);
-      }
-      for (const items of todayIssues.values()) {
-        items.sort((left, right) => String(right.created_at || "").localeCompare(String(left.created_at || "")));
-      }
-    }
-
-    return {
+    return structuredClone({
       generated_at: now(),
       source_status: deriveSourceStatus(automation.source_status, errors),
       user: automation.user,
       worksets: platform.worksets,
       active_workset: activeWorkset || null,
-      today_project_ids: [...todayProjectIds],
       ui_preferences: platform.ui_preferences,
       projects: projectCatalog.map((project) => projectProjection(project, automationProjects.get(String(project.id)), bindingFactsById.get(String(project.id)))),
       organizations: governanceRequested ? organizations : [],
@@ -239,11 +220,6 @@ export function createPlatformCoordinator({ runManager, platformSource, workSync
       project_members: projectMembers.map((member) => ({ ...member, project_name: projectCatalog.find((project) => String(project.id) === String(member.project_id))?.name || "" })),
       members: productWorkspaces.flatMap((workspace) => workspace.members),
       tasks: productWorkspaces.flatMap((workspace) => workspace.tasks),
-      today_tasks: sections.has("today")
-        ? projectCatalog.flatMap((project) => (localTaskResult(workProjection, String(project.id), {}, { tree: false }).value || [])
-          .map((task) => ({ ...task, project_id: String(project.id), project_name: String(project.name || ""),
-            acceptance_feedback_items: todayIssues.get(JSON.stringify([String(project.id), String(task.id)])) || [] })))
-        : [],
       task_trees: productWorkspaces.map((workspace) => workspace.task_tree).filter(Boolean),
       feedback_v1: productWorkspaces.flatMap((workspace) => workspace.feedback_v1),
       tags: productWorkspaces.flatMap((workspace) => workspace.tags),
@@ -273,7 +249,7 @@ export function createPlatformCoordinator({ runManager, platformSource, workSync
         task_claim_consistency: "weak_claim_consistency"
       },
       errors
-    };
+    });
   }
 
   async function queryWork(input = {}) {
@@ -285,7 +261,7 @@ export function createPlatformCoordinator({ runManager, platformSource, workSync
       ? await runManager.captureDesktopStateView() : null;
     const [store, workProjection] = await Promise.all([
       stateView?.state || runManager.readDesktopStore(),
-      workSync.getSnapshot({}, stateView)
+      stateView ? snapshotFromStore(stateView.state) : workSync.getSnapshot()
     ]);
     const platform = store.platform;
     const worksetId = String(input.workset_id || platform.active_workset_id || "");
@@ -343,7 +319,7 @@ export function createPlatformCoordinator({ runManager, platformSource, workSync
         tags: detail.tags
       }
     }));
-    return {
+    return structuredClone({
       schema_version: "arcorbit-work-query/v1",
       query_key: queryKey,
       generated_at: now(),
@@ -357,7 +333,7 @@ export function createPlatformCoordinator({ runManager, platformSource, workSync
       task_replacements: workProjection.task_replacements || [],
       window: { offset, limit, returned: matchedWindow.length, total: matchedTasks.length, has_more: offset + matchedWindow.length < matchedTasks.length },
       errors
-    };
+    });
   }
 
   async function createWorkset(input = {}) {
@@ -420,30 +396,6 @@ export function createPlatformCoordinator({ runManager, platformSource, workSync
     });
     await workSync.reconcile({ dispatch: false, reason: "workset-activated" });
     return { id };
-  }
-
-  async function setTodayProjects(projectIds = []) {
-    const ids = [...new Set((Array.isArray(projectIds) ? projectIds : []).map((item) => String(item || "").trim()).filter(Boolean))];
-    if (ids.length > 500) throw new TypeError("Today project scope cannot exceed 500 projects.");
-    await runManager.updateDesktopStore((store) => {
-      store.platform.today_project_ids = ids;
-      return store;
-    });
-    return { project_ids: ids };
-  }
-
-  async function setTodayPreference(input = {}) {
-    await runManager.updateDesktopStore((store) => {
-      const current = store.platform.ui_preferences.today || {};
-      store.platform.ui_preferences.today = {
-        selected_project_id: String(input.selected_project_id ?? current.selected_project_id ?? "all"),
-        selected_mode: String(input.selected_mode ?? current.selected_mode ?? ""),
-        selected_item_id: String(input.selected_item_id ?? current.selected_item_id ?? ""),
-        drafts: input.drafts && typeof input.drafts === "object" && !Array.isArray(input.drafts) ? input.drafts : current.drafts || {}
-      };
-      return store;
-    });
-    return { saved: true };
   }
 
   async function setWorkspacePreference(projectId, input = {}) {
@@ -895,8 +847,6 @@ export function createPlatformCoordinator({ runManager, platformSource, workSync
     updateWorkset,
     deleteWorkset,
     setActiveWorkset,
-    setTodayProjects,
-    setTodayPreference,
     setWorkspacePreference,
     setWorkInspectorWidth,
     executeAction,
@@ -1230,3 +1180,12 @@ function isPositiveMemberId(value) {
   return /^[1-9][0-9]*$/.test(text) && Number.isSafeInteger(Number(text));
 }
 function memberActionError(status, message) { return Object.assign(new Error(message), { status }); }
+
+// Platform needs execution/queue status, not Automation's separate task list,
+// historical run summaries or acceptance-feedback detail collections.
+function platformAutomationSnapshot(snapshot) {
+  return Object.fromEntries([
+    "user", "projects", "local_projects", "source_status", "enabled", "queue_paused",
+    "health", "queue", "active_execution", "attention_items", "recovery_items"
+  ].map(key => [key, snapshot[key]]));
+}

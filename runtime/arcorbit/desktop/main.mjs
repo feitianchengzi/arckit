@@ -295,7 +295,6 @@ app.whenReady().then(async () => {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('arckit:chat-git-event', event);
   });
   workbenchAgentBridge = createWorkbenchAgentBridge({coordinator:projectWorkbench,getAccountScope:workbenchAccountScope});
-  projectWorkbench.onEvent(event => { if (!mainWindow?.isDestroyed()) mainWindow?.webContents.send('arckit:project-workbench-event',event); });
   runManager.onEvent(event => { if(event.type==='run.finished') workbenchAgentBridge.revoke(event.run?.id || event.runId); });
   releaseCoordinator = createReleaseCoordinator({
     dataDir: join(app.getPath("userData"), "release"),
@@ -329,7 +328,7 @@ app.whenReady().then(async () => {
     dataDir: join(app.getPath("userData"), "products"),
     privateRoot: app.getPath("userData"),
     protocol: productProtocol,
-    skillPath: join(productSkillRoot, "SKILL.md"),
+    resolveSceneSkills: root => sceneSkillManager.resolveScene('chat', root),
     getPlatform: () => platformCoordinator.getSnapshot({ sections: ["organizations"] }),
     getAccountScope: async () => {
       const auth = await workshopService.getAuthStatus();
@@ -352,7 +351,7 @@ app.whenReady().then(async () => {
       if (workset && !workset.project_ids.map(String).includes(String(remoteId))) {
         await platformCoordinator.updateWorkset({ id: workset.id, project_ids: [...workset.project_ids, String(remoteId)] });
       }
-      await skillProvisioningManager.check({ quiet: true });
+      await checkCombinedSetupReadiness();
     }
   });
   productCoordinator.onEvent(event => {
@@ -591,7 +590,6 @@ function registerIpc() {
     const minimum=surface!=='legacy'?[390,640]:[1100,720];mainWindow.setMinimumSize(...minimum);
     const [width,height]=mainWindow.getSize();if(width<minimum[0]||height<minimum[1])mainWindow.setSize(Math.max(width,minimum[0]),Math.max(height,minimum[1]));
   });
-  handle('arckit:project-workbench-snapshot', event => { assertMainRenderer(event); return projectWorkbench.snapshot(); });
   handle('arckit:project-workbench-detail', (event,id) => { assertMainRenderer(event); return projectWorkbench.detail(String(id)); });
   handle('arckit:project-workbench-command', (event,action,input) => { assertMainRenderer(event); return projectWorkbench.command(action,input); });
   handle('arckit:engineering-snapshot', event => { assertMainRenderer(event); return sceneSkillManager.snapshot(); });
@@ -801,8 +799,6 @@ function registerIpc() {
   handle("arckit:platform-workset-update", async (_event, input) => platformCoordinator.updateWorkset(input));
   handle("arckit:platform-workset-delete", async (_event, worksetId) => platformCoordinator.deleteWorkset(worksetId));
   handle("arckit:platform-workset-active", async (_event, worksetId) => platformCoordinator.setActiveWorkset(worksetId));
-  handle("arckit:platform-today-projects", async (_event, projectIds) => platformCoordinator.setTodayProjects(projectIds));
-  handle("arckit:platform-today-preference", async (_event, input) => platformCoordinator.setTodayPreference(input));
   handle("arckit:platform-workspace-preference", async (_event, projectId, input) => (
     platformCoordinator.setWorkspacePreference(projectId, input)
   ));

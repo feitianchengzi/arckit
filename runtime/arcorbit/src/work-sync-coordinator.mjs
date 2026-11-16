@@ -29,9 +29,14 @@ export function createWorkSyncCoordinator({
   const readState = async () => runManager.captureDesktopStateView
     ? (await runManager.captureDesktopStateView()).state : runManager.readDesktopStore();
 
-  async function getSnapshot({ automationOnly = false } = {}, stateView = null) {
-    // Public results remain caller-owned; the shared query view never escapes.
-    return structuredClone(snapshotFromStore(stateView?.state || await readState(), { automationOnly }));
+  async function querySnapshot(select, options = {}, stateView = null) {
+    // Internal selectors run synchronously against one committed revision.
+    // Copy only their result; neither the selector nor its result owns the source.
+    return structuredClone(select(snapshotFromStore(stateView?.state || await readState(), options)));
+  }
+
+  async function getSnapshot(options = {}, stateView = null) {
+    return querySnapshot(value => value, options, stateView);
   }
 
   function attachLocalProjection(store) {
@@ -506,6 +511,7 @@ export function createWorkSyncCoordinator({
       return () => emitter.off("event", listener);
     },
     getSnapshot,
+    querySnapshot,
     attachLocalProjection,
     reconcile,
     refreshProject,
