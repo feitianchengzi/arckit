@@ -116,6 +116,7 @@ export function createChatCoordinator({
       messages: selected ? projectedSessionMessages(store.messages?.[selected.id] || [], liveMessages.get(selected.id)).map(publicMessage) : [],
       pending_approvals: pendingApprovals,
       draft: {
+        auto_associate_task:(selected || store.chat?.draft)?.auto_associate_task !== false,
         project_id: String(selected?.project_id || store.chat?.draft?.project_id || ""),
         text: String(selected ? selected.draft || "" : store.chat?.draft?.text || ""),
         native_context: normalizeChatContext(selected ? selected.native_context : store.chat?.draft?.native_context),
@@ -165,7 +166,7 @@ export function createChatCoordinator({
       }
       draft.chat.selected_session_id = "";
       const configuration = requestedConfiguration || normalizeCodexExecutionSettings(draft.chat.draft, chatDefaults);
-      draft.chat.draft = { project_id: projectId, text, native_context:normalizeChatContext(input.native_context), ...configuration, updated_at: now() };
+      draft.chat.draft = { auto_associate_task:input.auto_associate_task !== false, project_id: projectId, text, native_context:normalizeChatContext(input.native_context), ...configuration, updated_at: now() };
       return draft;
     });
     changed("chat.draft.changed");
@@ -253,6 +254,7 @@ export function createChatCoordinator({
           id: sessionId,
           project_id: project.id,
           kind: sessionKind,
+          auto_associate_task: (input.auto_associate_task ?? store.chat?.draft?.auto_associate_task) !== false,
           chat_hidden: false,
           title: boundedTitle(text),
           thread_id: "",
@@ -819,8 +821,11 @@ export function createChatCoordinator({
 function publicSession(session, fallback) {
   return {
     id: session.id,
+    auto_associate_task: session.auto_associate_task !== false,
     project_id: session.project_id,
     title: session.title,
+    has_messages: session.chat_has_messages ?? Boolean(session.thread_id),
+    last_message_at: session.last_message_at || session.created_at,
     task_id:String(session.task_id || ""),remote_project_id:String(session.remote_project_id || ""),source_session_id:String(session.source_session_id || ""),
     native_context:normalizeChatContext(session.native_context),
     status: session.status,

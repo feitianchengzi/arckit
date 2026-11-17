@@ -9,7 +9,7 @@ import {createChatNative} from '../src/chat-native.mjs';
 import {createProjectWorkbench} from '../src/workbench/coordinator.mjs';
 import {acquireTaskTurn} from '../src/workbench/task-turn-lock.mjs';
 import {listWorkspaceFiles} from '../src/release/workspace-files.mjs';
-async function fixture(t){
+async function fixture(t,{autoAssociate=false}={}){
  const root=await mkdtemp(join(tmpdir(),'chat-native-'));t.after(()=>rm(root,{recursive:true,force:true}));await writeFile(join(root,'README.md'),'file context');
  const db=createDesktopStore({dataDir:root,runsDir:join(root,'runs'),storePath:join(root,'store.json')});
  await db.updateStore(s=>{s.projects.push({id:'local',name:'Project',path:root});s.automation.project_bindings={p:'local'};return s});
@@ -23,7 +23,7 @@ async function fixture(t){
  const scene=async()=>({skills:[],fingerprint:'same'});let native,workbench;
  const chat=createChatCoordinator({runManager,getCodexExecutable:()=>({command:'test',pathEntries:[]}),acceptedSessionKinds:['chat','automation-task'],authorizeSession:s=>native.authorizeSession(s),getTurnContext:i=>native.turnContext(i),onTurnSettled:async({sessionId})=>{await native.settled(sessionId);await workbench.settleChat(sessionId)},createAdapter:()=>({async *runTurn({options}){latestOptions=options;await options.onThreadBound({threadId:options.threadId||'THREAD-'+(++counter)});yield {type:'codex.turn.started',turn_id:'TURN-'+counter};try{result=await operation(options)}catch(e){turnError=e;throw e}yield {type:'codex.turn.completed'}},async close(){},async interrupt(){}})});
  workbench=createProjectWorkbench({dataDir:join(root,'scenes'),runManager,workSync,platform,automation,getAccountScope:async()=>account,chatCoordinator:chat,getCodexExecutable:()=>({command:'test'}),resolveSceneSkills:scene});
- native=createChatNative({runManager,workSync,workbench,automation,chat,getAccountScope:async()=>account,resolveSceneSkills:scene});
+ native=createChatNative({autoAssociate,runManager,workSync,workbench,automation,chat,getAccountScope:async()=>account,resolveSceneSkills:scene});
  t.after(async()=>{await chat.close();await native.close();await workbench.close()});
  async function send(session_id,fn,extra={}){operation=fn;result=turnError=undefined;const snapshot=await chat.send({session_id,project_id:'local',text:'request',client_request_id:'request-'+(++counter),...extra});const id=snapshot.selected_session_id;for(let i=0;i<100;i++){await new Promise(r=>setTimeout(r,10));const s=(await chat.getSnapshot({session_id:id})).sessions.find(s=>s.id===id);if(!['starting','running'].includes(s?.status))return {id,result,error:turnError,snapshot:await chat.getSnapshot({session_id:id})}}throw Error('turn timeout')}
  const call=(options,args)=>options.dynamicToolProvider({tool:'arcorbit_todo',arguments:args});
@@ -127,4 +127,21 @@ test('Work opening is idempotent and preserves the task thread for versioned Age
  assert.equal(f.work.tasks[0].content,turn.result.task.content);
  assert.equal((await f.native.openTask({project_id:'local',task_id:'1'})).session_id,id);
  await assert.rejects(f.native.openTask({project_id:'local',task_id:'foreign'}),/项目/);
+});
+
+test('composer opt-out survives consecutive turns and saved draft; fresh opt-in still associates',async t=>{
+ const f=await fixture(t,{autoAssociate:true});
+ await f.chat.createDraft({project_id:'local',text:'temporary',auto_associate_task:false});
+ let executions=0;
+ let a=await f.send('',async()=>{executions++});
+ assert.equal(a.error,undefined);assert.equal(executions,1);
+ assert.equal(a.snapshot.sessions.find(s=>s.id===a.id).auto_associate_task,false);
+ assert.equal(a.snapshot.sessions.find(s=>s.id===a.id).task_id,'');
+ a=await f.send(a.id,async()=>{executions++});
+ assert.equal(a.error,undefined);assert.equal(executions,2);
+ assert.equal(f.calls.filter(x=>x.action==='task.create').length,0);
+ const b=await f.send('',async()=>{executions++},{auto_associate_task:true});
+ assert.equal(b.error,undefined);assert.equal(executions,3);
+ assert.ok(b.snapshot.sessions.find(s=>s.id===b.id).task_id);
+ assert.equal(f.calls.filter(x=>x.action==='task.create').length,1);
 });

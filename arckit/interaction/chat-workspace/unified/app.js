@@ -20,6 +20,25 @@
           : null;
     M.save();
     app.innerHTML = V.render();
+    const current = M.current(), footer = app.querySelector('.composer-footer');
+    if (!current && footer) {
+      const label = document.createElement('label');
+      label.style.cssText='display:inline-flex;align-items:center;gap:6px;white-space:nowrap';
+      label.innerHTML='<input type="checkbox" aria-label="关联待办" style="width:14px;height:14px"> 关联待办';
+      const input=label.querySelector('input');input.checked=M.s.associateTask!==false;
+      input.onchange=()=>{M.s.associateTask=input.checked;M.save();paint()};footer.prepend(label);
+      const hint=footer.querySelector('small');if(hint)hint.textContent=M.s.associateTask===false?'不自动创建待办 · Codex':'首条消息关联待办 · Codex';
+      const meta=app.querySelector('.top .meta');if(meta)meta.textContent='新对话';
+    }
+    if (current?.unassociated) {
+      app.querySelector('.controlbar')?.remove();
+      app.querySelector('.top-actions > .pill')?.remove();
+      const helper=app.querySelector('.composer-hint');if(helper)helper.textContent='Enter 发送 · Shift + Enter 换行';
+      app.querySelectorAll('[data-act="details"]').forEach(x=>x.remove());
+      const detail=app.querySelector('.inspector-content');if(detail && M.s.dock?.tab==='task')detail.innerHTML='<p>本会话未关联待办。</p>';
+      const meta=app.querySelector('.top .meta');if(meta)meta.textContent='未关联待办';
+      const hint=app.querySelector('.composer-footer small');if(hint)hint.textContent='普通对话 · Codex';
+    }
     const box = document.querySelector("#transcript");
     if (box)
       box.scrollTop = bottom
@@ -153,6 +172,7 @@
     if (a === "tick") return tick();
     if (a === "new") {
       s.selected = null;
+      s.associateTask = true;
       s.drawer = false;
       s.nav = false;
       s.error = "";
@@ -339,10 +359,16 @@
       if (t && ["pausing", "accepted"].includes(t.mode)) return;
       if (!t) {
         t = M.add(text.length > 28 ? text.slice(0, 28) + "…" : text, true);
+        t.unassociated = s.associateTask === false;
+        s.associateTask = true;
         s.newDraft = "";
       }
       const m = M.msg(t, "user", text, { pending: t.mode === "auto" });
       t.draft = "";
+      if (t.unassociated) {
+        M.msg(t,'assistant','已处理本条请求（原型模拟），未创建待办。');
+        paint({bottom:true});return;
+      }
       if (t.mode !== "auto") {
         if (text === sample) {
           t.goal = "为阅读记录导出补充进度反馈和失败重试，保持体验轻量。";

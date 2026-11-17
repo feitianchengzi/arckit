@@ -12,3 +12,7 @@
 
 
 
+
+.chat-task-association{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;font-size:max(13px,var(--type-caption));color:var(--semantic-muted)}
+.chat-task-association[hidden]{display:none}
+.chat-task-association input{width:14px;height:14px;margin:0;accent-color:var(--colors-accent-strong)}

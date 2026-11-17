@@ -468,3 +468,11 @@ Auto 活动时 `chat.send` 校验账号、项目及补充上下文后交给该 R
 Chat 中的暂停解析真实活动 run 对应的 execution，调用既有 stopCurrent；没有活跃 Run 的合法暂停态允许自由讨论。继续 Auto 使用 fresh scene revision 的 auto.resume，保留既有恢复、Loop、检查点和 Git 收尾。Chat/Automation 模型、技能场景、审批参数仍在各自 turn/Run 开始时固定；共享身份不改变这些授权。
 
 Run 变化通知统一会话，Renderer 只刷新可见 Chat 或 Workbench 的当前投影；Automation 队列、状态与诊断继续沿用原控制投影。Work/Thing 对话导航进入 Chat；Automation 的查看对话进入自身 Workbench，保留左右面板及介入控制。`arckit:list-messages` 通过 `chatCoordinator.readConversation` 读取同一授权会话投影，允许读取当前账号隐藏的任务会话但不取消隐藏、不选择 Chat、不调用 openTask 或同步。Workbench 合并活动通知刷新，使用请求序号拒绝过期读取；高频进度只更新当前运行信息，语义未变的操作按钮保留 DOM。项目事情台的旧输入转移为 Chat 草稿。验证载体为 `runtime/arcorbit/test/task-conversation.test.mjs`、协调器/Run Manager 集成测试及 `test/fixtures/unified-conversation-electron.mjs`。
+
+
+### Chat 与主待办绑定
+
+ChatNative 仅在会话允许自动关联且尚无主待办时，在普通 turn 的上下文准备阶段先验证账号与唯一可访问远端项目，再以持久的 main_task_creation 标识创建主待办。内容与 request_id 在远端写入前保存；成功后关联既有 session，已有 thread 通过不可替换的 task thread binding 保存。停止发生在异步上下文准备期间时，返回前复核取消标记，不再启动 Agent。绑定失败保留原消息和草稿；旧 Chat 下一次提交时保留历史与 thread，不批量自动创建远端工作。
+
+草稿与 session 保存布尔 `auto_associate_task`，缺失值按 true 兼容旧数据。新草稿默认 true；Renderer 保存与恢复该字段，发送时显式传递；未显式传递时 Coordinator 继承当前草稿选择，并在首条消息创建 session 时固定保存。失败重试与刷新保留草稿选择，已有 session 使用自身策略，不被新的草稿覆盖。false 只阻止隐式主待办创建，不阻止正常 Agent turn 或用户明确要求的 task.create。无主待办时上下文不注入正文维护与 review 要求，false 会话额外明确禁止因执行或整理自动建待办。
+

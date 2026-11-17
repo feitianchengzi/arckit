@@ -20,6 +20,7 @@
       ...s.projectContexts[s.project],
       selected: s.selected,
       newDraft: s.newDraft,
+      associateTask: s.associateTask !== false,
       dock: structuredClone(s.dock),
     };
     const c = s.projectContexts[id];
@@ -27,6 +28,7 @@
     s.selected =
       c?.selected || s.tasks.find((t) => t.project === id)?.id || null;
     s.newDraft = c?.newDraft || "";
+    s.associateTask = c?.associateTask !== false;
     s.dock = c?.dock || {
       tab: "task",
       file: "",
@@ -77,7 +79,7 @@
           else
             ts = ts.filter(
               (t) =>
-                (M.s.listFilter === "archived" ? t.archived : !t.archived) &&
+                !t.unassociated && (M.s.listFilter === "archived" ? t.archived : !t.archived) &&
                 (!M.s.listFilter ||
                   ["all", "archived"].includes(M.s.listFilter) ||
                   (M.s.listFilter === "mine" && t.owner === "我") ||
@@ -94,7 +96,7 @@
                     ["done", "accepted"].includes(t.mode))),
             );
           const collapsed = w.collapsed.includes(id);
-          return `<section class="project-work-group"><button class="project-group-heading" data-workset="collapse" data-id="${e(id)}" aria-expanded="${!collapsed}"><span>${collapsed ? "›" : "⌄"} ${e(p.name)}</span><small>${ts.length}</small></button>${collapsed ? "" : ts.map((t) => `<button class="workrow ${M.s.selected === t.id ? "selected" : ""}" data-act="select" data-id="${t.id}" title="${e(t.title)}" aria-label="${e(p.name + " · " + t.title)}"><span class="marquee-window"><strong class="marquee-text">${e(t.title)}</strong></span><small><span>#${t.id} · ${e(t.owner)}</span><span>${e(t.archived ? "已归档" : M.status(t))}</span></small></button>`).join("") || '<p class="group-empty">暂无匹配内容</p>'}</section>`;
+          return `<section class="project-work-group"><button class="project-group-heading" data-workset="collapse" data-id="${e(id)}" aria-expanded="${!collapsed}"><span>${collapsed ? "›" : "⌄"} ${e(p.name)}</span><small>${ts.length}</small></button>${collapsed ? "" : ts.map((t) => `<button class="workrow ${M.s.selected === t.id ? "selected" : ""}" data-act="select" data-id="${t.id}" title="${e(t.title)}" aria-label="${e(p.name + " · " + t.title)}"><span class="marquee-window"><strong class="marquee-text">${e(t.title)}</strong></span><small><span>${t.unassociated ? "未关联待办" : "#" + t.id + " · " + e(t.owner)}</span><span>${e(t.unassociated ? "对话" : t.archived ? "已归档" : M.status(t))}</span></small></button>`).join("") || '<p class="group-empty">暂无匹配内容</p>'}</section>`;
         })
         .join("") ||
       `<div class="list-empty"><p>产品集还没有项目</p><button data-workset="manage">选择项目</button></div>`;
@@ -147,7 +149,7 @@
               : M.s.projects.filter((p) => w.ids.includes(p.id))
             )
               .map((p) => {
-                const ts = M.s.tasks.filter((t) => t.project === p.id),
+                const ts = M.s.tasks.filter((t) => t.project === p.id && !t.unassociated),
                   needs = ts.filter((t) =>
                     ["decision", "done", "failed"].includes(t.mode),
                   ).length,

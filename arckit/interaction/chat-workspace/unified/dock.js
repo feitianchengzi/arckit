@@ -98,7 +98,7 @@
     let body = "";
     if (u.tab === "task")
       body = t
-        ? V.summary(t)
+        ? (t.unassociated ? '<p>本会话未关联待办。</p>' : V.summary(t))
         : '<div class="inspector-empty">发送消息，开始新的工作。</div>';
     if (u.tab === "files")
       body = `<div class="inspector-context"><strong>拾光</strong><small> / workspace</small></div><input class="file-search" aria-label="搜索文件" placeholder="搜索文件…" value="${e(u.query)}"><div class="file-tree">${fileTree()}</div>${u.file ? `<div class="file-preview"><div class="row between"><strong>${e(u.file.split("/").at(-1))}</strong>${b("dock-reference", "引用到对话", "small", `data-path="${e(u.file)}"`)}</div><small class="file-path">${e(u.file)}</small><pre>${e(files[u.file].body)}</pre></div>` : ""}`;

@@ -64,3 +64,17 @@ test('metadata commits share the store queue and do not overwrite concurrent mes
   const restored=await reopened.readStoreWithMessages();assert.equal(restored.sessions.P[0].draft,'retry');assert.equal(restored.messages.S[0].id,'M');
  }finally{await rm(root,{recursive:true,force:true})}
 });
+
+ test('unassociated draft and session survive store reopen; legacy drafts default to association',async()=>{
+ const root=await mkdtemp(join(tmpdir(),'arcorbit-association-'));
+ const options={dataDir:root,runsDir:join(root,'runs'),storePath:join(root,'desktop-store.json')};
+ try{
+ const store=createDesktopStore(options);
+ await store.updateStore(s=>{s.projects=[{id:'P',path:root,name:'Project'}];s.chat.draft={project_id:'P',text:'temporary',auto_associate_task:false};s.sessions.P=[{id:'S',project_id:'P',kind:'chat',status:'completed',auto_associate_task:false}];return s});
+ const restored=await createDesktopStore(options).readControlStore();
+ assert.equal(restored.chat.draft.auto_associate_task,false);
+ assert.equal(restored.sessions.P[0].auto_associate_task,false);
+ await store.updateStore(s=>{s.chat.draft={project_id:'P',text:'legacy'};return s});
+ assert.equal((await createDesktopStore(options).readControlStore()).chat.draft.auto_associate_task,true);
+ }finally{await rm(root,{recursive:true,force:true})}
+ });

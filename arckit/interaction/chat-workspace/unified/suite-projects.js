@@ -25,7 +25,7 @@
     const st = S.state(),
       p = S.project(),
       l = init(p),
-      ts = M.s.tasks.filter((t) => t.project === p.id),
+      ts = M.s.tasks.filter((t) => t.project === p.id && !t.unassociated),
       fs = M.s.feedbacks.filter((f) => f.project === p.id);
     const left = `<div class="suite-left-title"><h2>项目</h2>${btn("new-project", V.icon("plus"), 'aria-label="新建项目"')}</div><small class="section-caption">当前产品集</small>${
       M.s.projects

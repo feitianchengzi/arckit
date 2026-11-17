@@ -11,7 +11,7 @@ function setup(){
  let project={id:'P1'},session={id:'S1',task_id:'T1',status:'completed'};
  const state={draft:'',configuration:{},native_context:{capability:null,refs:[]}};
  const calls=[];
- const surface=createChatNativeSurface({api:{chatNativeCatalog(query){return new Promise((resolve,reject)=>calls.push({query,resolve,reject}))}},coordinator:{getState:()=>state,setNativeContext:value=>state.native_context=value,setDraft:value=>state.draft=value},getProject:()=>project,getSession:()=>session,render(){},performAction:fn=>fn(),closeList(){}});
+ const surface=createChatNativeSurface({api:{chatNativeCatalog(query){return new Promise((resolve,reject)=>calls.push({query,resolve,reject}))}},coordinator:{getState:()=>state,setAutoAssociateTask:value=>state.auto_associate_task=value,setNativeContext:value=>state.native_context=value,setDraft:value=>state.draft=value},getProject:()=>project,getSession:()=>session,render(){},performAction:fn=>fn(),closeList(){}});
  const result=title=>({tasks:[{id:'T1',title,state:title}],task_list:[{id:'T1',title,state:title}],filter_members:[],filter_tags:[]});
  const startLoad=async()=>{surface.render();};
  return {document,window,surface,state,calls,result,startLoad,setOwner(p,s){project=p;session=s}};
@@ -90,4 +90,14 @@ test('composer keeps context-only sending enabled after text is cleared and resp
  composer.render({draft:'',hasContext:true,active:true});assert.equal(sendButton.disabled,true);
  composer.render({draft:'',hasContext:true,available:false});assert.equal(sendButton.disabled,true);
  composer.destroy();
+});
+
+test('association checkbox belongs to new composer and restores choice without changing existing sessions',()=>{
+ const h=setup();h.setOwner({id:'P1'},null);h.surface.render();
+ const label=h.document.querySelector('.chat-task-association'),input=label.querySelector('input');
+ assert.equal(label.hidden,false);assert.equal(input.checked,true);
+ input.checked=false;input.dispatchEvent(new h.window.Event('change'));
+ assert.equal(h.state.auto_associate_task,false);h.surface.render();assert.equal(input.checked,false);
+ h.state.sending=true;h.surface.render();assert.equal(input.disabled,true);
+ h.state.sending=false;h.setOwner({id:'P1'},{id:'S2',status:'completed'});h.surface.render();assert.equal(label.hidden,true);
 });
