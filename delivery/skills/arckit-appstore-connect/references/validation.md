@@ -21,12 +21,17 @@
 3. apps 可读但业务端点 403：准确报告未具备的能力，不宣称所有写权限已验证。
 4. 多团队、非图形环境、失效 key：分别澄清身份或交接最小人工动作，不猜选、不暴露秘密。
 
+5. 工具封装缺端点但当前官方 schema 支持：调查并采用已授权的可行工具继续；不直接交给用户，不绕宿主限制。
+6. 浏览器列表为空：明确控制能力与登录不同；无已验证接管入口时，不让用户只打开 Safari 登录。相关替代路径排除后，一次交接完整最小操作与完成标志。
+7. 缺少首次配置：区分平台能力与本机环境证据，不将旧版 API 能力结论写死；用户一次完成通知后回读并续接。
+8. 无可行路径：输出当前文档/schema、环境回执和排除依据；资料不可达标记未知。保留已授权目标，不以低于目标的替代路径冒充完成。
+
 ## post_maintenance_handoff
 
 ```yaml
 post_maintenance_handoff:
   recommended_next_step: verify_then_sync
-  reason: "涉及鉴权复用、正式送审确认或业务路径拆分；本地工具测试之后仍应验证 Agent 隔离执行，再决定安装分发。"
+  reason: "涉及阻塞调查、人工交接和持续自动发布完成条件；本地工具测试之后仍应验证 Agent 隔离执行，再决定安装分发。"
   formal_source_path: "delivery/skills/arckit-appstore-connect"
   working_copy_path: "delivery/skills/arckit-appstore-connect"
   maintenance_source_path: "delivery/skills/arckit-appstore-connect"

@@ -3,7 +3,7 @@
 ## Apple 资源
 Bundle ID 按 identifier 精确匹配，核对平台/团队，已有 app 不迁移 identifier。扩展单独匹配，capabilities 仅开启实现需要的项，App ID、profile、entitlements 一致。
 
-查询 ASC apps 的 bundleId/name 并确认身份。公开 Apps API 不支持创建新 app（2026-09-18 官方核对），不要猜造 POST /v1/apps。准备名称、主语言、Bundle ID、SKU、平台及访问范围，通过官方网页完成。可用浏览器先填表，登录/协议等由用户完成。之后 GET apps 回读 appId。
+查询 ASC apps 的 bundleId/name 并确认身份。缺少应用时核对当前官方文档/schema 与实际工具能力，不猜造端点，也不沿用历史“不支持”的结论。准备名称、主语言、Bundle ID、SKU、平台及访问范围，选择官方支持的可行路径完成；需要网页时先验证控制连接，再按连接 skill 的统一契约交接必要人工步骤。完成后 GET apps 回读 appId。
 
 ## 证书决策
 1. 查询后台有效证书，并在本地用 security find-identity 等验证证书与私钥配对、类型和有效期。

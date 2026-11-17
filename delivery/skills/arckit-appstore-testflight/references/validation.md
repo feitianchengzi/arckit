@@ -16,19 +16,25 @@
 
 ## 代表场景
 
-1. 裸调用仅为内部 TestFlight，配置 Cloud、tag、入组和合格成员邀请；不进入正式送审。
-2. 项目已有配置/profile：复用；无配置时窗口 saved 后自动续接，不要求用户再发“完成”。
-3. 旧 arckit-appstore-delivery 状态存在：复用 build/run/tag/profile；不创建重复任务。两个状态目录并存先对账。
-4. tag 同 SHA 已构建：回读后跳过重复写；异 SHA 不覆盖。
-5. Cloud 阶段推进与耗时按 cloud-version 的阶段/累计上限执行，post-action 缺失不阻塞 API 入组。
-6. 用户“只检查”：全部只读；外部测试、审核、证书吊销、权限扩张不属于裸调用授权。
+1. 裸调用：建立或复用持续自动发布，按项目版本规范触发并验证自动入组和成员资格；不进入正式送审。用户明确仅本次时可缩小范围。
+2. 已有配置/profile：复用；窗口 saved 后自动续接。浏览器控制不可用时，先调查相关官方替代路径；确需人工时一次说明可解除阻塞的最小操作，不把登录当作建立控制连接。
+3. 旧 arckit-appstore-delivery 状态只有 ready/build/run/tag/profile：复用本次产物，自动化标记 unknown，继续核验；不创建重复任务。两个状态目录并存先对账。
+4. tag 同 SHA 已构建：复用并核对分发执行者；异 SHA 不覆盖。CI 仅有本机凭据引用时不得声称持久执行器可运行。
+5. 已配置且首次自动入组成功：核对最终配置、触发、SHA、run/build、执行器日志与组关系，满足全链路才完成。配置保存但未跑通、或会话内 POST 入组成功，均保持自动化未完成。
+6. 自动分发失败后会话内补救：分别报告本次可测试与自动化失败，继续修复；重试跳过已手动入组的关系不能证明自动写入成功。
+7. 用户中途明确持续自动化：立即更新目标、剩余步骤和完成条件，不沿用仅本次终点，不以披露自动入组缺口后结束任务。
+8. 必需首次配置不可自主完成：先给调查证据，再给具体最小步骤、完成标志、验证方式与接管动作；用户通知一次后回读并续接，不重复请求授权。
+9. Cloud 等待累计上限耗尽：保存 pending_wait_budget 与原 run/build，不误报失败或完成，不自动重建或后台等待；与需要人工配置分别处理。
+10. 用户“只检查”：全部只读；外部测试、审核、证书吊销、权限扩张不属于裸调用授权。
+
+这些场景通过模拟官方 schema、浏览器能力、执行器日志和 API 回执验证判断与续接；执行器没有入组记录时，不能用 Agent 的成功声明补证。真实 Apple 全链路仍需另行在授权项目实测。
 
 ## post_maintenance_handoff
 
 ```yaml
 post_maintenance_handoff:
   recommended_next_step: verify_then_sync
-  reason: "涉及鉴权复用、正式送审确认或业务路径拆分；本地工具测试之后仍应验证 Agent 隔离执行，再决定安装分发。"
+  reason: "涉及阻塞调查、人工交接和持续自动发布完成条件；本地工具测试之后仍应验证 Agent 隔离执行，再决定安装分发。"
   formal_source_path: "delivery/skills/arckit-appstore-testflight"
   working_copy_path: "delivery/skills/arckit-appstore-testflight"
   maintenance_source_path: "delivery/skills/arckit-appstore-testflight"

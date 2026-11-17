@@ -12,11 +12,11 @@
 ## 记录契约
 优先沿用项目现有路径。否则非秘密共享配置可放 arckit/delivery/apple.json，进度放 Git common dir 下 arckit-appstore-testflight/<发布单元>/state.json（不提交）。通过 git rev-parse --git-common-dir 处理 worktree；写入前检查该发布单元是否有并发任务，避免同时分配 tag。
 
-配置：schemaVersion、发布单元、platform、project/workspace、scheme、teamId、bundleIds、appId、workflowId、groupId、remote、tag 规则来源、测试成员策略。凭据仅从环境或明确的本机配置引用；共享配置不含绝对私钥路径、成员邮箱或 token。
+配置：持续执行器类型及配置引用、触发规则、自动分发目标与非秘密凭据引用策略；schemaVersion、发布单元、platform、project/workspace、scheme、teamId、bundleIds、appId、workflowId、groupId、remote、tag 规则来源、测试成员策略。凭据仅从环境或明确的本机配置引用；共享配置不含绝对私钥路径、成员邮箱或 token。
 
 本机进度额外记录 credentialProfile（已登记的 profile 名）；不写私钥或 JWT。恢复时按该引用加载并验证，不能因为当前 shell 没有 ASC 环境变量而再次索要已有凭据。共享配置不绑定个人本机 profile。
 
-进度：schemaVersion、repo 标识、发布单元、目标 SHA/tag、获准范围及指令来源、资源 IDs、runId/buildId、阶段状态、verifiedAt、证据摘要、pendingHumanAction 和下一步查询。旧记录不提供无限授权，当前用户指令优先。
+进度：交付目标（持续自动化或显式仅本次）及最新指令来源、本次交付状态、自动化状态（unknown/configured/verified/failed）、最终配置与全链路证据、会话内补救记录；schemaVersion、repo 标识、发布单元、目标 SHA/tag、获准范围及指令来源、资源 IDs、runId/buildId、阶段状态、verifiedAt、证据摘要、pendingHumanAction 和下一步查询。pendingHumanAction 包含具体阻塞、已查路径与证据、最小操作、完成标志、信号来源、验证查询和接管步骤。旧记录不提供无限授权，当前用户指令优先；目标变化立即更新完成条件。旧记录缺少自动化证据时视为 unknown，不从 ready 或历史入组推断 verified。
 
 使用同目录临时文件及原子 rename，权限 0600，保留上一个有效记录。解析失败不盲目覆盖。恢复时无论记录是否完整，都重新查询关键远端事实。这个版本由 Agent 维护记录，不宣称附带 API 客户端是自动状态机或常驻服务。
 
@@ -30,7 +30,7 @@
 
 匹配多个候选时消歧。写前记录 intended change，写后记录 ID 和回读结果。写超时为 outcome_unknown：查询再决定，不直接重放。409 也先查冲突资源。
 
-已存在匹配 run 则续接；同提交已交付则报告完成；只有代码变动或明确重建意图才新发构建。不能每次调用自动增加 tag 序号。
+已存在匹配 run 则续接；同提交已交付则复用构建，按当前目标核验持续自动化；只有约定目标全部满足才报告完成；只有代码变动或明确重建意图才新发构建。不能每次调用自动增加 tag 序号。
 
 
 ## 名称迁移兼容
