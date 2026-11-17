@@ -18,6 +18,7 @@ export function createWorkshopRealtimeAdapter({
   onFeedbackEvent = async () => {},
   now = () => new Date().toISOString(),
   nowMs = () => Date.now(),
+  random = Math.random,
   setTimer = setTimeout,
   clearTimer = clearTimeout
 }) {
@@ -26,10 +27,10 @@ export function createWorkshopRealtimeAdapter({
   const stateWrites = new Map();
   let stopped = true;
 
-  function persist(projectId, update) {
+  function persist(projectId, update, isCurrent = () => true) {
     const key = String(projectId);
     const previous = stateWrites.get(key) || Promise.resolve();
-    const next = previous.catch(() => {}).then(() => writeProjectState(projectId, update));
+    const next = previous.catch(() => {}).then(() => isCurrent() ? writeProjectState(projectId, update) : undefined);
     stateWrites.set(key, next);
     next.then(() => {
       if (stateWrites.get(key) === next) stateWrites.delete(key);
@@ -53,9 +54,13 @@ export function createWorkshopRealtimeAdapter({
   }
 
   function emit(projectId, state, details = {}) {
-    const update = { project_id: String(projectId), state, updated_at: now(), ...details };
-    persist(projectId, update).catch((error) => {
-      const connection = connections.get(String(projectId));
+    const key = String(projectId);
+    const connection = connections.get(key);
+    const generation = connection?.generation;
+    const isCurrent = () => connections.get(key) === connection && connection?.generation === generation;
+    const update = { project_id: key, connection_status: connection?.socketOpen ? "connected" : "disconnected", state, updated_at: now(), ...details };
+    persist(projectId, update, isCurrent).catch((error) => {
+      if (!isCurrent()) return;
       if (connection) connection.degraded = true;
       emitter.emit("event", { ...update, state: "degraded", error: error.message });
     });
@@ -82,7 +87,7 @@ export function createWorkshopRealtimeAdapter({
   }
 
   function newConnection(projectId) {
-    return { projectId, socket: null, reconnectTimer: null, authTimer: null, attempt: 0, generation: 0, manual: false, recovering: true, degraded: false, mode: REALTIME_MODE_UNKNOWN, buffered: [], invalidationTimer: null, pendingEvents: [], pendingCursor: 0 };
+    return { projectId, socket: null, socketOpen: false, reconnectTimer: null, authTimer: null, attempt: 0, generation: 0, manual: false, recovering: true, degraded: false, mode: REALTIME_MODE_UNKNOWN, buffered: [], invalidationTimer: null, pendingEvents: [], pendingCursor: 0, cooldownWaits: new Set() };
   }
 
   async function connect(connection) {
@@ -108,7 +113,7 @@ export function createWorkshopRealtimeAdapter({
 
     bindSocket(socket, "open", () => {
       if (generation !== connection.generation) return;
-      connection.attempt = 0;
+      connection.socketOpen = true;
       emit(connection.projectId, "recovering", { mode: connection.mode, error: "" });
     });
     bindSocket(socket, "message", (input) => {
@@ -117,8 +122,9 @@ export function createWorkshopRealtimeAdapter({
       if (!payload?.event) return;
       if (payload.event === "system.connected") {
         recover(connection, payload, generation).catch((error) => {
+          if (generation !== connection.generation || stopped || connection.manual) return;
+          closeConnection(connection, false);
           handleFailure(connection, error);
-          socket.close();
         });
       } else if (connection.recovering) {
         connection.buffered.push(payload);
@@ -134,6 +140,7 @@ export function createWorkshopRealtimeAdapter({
     });
     bindSocket(socket, "close", () => {
       if (generation !== connection.generation || connection.manual || stopped) return;
+      closeConnection(connection, false);
       scheduleReconnect(connection);
     });
   }
@@ -150,18 +157,18 @@ export function createWorkshopRealtimeAdapter({
     const recoveredEvents = [];
     let refreshed = false;
     if (!cursor) {
-      await onInvalidate(connection.projectId, { reason: "initial_snapshot", event_types: ["system.connected"] });
+      await retryRateLimited(connection, generation, () => onInvalidate(connection.projectId, { reason: "initial_snapshot", event_types: ["system.connected"] }));
       refreshed = true;
       cursor = latest;
     } else if (cursor > latest) {
-      await onInvalidate(connection.projectId, { reason: "cursor_ahead", event_types: ["system.resync_required"] });
+      await retryRateLimited(connection, generation, () => onInvalidate(connection.projectId, { reason: "cursor_ahead", event_types: ["system.resync_required"] }));
       refreshed = true;
       cursor = latest;
     } else {
       try {
         let hasMore = true;
         while (hasMore && cursor < latest) {
-          const page = await taskSource.listProjectEvents(connection.projectId, { afterId: cursor, limit: 500 });
+          const page = await retryRateLimited(connection, generation, () => taskSource.listProjectEvents(connection.projectId, { afterId: cursor, limit: 500 }));
           const events = Array.isArray(page?.events) ? page.events : [];
           recoveredEvents.push(...events.filter((event) => positiveInteger(event.id) > cursor));
           const next = positiveInteger(page?.next_after_id) || cursor;
@@ -170,12 +177,12 @@ export function createWorkshopRealtimeAdapter({
         }
       } catch (error) {
         if (error?.code !== "cursor_expired") throw error;
-        await onInvalidate(connection.projectId, { reason: "cursor_expired", event_types: ["system.resync_required"] });
+        await retryRateLimited(connection, generation, () => onInvalidate(connection.projectId, { reason: "cursor_expired", event_types: ["system.resync_required"] }));
         refreshed = true;
         cursor = latest;
       }
       if (recoveredEvents.length) {
-        await onInvalidate(connection.projectId, { reason: "replay", event_types: unique(recoveredEvents.map((event) => event.event)) });
+        await retryRateLimited(connection, generation, () => onInvalidate(connection.projectId, { reason: "replay", event_types: unique(recoveredEvents.map((event) => event.event)) }));
         await dispatchFeedbackEvents(connection.projectId, recoveredEvents);
         refreshed = true;
         cursor = Math.max(cursor, ...recoveredEvents.map((event) => positiveInteger(event.id)));
@@ -188,12 +195,15 @@ export function createWorkshopRealtimeAdapter({
       mode: connection.mode,
       cursor,
       error: "",
+      retry_at: "",
       last_event_at: latestEventTime(recoveredEvents),
       ...(refreshed ? { last_refreshed_at: recoveredAt } : {}),
       updated_at: recoveredAt
-    });
+    }, () => generation === connection.generation && !stopped);
+    if (generation !== connection.generation || stopped) return;
     connection.pendingCursor = cursor;
     connection.recovering = false;
+    connection.attempt = 0;
     connection.degraded = false;
     connection.buffered.sort((a, b) => positiveInteger(a.id) - positiveInteger(b.id));
     for (const event of connection.buffered) {
@@ -204,18 +214,21 @@ export function createWorkshopRealtimeAdapter({
   }
 
   async function recoverLegacy(connection, generation) {
-    await onInvalidate(connection.projectId, { reason: "legacy_snapshot", event_types: ["system.connected"] });
+    await retryRateLimited(connection, generation, () => onInvalidate(connection.projectId, { reason: "legacy_snapshot", event_types: ["system.connected"] }));
     if (generation !== connection.generation || stopped) return;
     const refreshedAt = now();
     await persist(connection.projectId, {
       state: "connected",
       mode: connection.mode,
       error: "",
+      retry_at: "",
       last_refreshed_at: refreshedAt,
       updated_at: refreshedAt
-    });
+    }, () => generation === connection.generation && !stopped);
+    if (generation !== connection.generation || stopped) return;
     connection.pendingCursor = 0;
     connection.recovering = false;
+    connection.attempt = 0;
     connection.degraded = false;
     for (const event of connection.buffered) queueInvalidation(connection, event);
     connection.buffered = [];
@@ -229,14 +242,22 @@ export function createWorkshopRealtimeAdapter({
       connection.pendingCursor = Math.max(connection.pendingCursor, id);
     }
     connection.pendingEvents.push(event);
-    if (connection.invalidationTimer) return;
+    scheduleInvalidation(connection);
+  }
+
+  function scheduleInvalidation(connection) {
+    if (connection.invalidationTimer || connection.flushing || !connection.pendingEvents.length) return;
     const generation = connection.generation;
     connection.invalidationTimer = setTimer(async () => {
       connection.invalidationTimer = null;
+      if (generation !== connection.generation || stopped || connection.manual) return;
+      const flushToken = {};
+      connection.flushing = flushToken;
       const events = connection.pendingEvents.splice(0);
       const cursor = connection.pendingCursor;
       try {
-        await onInvalidate(connection.projectId, { reason: "event", event_types: unique(events.map((item) => item.event)) });
+        await retryRateLimited(connection, generation, () => onInvalidate(connection.projectId, { reason: "event", event_types: unique(events.map((item) => item.event)) }));
+        if (generation !== connection.generation || stopped || connection.manual) return;
         await dispatchFeedbackEvents(connection.projectId, events);
         if (generation !== connection.generation || stopped) return;
         const refreshedAt = now();
@@ -244,23 +265,59 @@ export function createWorkshopRealtimeAdapter({
           state: "connected",
           mode: connection.mode,
           error: "",
+          retry_at: "",
           last_event_at: latestEventTime(events) || refreshedAt,
           last_refreshed_at: refreshedAt,
           updated_at: refreshedAt
         };
         if (connection.mode === REALTIME_MODE_RESUMABLE) update.cursor = cursor;
-        await persist(connection.projectId, update);
+        await persist(connection.projectId, update, () => generation === connection.generation && !stopped);
+        if (generation !== connection.generation || stopped || connection.manual) return;
+        connection.attempt = 0;
+        connection.degraded = false;
         emit(connection.projectId, "connected", {
           mode: connection.mode,
           ...(connection.mode === REALTIME_MODE_RESUMABLE ? { cursor } : {}),
           error: ""
         });
       } catch (error) {
+        if (generation !== connection.generation || stopped || connection.manual) return;
         connection.pendingEvents.unshift(...events);
-        emit(connection.projectId, "degraded", { error: error.message });
-        connection.socket?.close();
+        closeConnection(connection, false);
+        handleFailure(connection, error);
+      } finally {
+        if (connection.flushing === flushToken) connection.flushing = null;
+        if (generation === connection.generation && !stopped && !connection.manual) scheduleInvalidation(connection);
       }
     }, INVALIDATION_DEBOUNCE_MS);
+  }
+
+  async function retryRateLimited(connection, generation, operation) {
+    for (;;) {
+      if (generation !== connection.generation || stopped || connection.manual) throw new Error("Realtime recovery cancelled");
+      try {
+        const result = await operation();
+        if (generation !== connection.generation || stopped || connection.manual) throw new Error("Realtime recovery cancelled");
+        return result;
+      }
+      catch (error) {
+        if (generation !== connection.generation || stopped || connection.manual) throw error;
+        if (Number(error?.status) !== 429 && error?.code !== "rate_limited") throw error;
+        connection.attempt = Math.min(connection.attempt + 1, 6);
+        connection.degraded = true;
+        const delay = Math.max(backoff(connection.attempt), Number(error.retryAt || error.details?.retry_at || 0) - nowMs(), Number(error.retryAfterMs || 0));
+        emit(connection.projectId, "degraded", { mode: connection.mode, error: error.message, retry_at: new Date(nowMs() + delay).toISOString() });
+        await new Promise(resolve => {
+          const waiter = { timer: null, resolve };
+          connection.cooldownWaits.add(waiter);
+          waiter.timer = setTimer(() => { connection.cooldownWaits.delete(waiter); resolve(); }, delay);
+        });
+      }
+    }
+  }
+
+  function backoff(attempt) {
+    return Math.min(1000 * 2 ** Math.max(0, attempt - 1), RECONNECT_MAX_MS) * (1 + 0.25 * random());
   }
 
   function scheduleCredentialReconnect(connection, expiresAt, generation) {
@@ -292,7 +349,7 @@ export function createWorkshopRealtimeAdapter({
     connection.reconnectTimer = setTimer(() => {
       connection.reconnectTimer = null;
       connect(connection).catch((error) => handleFailure(connection, error));
-    }, Math.min(1000 * 2 ** (connection.attempt - 1), RECONNECT_MAX_MS));
+    }, backoff(connection.attempt));
   }
 
   function reconnectAll() {
@@ -305,8 +362,12 @@ export function createWorkshopRealtimeAdapter({
   }
 
   function closeConnection(connection, manual) {
+    connection.socketOpen = false;
     connection.manual = manual;
     connection.generation += 1;
+    connection.flushing = null;
+    for (const waiter of connection.cooldownWaits) { clearTimer(waiter.timer); waiter.resolve(); }
+    connection.cooldownWaits.clear();
     if (connection.reconnectTimer) clearTimer(connection.reconnectTimer);
     if (connection.authTimer) clearTimer(connection.authTimer);
     if (connection.invalidationTimer) clearTimer(connection.invalidationTimer);
@@ -319,8 +380,10 @@ export function createWorkshopRealtimeAdapter({
 
   function stop() {
     stopped = true;
+    const projectIds = [...connections.keys()];
     for (const connection of connections.values()) closeConnection(connection, true);
     connections.clear();
+    for (const projectId of projectIds) emit(projectId, "idle", { mode: REALTIME_MODE_UNKNOWN, retry_at: "", error: "" });
   }
 
   return {

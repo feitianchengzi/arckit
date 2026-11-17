@@ -19,7 +19,7 @@ test("catalog reconciliation loads each accessible project once and retains part
   assert.equal(result.errors[0].project_id, "3");
   calls.length = 0;
   await sync.reconcile({ projectIds: ["2", "2", "denied"] });
-  assert.deepEqual(calls.sort(), ["tags:1", "tags:2", "tasks:1", "tasks:2"]);
+  assert.deepEqual(calls.sort(), ["tags:2", "tasks:2"]);
 });
 
 test("a catalog request arriving during reconciliation retains its wider scope", async () => {
@@ -590,6 +590,7 @@ function authenticatedTaskSource(projects, platform) {
   return {
     platform,
     async getAuthStatus() { return { authenticated: true, status: "authenticated", masked_identity: "user" }; },
+    async getDirectoryCacheKey() { return "test-session"; },
     async getCurrentUser() { return { id: "7", name: "tester" }; },
     async listProjects() { return projects; }
   };
@@ -608,3 +609,620 @@ function createState(input) {
     }
   };
 }
+
+
+test("global reconciliation and project refresh share an in-flight project load", async () => {
+  const state = createState({ platform: { active_workset_id: "main", worksets: [{ id: "main", name: "Main", project_ids: ["1"] }] } });
+  state.store.platform.task_sync.project_catalog = [{ id: "1" }];
+  let release, entered, taskCalls = 0, tagCalls = 0;
+  const started = new Promise(r => { entered = r; });
+  const blocked = new Promise(r => { release = r; });
+  const platform = { async listProjectTasks() { taskCalls++; entered(); await blocked; return []; }, async listProjectTags() { tagCalls++; return []; } };
+  const sync = createWorkSyncCoordinator({ runManager: state.runManager, taskSource: authenticatedTaskSource([{ id: "1" }], platform), platformSource: platform });
+  const global = sync.reconcile(); await started;
+  const project = sync.refreshProject("1"); await new Promise(r => setImmediate(r));
+  release(); await Promise.all([global, project]);
+  assert.equal(taskCalls, 1); assert.equal(tagCalls, 1);
+});
+
+test("events during a shared read drain a subsequent generation without parallel loads", async () => {
+  const state = createState({ platform: { active_workset_id: "main", worksets: [{ id: "main", name: "Main", project_ids: ["1"] }] } });
+  state.store.platform.task_sync.project_catalog = [{ id: "1" }];
+  let release, entered, calls = 0, active = 0, maximum = 0;
+  const started = new Promise(r => { entered = r; });
+  const blocked = new Promise(r => { release = r; });
+  const platform = {
+    async listProjectTasks() {
+      const version = ++calls; active++; maximum = Math.max(maximum, active);
+      if (version === 1) { entered(); await blocked; }
+      active--;
+      return [{ id: "T1", project_id: "1", state: "pending", content: `version-${version}` }];
+    },
+    async listProjectTags() { return []; }
+  };
+  const sync = createWorkSyncCoordinator({ runManager: state.runManager, taskSource: authenticatedTaskSource([{ id: "1" }], platform), platformSource: platform, wait: async () => {} });
+  const global = sync.reconcile(); await started;
+  const event = sync.invalidateProject("1", { event_types: ["task.updated"] });
+  await new Promise(r => setImmediate(r));
+  assert.equal(calls, 1);
+  release(); await Promise.all([global, event]);
+  assert.equal(calls, 2); assert.equal(maximum, 1);
+  assert.equal((await sync.getSnapshot()).tasks[0].content, "version-2");
+});
+
+test("logout while a dirty read is pending prevents further reads and stale commits", async () => {
+  const state = createState();
+  state.store.platform.task_sync.project_catalog = [{ id: "1" }];
+  let release, entered, calls = 0;
+  const started = new Promise(r => { entered = r; });
+  const blocked = new Promise(r => { release = r; });
+  const platform = { async listProjectTasks() { calls++; entered(); await blocked; return [{ id: "old", project_id: "1" }]; }, async listProjectTags() { return []; } };
+  const sync = createWorkSyncCoordinator({ runManager: state.runManager, taskSource: authenticatedTaskSource([{ id: "1" }], platform), platformSource: platform, wait: async () => {} });
+  const refresh = sync.refreshProject("1"); await started;
+  const event = sync.invalidateProject("1", { event_types: ["task.updated"] });
+  await sync.clearSession(); release(); await Promise.all([refresh, event]);
+  assert.equal(calls, 1); assert.deepEqual((await sync.getSnapshot()).tasks, []);
+});
+
+test("project sync caches directories, while expiry, full sync and logout invalidate them", async () => {
+  const state = createState();
+  let clock = Date.parse("2026-11-17T00:00:00Z"), users = 0, catalogs = 0;
+  const platform = { async listProjectTasks() { return []; }, async listProjectTags() { return []; } };
+  const source = authenticatedTaskSource([{ id: "1" }], platform);
+  source.getCurrentUser = async () => { users++; return { id: "7" }; };
+  source.listProjects = async () => { catalogs++; return [{ id: "1" }]; };
+  const sync = createWorkSyncCoordinator({ runManager: state.runManager, taskSource: source, platformSource: platform, now: () => new Date(clock).toISOString() });
+  await sync.reconcile({ projectIds: ["1"] });
+  await sync.reconcile({ projectIds: ["1"] });
+  assert.equal(users, 1); assert.equal(catalogs, 1);
+  clock += 60_000;
+  await sync.reconcile({ projectIds: ["1"] });
+  assert.equal(catalogs, 2);
+  await sync.reconcile({ allProjects: true });
+  assert.equal(catalogs, 3);
+  await sync.clearSession();
+  await sync.reconcile({ projectIds: ["1"] });
+  assert.equal(users, 4); assert.equal(catalogs, 4);
+});
+
+test("directory cache isolates sessions even when display identities collide", async () => {
+  const state = createState();
+  const platform = { async listProjectTasks() { return []; }, async listProjectTags() { return []; } };
+  const source = authenticatedTaskSource([], platform);
+  let session = "first", catalogs = 0;
+  source.getDirectoryCacheKey = async () => session;
+  source.getCurrentUser = async () => ({ id: session });
+  source.listProjects = async () => { catalogs++; return [{ id: session }]; };
+  const sync = createWorkSyncCoordinator({ runManager: state.runManager, taskSource: source, platformSource: platform });
+  await sync.reconcile();
+  session = "second";
+  const result = await sync.reconcile();
+  assert.equal(catalogs, 2);
+  assert.equal(result.user.id, "second");
+  assert.deepEqual(result.project_catalog.map(p => p.id), ["second"]);
+  delete source.getDirectoryCacheKey;
+  await sync.reconcile(); await sync.reconcile();
+  assert.equal(catalogs, 4, "adapters without a reliable identity must not cache directories");
+});
+
+test("feedback messages avoid task/tag reads but mixed and recovery events still reconcile", async () => {
+  const state = createState();
+  state.store.platform.task_sync.project_catalog = [{ id: "1" }];
+  const calls = [];
+  const platform = {
+    async listProjectTasks() { calls.push("tasks"); return []; },
+    async listProjectTags() { calls.push("tags"); return []; }
+  };
+  const sync = createWorkSyncCoordinator({ runManager: state.runManager, taskSource: authenticatedTaskSource([{ id: "1" }], platform), platformSource: platform, wait: async () => {} });
+  await sync.invalidateProject("1", { event_types: ["feedback.message.created"] });
+  assert.deepEqual(calls, []);
+  await sync.invalidateProject("1", { event_types: ["feedback.message.created", "task.updated"] });
+  assert.deepEqual(calls, ["tasks"]);
+  calls.length = 0;
+  await sync.invalidateProject("1", { event_types: ["system.connected"] });
+  assert.deepEqual(calls, ["tasks", "tags"]);
+});
+
+test("a persistent write queued before logout cannot recreate the old project", async () => {
+  const state = createState();
+  const queued = [];
+  state.runManager.updateDesktopTaskSync = async mutator => {
+    await new Promise(resolve => queued.push(() => { mutator(state.store.platform.task_sync, state.store); resolve(); }));
+  };
+  const platform = { async listProjectTasks() { return []; }, async listProjectTags() { return []; } };
+  const sync = createWorkSyncCoordinator({ runManager: state.runManager, taskSource: authenticatedTaskSource([], platform), platformSource: platform });
+  const old = sync.updateRealtimeProjectState("1", { cursor: 42 });
+  const logout = sync.clearSession();
+  assert.equal(queued.length, 2);
+  queued.shift()(); await old;
+  assert.equal(state.store.platform.task_sync.projects["1"], undefined);
+  queued.shift()(); await logout;
+  assert.equal((await sync.getSnapshot()).source_status, "logged_out");
+});
+
+test("realtime invalidation rejects a tag failure while retaining successful task data", async () => {
+  const state = createState();
+  state.store.platform.task_sync.project_catalog = [{ id: "1" }];
+  let failed = true;
+  const limited = Object.assign(new Error("tag cooldown"), { code: "rate_limited", status: 429, retryAt: Date.now() + 1000 });
+  const platform = {
+    async listProjectTasks() { return [{ id: "T1", project_id: "1", state: "pending" }]; },
+    async listProjectTags() { if (failed) throw limited; return [{ id: "tag1" }]; }
+  };
+  const sync = createWorkSyncCoordinator({ runManager: state.runManager, taskSource: authenticatedTaskSource([{ id: "1" }], platform), platformSource: platform, wait: async () => {} });
+  await assert.rejects(sync.invalidateProject("1", { event_types: ["system.connected"] }), error => error === limited);
+  assert.equal((await sync.getSnapshot()).tasks[0].id, "T1");
+  failed = false;
+  await sync.invalidateProject("1", { event_types: ["system.connected"] });
+  assert.equal((await sync.getSnapshot()).tags[0].id, "tag1");
+});
+
+test("full refresh overlapping a task-only read retains its tag demand", async () => {
+  const state = createState();
+  state.store.platform.task_sync.project_catalog = [{ id: "1" }];
+  let entered, release, count = 0, tags = 0;
+  const started = new Promise(r => { entered = r; });
+  const blocked = new Promise(r => { release = r; });
+  const platform = { async listProjectTasks() { if (++count === 1) { entered(); await blocked; } return []; }, async listProjectTags() { tags++; return []; } };
+  const sync = createWorkSyncCoordinator({ runManager: state.runManager, taskSource: authenticatedTaskSource([{ id: "1" }], platform), platformSource: platform, wait: async () => {} });
+  const task = sync.invalidateProject("1", { event_types: ["task.updated"] });
+  await started;
+  const full = sync.refreshProject("1");
+  assert.equal(tags, 0);
+  release(); await Promise.all([task, full]);
+  assert.equal(tags, 1);
+});
+
+test("full refresh waiting for task-only work does not restart after logout", async () => {
+  const state = createState();
+  state.store.platform.task_sync.project_catalog = [{ id: "1" }];
+  let entered, release, calls = 0;
+  const started = new Promise(r => { entered = r; });
+  const blocked = new Promise(r => { release = r; });
+  const platform = { async listProjectTasks() { calls++; entered(); await blocked; return []; }, async listProjectTags() { calls++; return []; } };
+  const sync = createWorkSyncCoordinator({ runManager: state.runManager, taskSource: authenticatedTaskSource([{ id: "1" }], platform), platformSource: platform, wait: async () => {} });
+  const task = sync.invalidateProject("1", { event_types: ["task.updated"] });
+  await started;
+  const full = sync.refreshProject("1");
+  await sync.clearSession(); release();
+  await Promise.all([task, full]);
+  assert.equal(calls, 1);
+  assert.equal((await sync.getSnapshot()).source_status, "logged_out");
+});
+
+test("unknown task events conservatively refresh both collections", async () => {
+  const state = createState();
+  state.store.platform.task_sync.project_catalog = [{ id: "1" }];
+  let tags = 0;
+  const platform = { async listProjectTasks() { return []; }, async listProjectTags() { tags++; return []; } };
+  const sync = createWorkSyncCoordinator({ runManager: state.runManager, taskSource: authenticatedTaskSource([{ id: "1" }], platform), platformSource: platform, wait: async () => {} });
+  await sync.invalidateProject("1", { event_types: ["task.future_schema"] });
+  assert.equal(tags, 1);
+});
+
+test("tag events read only tags without establishing task trust", async () => {
+  const state = createState();
+  state.store.platform.task_sync.project_catalog = [{ id: "1" }];
+  let tasks = 0, tags = 0;
+  const platform = { async listProjectTasks() { tasks++; return []; }, async listProjectTags() { tags++; return [{ id: "tag1" }]; } };
+  const sync = createWorkSyncCoordinator({ runManager: state.runManager, taskSource: authenticatedTaskSource([{ id: "1" }], platform), platformSource: platform, wait: async () => {} });
+  await sync.invalidateProject("1", { event_types: ["tag.updated"] });
+  assert.equal(tasks, 0); assert.equal(tags, 1);
+  assert.equal((await sync.getRealtimeProjectState("1")).trusted, false);
+  await sync.invalidateProject("1", { event_types: ["tag.deleted", "task.updated"] });
+  assert.equal(tasks, 1); assert.equal(tags, 2);
+});
+
+test("late global results cannot overwrite newer project resources", async () => {
+  const state = createState();
+  const projects = [{ id: "1" }, { id: "2" }];
+  state.store.platform.task_sync.project_catalog = projects;
+  let release, entered, version = 0;
+  const started = new Promise(r => { entered = r; });
+  const blocked = new Promise(r => { release = r; });
+  const platform = {
+    async listProjectTasks(id) {
+      if (id === "2") { entered(); await blocked; return []; }
+      return [{ id: "T1", project_id: "1", state: "pending", content: `v${++version}` }];
+    },
+    async listProjectTags() { return []; }
+  };
+  const sync = createWorkSyncCoordinator({ runManager: state.runManager, taskSource: authenticatedTaskSource(projects, platform), platformSource: platform });
+  const global = sync.reconcile({ allProjects: true });
+  await started; await new Promise(r => setImmediate(r));
+  await sync.refreshProject("1");
+  assert.equal((await sync.getSnapshot()).tasks[0].content, "v2");
+  release(); await global;
+  assert.equal((await sync.getSnapshot()).tasks[0].content, "v2");
+});
+
+test("task events during a tag read retain both resources without rereading unrelated tags", async () => {
+  const state = createState();
+  state.store.platform.task_sync.project_catalog = [{ id: "1" }];
+  let entered, release, tasks = 0, tags = 0;
+  const started = new Promise(r => { entered = r; });
+  const blocked = new Promise(r => { release = r; });
+  const platform = {
+    async listProjectTasks() { tasks++; return [{ id: "T1", project_id: "1", state: "pending" }]; },
+    async listProjectTags() { tags++; entered(); await blocked; return [{ id: "tag1" }]; }
+  };
+  const sync = createWorkSyncCoordinator({ runManager: state.runManager, taskSource: authenticatedTaskSource([{ id: "1" }], platform), platformSource: platform, wait: async () => {} });
+  const tag = sync.invalidateProject("1", { event_types: ["tag.updated"] });
+  await started;
+  const task = sync.invalidateProject("1", { event_types: ["task.updated"] });
+  await new Promise(r => setImmediate(r));
+  assert.equal(tasks, 0);
+  release(); await Promise.all([tag, task]);
+  assert.equal(tags, 1); assert.equal(tasks, 1);
+  const snapshot = await sync.getSnapshot();
+  assert.equal(snapshot.tasks[0].id, "T1"); assert.equal(snapshot.tags[0].id, "tag1");
+});
+
+test("successful task-only refresh preserves an unresolved tag error", async () => {
+  const state = createState();
+  state.store.platform.task_sync.project_catalog = [{ id: "1" }];
+  let tagFailed = true;
+  const platform = { async listProjectTasks() { return []; }, async listProjectTags() { if (tagFailed) throw new Error("tags unavailable"); return []; } };
+  const sync = createWorkSyncCoordinator({ runManager: state.runManager, taskSource: authenticatedTaskSource([{ id: "1" }], platform), platformSource: platform, wait: async () => {} });
+  await assert.rejects(sync.invalidateProject("1", { event_types: ["tag.updated"] }));
+  await sync.invalidateProject("1", { event_types: ["task.updated"] });
+  let snapshot = await sync.getSnapshot();
+  assert.equal(snapshot.source_status, "degraded");
+  assert.equal(snapshot.errors[0].section, "tags");
+  tagFailed = false;
+  await sync.invalidateProject("1", { event_types: ["tag.updated"] });
+  snapshot = await sync.getSnapshot();
+  assert.equal(snapshot.source_status, "healthy");
+  assert.deepEqual(snapshot.errors, []);
+});
+
+test("late global failure does not replace a newer successful project refresh", async () => {
+  const state = createState();
+  const projects = [{ id: "1" }, { id: "2" }];
+  state.store.platform.task_sync.project_catalog = projects;
+  let entered, release, attempts = 0;
+  const started = new Promise(r => { entered = r; });
+  const blocked = new Promise(r => { release = r; });
+  const platform = {
+    async listProjectTasks(id) {
+      if (id === "2") { entered(); await blocked; return []; }
+      if (++attempts === 1) throw new Error("old failure");
+      return [{ id: "T1", project_id: "1", state: "pending" }];
+    }, async listProjectTags() { return []; }
+  };
+  const sync = createWorkSyncCoordinator({ runManager: state.runManager, taskSource: authenticatedTaskSource(projects, platform), platformSource: platform });
+  const global = sync.reconcile({ allProjects: true });
+  await started; await new Promise(r => setImmediate(r));
+  await sync.refreshProject("1");
+  release(); await global;
+  const snapshot = await sync.getSnapshot();
+  assert.deepEqual(snapshot.errors, []);
+  assert.equal(snapshot.source_status, "healthy");
+  assert.equal(snapshot.tasks[0].id, "T1");
+});
+
+test("late global success cannot clear a newer task failure", async () => {
+  const state = createState();
+  const projects = [{ id: "1" }, { id: "2" }];
+  state.store.platform.task_sync.project_catalog = projects;
+  let entered, release, attempts = 0;
+  const started = new Promise(r => { entered = r; });
+  const blocked = new Promise(r => { release = r; });
+  const platform = {
+    async listProjectTasks(id) {
+      if (id === "2") { entered(); await blocked; return []; }
+      if (++attempts > 1) throw new Error("new failure");
+      return [];
+    }, async listProjectTags() { return []; }
+  };
+  const sync = createWorkSyncCoordinator({ runManager: state.runManager, taskSource: authenticatedTaskSource(projects, platform), platformSource: platform });
+  const global = sync.reconcile({ allProjects: true });
+  await started; await new Promise(r => setImmediate(r));
+  await assert.rejects(sync.refreshProject("1"), /new failure/);
+  release(); await global;
+  const snapshot = await sync.getSnapshot();
+  assert.equal(snapshot.source_status, "degraded");
+  assert.equal(snapshot.errors[0].message, "new failure");
+  assert.equal((await sync.getRealtimeProjectState("1")).error, "new failure");
+  assert.equal((await sync.getRealtimeProjectState("1")).state, "degraded");
+  assert.equal(state.store.platform.task_sync.rehydration_required, true);
+});
+
+test("create update and delete confirmations read only the target project tasks", async () => {
+  const state = createState();
+  state.store.platform.task_sync.project_catalog = [{ id: "1" }, { id: "2" }];
+  let remote = [], taskReads = [], tagReads = 0;
+  const platform = {
+    async listProjectTasks(id) { taskReads.push(id); return structuredClone(remote); },
+    async listProjectTags() { tagReads++; return []; },
+    async createTask() { const task = { id: "T1", project_id: "1", state: "pending", content: "created" }; remote = [task]; return task; },
+    async updateTask(id, input) { remote = [{ ...remote[0], ...input }]; return remote[0]; },
+    async deleteTask() { remote = []; return { deleted: true }; }
+  };
+  const sync = createWorkSyncCoordinator({ runManager: state.runManager, taskSource: authenticatedTaskSource([{ id: "1" }], platform), platformSource: platform });
+  await sync.createTask({ project_id: "1", content: "created" });
+  await sync.updateTask("T1", { content: "updated" });
+  await sync.deleteTask("T1");
+  assert.deepEqual(taskReads, ["1", "1", "1"]);
+  assert.equal(tagReads, 0);
+  assert.deepEqual((await sync.getSnapshot()).tasks, []);
+});
+
+test("successful update retains its response when confirmation is rate limited", async () => {
+  const state = createState();
+  state.store.platform.task_sync.project_catalog = [{ id: "1" }];
+  let failed = false, writes = 0;
+  const task = { id: "T1", project_id: "1", state: "pending", content: "before" };
+  const platform = {
+    async listProjectTasks() { if (failed) throw Object.assign(new Error("cooling down"), { status: 429, code: "rate_limited" }); return [task]; },
+    async listProjectTags() { return []; },
+    async updateTask(id, input) { writes++; failed = true; return { ...task, ...input }; }
+  };
+  const sync = createWorkSyncCoordinator({ runManager: state.runManager, taskSource: authenticatedTaskSource([{ id: "1" }], platform), platformSource: platform });
+  await sync.refreshProject("1");
+  const events = []; sync.onEvent(event => events.push(event));
+  await assert.rejects(sync.updateTask("T1", { state: "completed", content: "saved" }), error => {
+    assert.equal(error.code, "post_write_confirmation_failed");
+    assert.equal(error.details.remote_committed, true);
+    assert.equal(error.details.response.content, "saved");
+    return true;
+  });
+  assert.equal(writes, 1);
+  const snapshot = await sync.getSnapshot();
+  assert.equal(snapshot.tasks[0].content, "saved");
+  assert.equal(snapshot.errors[0].code, "rate_limited");
+  assert.equal(snapshot.source_status, "degraded");
+  assert.equal(events.some(event => event.reason === "task-mutation"), false);
+});
+
+test("successful deletion remains removed when confirmation fails", async () => {
+  const state = createState();
+  state.store.platform.task_sync.project_catalog = [{ id: "1" }];
+  let deleted = false;
+  const platform = {
+    async listProjectTasks() { if (deleted) throw Object.assign(new Error("cooldown"), { code: "rate_limited", status: 429 }); return [{ id: "T1", project_id: "1", state: "pending" }]; },
+    async listProjectTags() { return []; },
+    async deleteTask() { deleted = true; return { deleted: true }; }
+  };
+  const sync = createWorkSyncCoordinator({ runManager: state.runManager, taskSource: authenticatedTaskSource([{ id: "1" }], platform), platformSource: platform });
+  await sync.refreshProject("1");
+  const events = []; sync.onEvent(event => events.push(event));
+  assert.deepEqual(await sync.deleteTask("T1"), { deleted: true });
+  const snapshot = await sync.getSnapshot();
+  assert.deepEqual(snapshot.tasks, []);
+  assert.equal(snapshot.errors[0].code, "rate_limited");
+  assert.equal(events.some(e => e.reason === "task-mutation"), false);
+});
+
+test("first tag-only rate limit preserves the original error without a cached project", async () => {
+  const state = createState();
+  state.store.platform.task_sync.project_catalog = [{ id: "1" }];
+  const failure = Object.assign(new Error("cooldown"), { code: "rate_limited", status: 429 });
+  const platform = { async listProjectTags() { throw failure; } };
+  const sync = createWorkSyncCoordinator({ runManager: state.runManager, taskSource: authenticatedTaskSource([{ id: "1" }], platform), platformSource: platform });
+  await assert.rejects(sync.refreshProject("1", { tagsOnly: true }), error => error === failure);
+  assert.equal((await sync.getSnapshot()).errors[0].code, "rate_limited");
+});
+
+ test("sync errors retain the shared cooldown deadline", async () => {
+  const state = createState();
+  state.store.platform.task_sync.project_catalog = [{ id: "1" }];
+  const failure = Object.assign(new Error("cooldown"), { code: "rate_limited", status: 429, retryAt: 1800000000000, retryAfterMs: 30000 });
+  const platform = { async listProjectTasks() { throw failure; }, async listProjectTags() { return []; } };
+  const sync = createWorkSyncCoordinator({ runManager: state.runManager, taskSource: authenticatedTaskSource([{ id: "1" }], platform), platformSource: platform });
+  await assert.rejects(sync.refreshProject("1"));
+  const error = (await sync.getSnapshot()).errors[0];
+  assert.equal(error.retry_at, failure.retryAt);
+  assert.equal(error.retry_after_ms, 30000);
+});
+
+test("project refresh exposes newer data time than the prior global reconciliation", async () => {
+  const state = createState();
+  state.store.platform.task_sync.project_catalog = [{ id: "1" }];
+  state.store.platform.task_sync.last_reconciled_at = "2026-01-01T00:00:00.000Z";
+  const platform = { async listProjectTasks() { return []; }, async listProjectTags() { return []; } };
+  const sync = createWorkSyncCoordinator({ runManager: state.runManager, taskSource: authenticatedTaskSource([{ id: "1" }], platform), platformSource: platform, now: () => "2026-02-01T00:00:00.000Z" });
+  await sync.refreshProject("1");
+  assert.equal((await sync.getSnapshot()).synced_at, "2026-02-01T00:00:00.000Z");
+});
+
+test("realtime cooldown survives data refresh and snapshot projection", async () => {
+  const state = createState();
+  state.store.platform.task_sync.project_catalog = [{ id: "1" }];
+  const platform = { async listProjectTasks() { return []; }, async listProjectTags() { return []; } };
+  const sync = createWorkSyncCoordinator({ runManager: state.runManager, taskSource: authenticatedTaskSource([{ id: "1" }], platform), platformSource: platform });
+  const retry_at = "2027-01-01T00:00:00.000Z";
+  await sync.updateRealtimeProjectState("1", { state: "degraded", retry_at });
+  await sync.refreshProject("1");
+  assert.equal((await sync.getSnapshot()).realtime.projects["1"].retry_at, retry_at);
+});
+
+test("logout during remote update preserves success without restoring old session data", async () => {
+  const state = createState();
+  state.store.platform.task_sync.project_catalog = [{ id: "1" }];
+  let release, entered, reads = 0;
+  const started = new Promise(resolve => { entered = resolve; });
+  const pending = new Promise(resolve => { release = resolve; });
+  const task = { id: "T1", project_id: "1", state: "pending", content: "old" };
+  const platform = {
+    async listProjectTasks() { reads++; return [task]; }, async listProjectTags() { return []; },
+    async updateTask() { entered(); return pending; }
+  };
+  const sync = createWorkSyncCoordinator({ runManager: state.runManager, taskSource: authenticatedTaskSource([{ id: "1" }], platform), platformSource: platform });
+  await sync.refreshProject("1");
+  const update = sync.updateTask("T1", { content: "saved" });
+  await started; await sync.clearSession();
+  release({ ...task, content: "saved" });
+  assert.equal((await update).content, "saved");
+  assert.equal(reads, 1);
+  assert.deepEqual((await sync.getSnapshot()).tasks, []);
+});
+
+for (const operation of ["create", "delete"]) {
+  test(`logout during remote ${operation} retains success without old-session refresh`, async () => {
+    const state = createState();
+    state.store.platform.task_sync.project_catalog = [{ id: "1" }];
+    let release, entered, reads = 0;
+    const started = new Promise(resolve => { entered = resolve; });
+    const pending = new Promise(resolve => { release = resolve; });
+    const task = { id: "T1", project_id: "1", state: "pending", content: "saved" };
+    const platform = {
+      async listProjectTasks() { reads++; return [task]; }, async listProjectTags() { return []; },
+      async createTask() { entered(); return pending; },
+      async deleteTask() { entered(); return pending; }
+    };
+    const sync = createWorkSyncCoordinator({ runManager: state.runManager, taskSource: authenticatedTaskSource([{ id: "1" }], platform), platformSource: platform });
+    await sync.refreshProject("1");
+    const writing = operation === "create" ? sync.createTask(task) : sync.deleteTask("T1");
+    await started;
+    await sync.clearSession();
+    const response = operation === "create" ? task : { deleted: true };
+    release(response);
+    assert.deepEqual(await writing, response);
+    assert.equal(reads, 1);
+    assert.deepEqual((await sync.getSnapshot()).tasks, []);
+  });
+}
+
+for (const operation of ["create", "update", "delete"]) {
+  for (const persistent of [false, true]) {
+    test(`${operation} preserves remote success when local storage fails (${persistent ? "persistent" : "once"})`, async () => {
+      const state = createState();
+      state.store.platform.task_sync.project_catalog = [{ id: "1" }];
+      const task = { id: "T1", project_id: "1", state: "pending", content: "saved" };
+      let writes = 0;
+      const response = operation === "delete" ? { deleted: true } : task;
+      const platform = {
+        async listProjectTasks() { return [task]; }, async listProjectTags() { return []; },
+        async createTask() { writes++; return response; },
+        async updateTask() { writes++; return response; },
+        async deleteTask() { writes++; return response; }
+      };
+      const sync = createWorkSyncCoordinator({ runManager: state.runManager, taskSource: authenticatedTaskSource([{ id: "1" }], platform), platformSource: platform });
+      await sync.refreshProject("1");
+      const original = state.runManager.updateDesktopStore;
+      let failures = 0;
+      state.runManager.updateDesktopStore = async updater => {
+        if (persistent || failures++ === 0) throw new Error("disk unavailable");
+        return original(updater);
+      };
+      const events = []; sync.onEvent(event => events.push(event));
+      const result = operation === "create" ? await sync.createTask(task) : operation === "update" ? await sync.updateTask("T1", { content: "saved" }) : await sync.deleteTask("T1");
+      assert.deepEqual(result, response);
+      assert.equal(writes, 1);
+      assert.equal(events.some(event => event.reason === "task-mutation"), false);
+      const notification = events.find(event => event.reason === "post-write-sync");
+      assert.equal(notification.remote_committed, true);
+      assert.match(notification.message, /远端写入已成功/);
+      if (!persistent) assert.equal((await sync.getSnapshot()).errors[0].code, "post_write_sync_failed");
+    });
+  }
+}
+
+test('successful state write followed by a different observed state reports sync uncertainty, not write failure', async () => {
+  const state = createState();
+  state.store.platform.task_sync.project_catalog = [{ id: "1" }];
+  const task = { id: "T1", project_id: "1", state: "pending", content: "task" };
+  const saved = { ...task, state: "in_progress" };
+  let writes = 0;
+  const platform = {
+    async listProjectTasks() { return [task]; }, async listProjectTags() { return []; },
+    async updateTask() { writes++; return saved; }
+  };
+  const sync = createWorkSyncCoordinator({ runManager: state.runManager, taskSource: authenticatedTaskSource([{ id: "1" }], platform), platformSource: platform });
+  await sync.refreshProject("1");
+  const events = []; sync.onEvent(event => events.push(event));
+  await assert.rejects(sync.updateTaskState({ taskId: "T1", state: "in_progress", expectedState: "pending" }), error => {
+    assert.equal(error.code, "post_write_confirmation_failed");
+    assert.equal(error.details.remote_committed, true);
+    assert.deepEqual(error.details.response, saved);
+    assert.equal(error.details.observed_state, "pending");
+    return true;
+  });
+  assert.equal(writes, 1);
+  const snapshot = await sync.getSnapshot();
+  assert.equal(snapshot.tasks[0].state, "pending");
+  assert.equal(snapshot.errors[0].code, "post_write_sync_failed");
+  assert.equal(events.some(event => event.remote_committed && /后续读取未确认/.test(event.message)), true);
+  assert.equal(events.some(event => event.reason === "task-mutation"), false);
+});
+
+for (const operation of ['create', 'update']) {
+  test(`${operation} retains acknowledged response when final local confirmation read fails`, async () => {
+    const state = createState();
+    state.store.platform.task_sync.project_catalog = [{ id: '1' }];
+    const task = { id: 'T1', project_id: '1', state: 'pending', content: 'saved' };
+    const platform = { async listProjectTasks() { return [task]; }, async listProjectTags() { return []; }, async createTask() { return task; }, async updateTask() { return task; } };
+    const sync = createWorkSyncCoordinator({ runManager: state.runManager, taskSource: authenticatedTaskSource([{ id: '1' }], platform), platformSource: platform });
+    await sync.refreshProject('1');
+    const read = state.runManager.readDesktopStore;
+    let readsAfterRefresh = 0, armed = false;
+    state.runManager.readDesktopStore = async () => {
+      if (armed && ++readsAfterRefresh === 2) throw new Error('final read unavailable');
+      return read();
+    };
+    const events = [];
+    sync.onEvent(event => {
+      events.push(event);
+      if (event.type === 'work.changed' && event.reason === (operation === 'create' ? 'task-created' : 'task-updated')) armed = true;
+    });
+    const response = operation === 'create' ? await sync.createTask(task) : await sync.updateTask('T1', { content: 'saved' });
+    assert.deepEqual(response, task);
+    assert.equal(events.some(event => event.remote_committed && /final read unavailable/.test(event.message)), true);
+    assert.equal((await sync.getSnapshot()).errors[0].code, 'post_write_sync_failed');
+  });
+}
+
+for (const failure of ['storage', 'refresh', 'logout']) {
+  test(`state write acknowledgment cannot confirm Automation state after ${failure}`, async () => {
+    const state = createState(); state.store.platform.task_sync.project_catalog = [{ id: '1' }];
+    const task = { id: 'T1', project_id: '1', state: 'pending' }, saved = { ...task, state: 'in_progress' };
+    let written = false, sync;
+    const platform = {
+      async listProjectTasks() { if (written && failure === 'refresh') throw new Error('offline'); return [task]; },
+      async listProjectTags() { return []; },
+      async updateTask() {
+        written = true;
+        if (failure === 'storage') state.runManager.updateDesktopStore = async () => { throw new Error('disk'); };
+        if (failure === 'logout') await sync.clearSession();
+        return saved;
+      }
+    };
+    sync = createWorkSyncCoordinator({ runManager: state.runManager, taskSource: authenticatedTaskSource([{ id: '1' }], platform), platformSource: platform });
+    await sync.refreshProject('1');
+    await assert.rejects(sync.updateTaskState({ taskId: 'T1', state: 'in_progress' }), error => {
+      assert.equal(error.code, 'post_write_confirmation_failed');
+      assert.equal(error.details.remote_committed, true);
+      assert.deepEqual(error.details.response, saved);
+      return true;
+    });
+  });
+}
+
+test('full catalog refresh removes errors belonging to revoked projects', async () => {
+  const state = createState({ platform: { active_workset_id: 'main', worksets: [{ id: 'main', project_ids: ['1'] }] } });
+  let projects = [{ id: '1' }];
+  const platform = { async listProjectTasks() { throw new Error('old project offline'); }, async listProjectTags() { return []; } };
+  const source = authenticatedTaskSource(projects, platform);
+  source.listProjects = async () => projects;
+  const sync = createWorkSyncCoordinator({ runManager: state.runManager, taskSource: source, platformSource: platform });
+  assert.equal((await sync.reconcile({ allProjects: true })).errors.length, 1);
+  projects = [];
+  const result = await sync.reconcile({ allProjects: true });
+  assert.deepEqual(result.errors, []);
+  assert.equal(result.source_status, 'healthy');
+});
+
+test('catalog permission cleanup preserves errors for remaining accessible projects', async () => {
+  const state = createState({ platform: { active_workset_id: 'main', worksets: [{ id: 'main', project_ids: ['1','2'] }] } });
+  let projects = [{ id: '1' }, { id: '2' }];
+  const platform = { async listProjectTasks(id) { throw new Error(`offline ${id}`); }, async listProjectTags() { return []; } };
+  const source = authenticatedTaskSource(projects, platform);
+  source.listProjects = async () => projects;
+  const sync = createWorkSyncCoordinator({ runManager: state.runManager, taskSource: source, platformSource: platform });
+  assert.equal((await sync.reconcile({ allProjects: true })).errors.length, 2);
+  projects = [{ id: '2' }];
+  const result = await sync.reconcile({ allProjects: true });
+  assert.deepEqual(result.errors.map(error => error.project_id), ['2']);
+  assert.equal(result.source_status, 'degraded');
+});

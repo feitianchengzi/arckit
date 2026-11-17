@@ -1866,6 +1866,67 @@ test("remote completion refuses a bound but unresolved canonical Case", async ()
   coordinator.dispose();
 });
 
+test("acknowledged remote completion waits for synchronization without offering another write", async () => {
+  const starts = [];
+  let writes = 0;
+  const store = recoveryStore({
+    phase: "recovery",
+    case_id: "CASE-20260810-005",
+    case_status: "active",
+    case_binding_source: "runtime_ledger",
+    case_binding_run_id: "RUN-OLD",
+    case_bound_at: "2026-08-10T00:00:00Z",
+    closeout_status: "completed"
+  });
+  store.automation.recovery_items.push({
+    id: "RECOVERY-completion-writeback-failed-t",
+    type: "completion_writeback_failed",
+    task_id: "t",
+    project_id: "p",
+    run_id: "RUN-OLD",
+    actions: ["retry_complete", "mark_blocked"]
+  });
+  const runManager = fakeRunManager(store, starts, {
+    async getProjectCaseState() {
+      return {
+        location: "closed",
+        record: { id: "CASE-20260810-005", status: "closed", case_resolution: { status: "resolved" } }
+      };
+    }
+  });
+  const coordinator = createAutomationCoordinator({
+    runManager,
+    workSync: { attachLocalProjection(value) { return value; }, async reconcile() {}, async updateTaskState() { writes++; throw Object.assign(new Error("remote committed; confirmation unavailable"), { code: "post_write_confirmation_failed", details: { remote_committed: true } }); } }
+  });
+
+  await coordinator.resolveRecovery({
+    recoveryId: "RECOVERY-completion-writeback-failed-t",
+    action: "retry_complete"
+  });
+
+  assert.equal(writes, 1);
+  assert.equal(store.automation.active_task.remote_completion_status, "awaiting_sync");
+  const recovery = store.automation.recovery_items.find(item => item.type === "completion_writeback_failed");
+  assert.deepEqual(recovery.actions, ["retry_sync"]);
+  await coordinator.sync({ dispatch: false });
+  assert.equal(writes, 1, "periodic synchronization must not repeat acknowledged completion");
+  assert.equal(store.automation.active_task.remote_completion_status, "awaiting_sync");
+  store.automation.snapshot.source_status = "degraded";
+  store.automation.snapshot.tasks[0].state = "completed";
+  store.automation.snapshot.errors = [{ section: "tasks", project_id: "p", message: "refresh failed" }];
+  await coordinator.sync({ dispatch: false });
+  assert.equal(writes, 1);
+  assert.equal(store.automation.active_task.remote_completion_status, "awaiting_sync", "failed task refresh cannot confirm cached completion");
+  store.automation.snapshot.source_status = "healthy";
+  store.automation.snapshot.errors = [];
+  await coordinator.sync({ dispatch: false });
+  assert.equal(writes, 1, "confirmed completion only closes local execution");
+  assert.equal(store.automation.active_task, null);
+  assert.equal(store.automation.recent_completions[0].task_id, "t");
+  assert.equal(store.automation.recovery_items.length, 0);
+  coordinator.dispose();
+});
+
 test("a local pending candidate reaches readiness and submits one state action to Work", async () => {
   const store = recoveryStore();
   store.automation.active_task = null;
@@ -2142,6 +2203,44 @@ test("a persistent claim version conflict becomes one lane recovery instead of r
   await coordinator.sync();
   await coordinator.sync();
 
+  assert.equal(readinessChecks, 1);
+  assert.deepEqual(readinessRoots, ["/workspace"]);
+  assert.equal(store.automation.recovery_items.length, 1);
+  assert.equal(store.automation.recovery_items[0].type, "claim_failed");
+  assert.equal(store.automation.recovery_items[0].freeze_scope, "lane");
+  assert.deepEqual(store.automation.recovery_items[0].actions, ["retry_sync"]);
+  coordinator.dispose();
+});
+
+test("an acknowledged but unconfirmed claim freezes the lane without repeating remote writes", async () => {
+  const store = recoveryStore();
+  store.automation.active_task = null;
+  store.automation.snapshot.source_status = "healthy";
+  store.automation.snapshot.tasks[0] = {
+    ...store.automation.snapshot.tasks[0],
+    state: "pending",
+    version: "v1"
+  };
+  let writes = 0;
+  let readinessChecks = 0;
+  const readinessRoots = [];
+  const coordinator = createAutomationCoordinator({
+    runManager: fakeRunManager(store, []),
+    setupReadinessPreflight: async (projectRoot) => { readinessChecks += 1; readinessRoots.push(projectRoot); },
+    workSync: {
+      attachLocalProjection(current) { return current; },
+      async reconcile() {},
+      async updateTaskState() {
+        writes++;
+        throw Object.assign(new Error("远端写入已成功，状态未确认"), { code: "post_write_confirmation_failed", details: { remote_committed: true } });
+      }
+    }
+  });
+
+  await coordinator.sync();
+  await coordinator.sync();
+
+  assert.equal(writes, 1);
   assert.equal(readinessChecks, 1);
   assert.deepEqual(readinessRoots, ["/workspace"]);
   assert.equal(store.automation.recovery_items.length, 1);

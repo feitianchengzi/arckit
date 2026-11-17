@@ -321,6 +321,8 @@ export function createPlatformCoordinator({ runManager, platformSource, workSync
     }));
     return structuredClone({
       schema_version: "arcorbit-work-query/v1",
+      synced_at: workProjection.synced_at,
+      realtime: workProjection.realtime,
       query_key: queryKey,
       generated_at: now(),
       source_status: workProjection.source_status,

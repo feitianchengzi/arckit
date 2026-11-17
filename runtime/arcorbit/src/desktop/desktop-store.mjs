@@ -791,6 +791,8 @@ function normalizeTaskSyncProject(value, projectId) {
     last_event_at: String(value.last_event_at || ""),
     last_refreshed_at: String(value.last_refreshed_at || value.synced_at || ""),
     updated_at: String(value.updated_at || ""),
+    retry_at: String(value.retry_at || ""),
+    connection_status: ["connected", "disconnected"].includes(value.connection_status) ? value.connection_status : "unknown",
     error: String(value.error || "")
   };
 }
@@ -980,7 +982,7 @@ function normalizeActiveTask(value, persistedLaneKey = "") {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const caseStatuses = new Set(["unbound", "unknown", "active", "resolved"]);
   const closeoutStatuses = new Set(["pending", "running", "completed", "failed"]);
-  const remoteCompletionStatuses = new Set(["pending", "writing", "failed"]);
+  const remoteCompletionStatuses = new Set(["pending", "writing", "failed", "awaiting_sync"]);
   const caseId = String(value.case_id || "");
   const workspaceKey = String(value.workspace_key || value.local_project_id || value.local_project_path || persistedLaneKey || value.project_id || "").trim();
   if (!workspaceKey) return null;
@@ -1243,6 +1245,8 @@ function normalizeAutomationError(value) {
     status: Number(value.status || 0),
     message: String(value.message || "Task source error"),
     project_id: String(value.project_id || ""),
+    ...(Number(value.retry_at) > 0 ? { retry_at: Number(value.retry_at) } : {}),
+    ...(Number(value.retry_after_ms) > 0 ? { retry_after_ms: Number(value.retry_after_ms) } : {}),
     section: String(value.section || "")
   };
 }

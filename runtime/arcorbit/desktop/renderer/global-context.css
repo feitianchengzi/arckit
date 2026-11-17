@@ -112,3 +112,27 @@ body, body.chat-active{ --layout-commandbar-height:44px; }
 }
 
 .workspace-settings-actions { display:flex; gap:10px; flex-wrap:wrap; }
+
+/* Sync details use a summary, quiet facts and a bounded exception list. */
+.global-popover.sync-popover { width:352px; box-sizing:border-box; padding:0; overflow:auto; max-height:calc(100vh - 72px); border-radius:14px; color:var(--semantic-text); }
+.sync-popover-heading { padding:16px 18px 12px; font-size:var(--type-label); font-weight:600; }
+.sync-overview { display:flex; align-items:flex-start; gap:12px; margin:0 12px; padding:14px; border-radius:10px; background:var(--semantic-chrome); --sync-accent:var(--semantic-muted); }
+.sync-overview[data-tone="success"] { --sync-accent:#27815c; }
+.sync-overview[data-tone="busy"] { --sync-accent:var(--semantic-focus); }
+.sync-overview[data-tone="warning"] { --sync-accent:#ad7418; }
+.sync-overview[data-tone="error"] { --sync-accent:var(--semantic-danger-text, #c44c48); }
+.sync-overview-icon { display:grid; place-items:center; flex:none; width:30px; height:30px; border-radius:50%; color:var(--sync-accent); background:color-mix(in srgb, var(--sync-accent) 12%, transparent); font-size:18px; font-weight:600; }
+.sync-overview > div { min-width:0; }
+.sync-overview strong { display:block; font-size:14px; line-height:1.5; }
+.sync-popover .sync-overview p { margin:4px 0 0; font-size:12px; color:var(--semantic-muted); white-space:normal; }
+.sync-facts { margin:8px 18px 14px; font-size:12px; }
+.sync-facts > div { display:grid; grid-template-columns:64px minmax(0, 1fr); gap:16px; padding:10px 0; border-bottom:1px solid var(--semantic-divider); line-height:1.5; }
+.sync-facts > div:last-child { border-bottom:0; }
+.sync-facts dt { color:var(--semantic-muted); }
+.sync-facts dd { margin:0; text-align:right; overflow-wrap:anywhere; }
+.sync-issues { margin:0 18px 16px; }
+.sync-issues h4 { display:flex; align-items:center; gap:6px; margin:0 0 8px; font-size:12px; font-weight:600; }
+.sync-issues h4 span { border-radius:8px; padding:1px 6px; background:var(--semantic-chrome); color:var(--semantic-muted); font-size:11px; }
+.sync-issues ul { margin:0; padding:10px 12px 10px 26px; border:1px solid var(--semantic-divider); border-radius:8px; max-height:160px; overflow:auto; font-size:12px; line-height:1.6; overflow-wrap:anywhere; }
+.sync-issues li + li { margin-top:8px; }
+.sync-popover-footnote { border-top:1px solid var(--semantic-divider); padding:12px 18px; color:var(--semantic-muted); font-size:11px; line-height:1.6; }

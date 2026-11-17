@@ -2233,6 +2233,14 @@ function createLaneAutomationCoordinator({
       });
       return null;
     }
+    const awaitingConfirmation = active.remote_completion_status === "awaiting_sync";
+    const confirmationReady = isRemoteSourceReady(store.automation.snapshot.source_status)
+      && !(store.automation.snapshot.errors || []).some(error => error.section !== "tags"
+        && (!error.project_id || String(error.project_id) === String(active.project_id)));
+    const observedCompletion = awaitingConfirmation && confirmationReady
+      ? store.automation.snapshot.tasks.find(task => String(task.id) === String(active.task_id) && String(task.project_id) === String(active.project_id) && task.state === "completed")
+      : null;
+    if (awaitingConfirmation && !observedCompletion) return null;
     const lifecycleContext = lifecycleContextFromActive(active);
     const completionSpan = startTodoLifecycleSpan(lifecycleContext, {
       name: "work_sync.complete",
@@ -2255,7 +2263,7 @@ function createLaneAutomationCoordinator({
       });
       let completed;
       try {
-        completed = await workSync.updateTaskState({ taskId: active.task_id, state: "completed", expectedState: "in_progress" });
+        completed = observedCompletion || await workSync.updateTaskState({ taskId: active.task_id, state: "completed", expectedState: "in_progress" });
         endTodoLifecycleSpan(lifecycleContext, updateSpan, { status: "ok" });
       } catch (error) {
         endTodoLifecycleSpan(lifecycleContext, updateSpan, { status: "error", error });
@@ -2300,14 +2308,14 @@ function createLaneAutomationCoordinator({
       endTodoLifecycleSpan(lifecycleContext, completionSpan, { status: "error", error });
       await patchAutomation((automation) => {
         if (automation.active_task?.task_id === active.task_id) {
-          automation.active_task.remote_completion_status = "failed";
+          automation.active_task.remote_completion_status = error?.details?.remote_committed === true ? "awaiting_sync" : "failed";
         }
       });
       await addRecovery({
         type: "completion_writeback_failed",
         task: active,
         message: error.message,
-        actions: ["retry_sync", "retry_complete", "mark_blocked"]
+        actions: error?.details?.remote_committed === true ? ["retry_sync"] : ["retry_sync", "retry_complete", "mark_blocked"]
       });
       return null;
     }
@@ -2405,7 +2413,7 @@ function createLaneAutomationCoordinator({
         automation.active_task.case_id = caseId;
         automation.active_task.case_status = "resolved";
         automation.active_task.case_resolved_at ||= record.updated_at || now();
-        automation.active_task.remote_completion_status = "pending";
+        if (automation.active_task.remote_completion_status !== "awaiting_sync") automation.active_task.remote_completion_status = "pending";
         if (closeoutCompleted) {
           automation.active_task.phase = "remote_completion_pending";
         }
@@ -2657,7 +2665,7 @@ function createLaneAutomationCoordinator({
       automation.active_task.closeout_completed_at ||= now();
       automation.active_task.closeout_outcome = result?.outcome || "";
       automation.active_task.closeout_commit_hash = result?.commit_hash || "";
-      automation.active_task.remote_completion_status = "pending";
+      if (automation.active_task.remote_completion_status !== "awaiting_sync") automation.active_task.remote_completion_status = "pending";
       automation.active_task.phase = "remote_completion_pending";
       if (automation.active_task.execution_kind === "acceptance_feedback") {
         automation.active_task.phase = "feedback_closeout_completed";

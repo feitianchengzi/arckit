@@ -846,3 +846,49 @@ function testJwt(payload) {
   const encode = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
   return `${encode({ alg: "RS256", typ: "JWT" })}.${encode(payload)}.test-signature`;
 }
+
+test("429 cooldown is shared by resource reads and permits recovery at Retry-After", async () => {
+  let time = 1000, calls = 0;
+  const source = createWorkshopTaskSource({
+    settings: { enabled: true, base_url: "https://workshop.example", service_name: "workshop", auth_mode: "bearer", access_token: "secret" },
+    now: () => time,
+    fetchImpl: async () => {
+      calls++;
+      return calls === 1
+        ? new Response('{}', { status: 429, headers: { 'Retry-After': '10' } })
+        : jsonResponse({ data: { tags: [] } });
+    }
+  });
+  await assert.rejects(source.platform.listProjectTags('1'), e => e.code === 'rate_limited' && e.retryAt === 11000);
+  await assert.rejects(source.platform.listProjectTasks('2'), e => e.status === 429 && e.retryAfterMs === 10000);
+  assert.equal(calls, 1);
+  time = 11000;
+  assert.deepEqual(await source.platform.listProjectTags('1'), []);
+  assert.equal(calls, 2);
+});
+
+for (const [header, expectedDelay] of [[new Date(61000).toUTCString(), 60000], [null, 30000], ['invalid', 30000]]) {
+  test(`429 Retry-After boundary ${header}`, async () => {
+    const source = createWorkshopTaskSource({
+      settings: { enabled: true, base_url: 'https://fixture.test', auth_mode: 'bearer', access_token: 'secret' },
+      now: () => 1000,
+      fetchImpl: async () => new Response('{}', { status: 429, headers: header ? { 'Retry-After': header } : {} })
+    });
+    await assert.rejects(source.platform.listProjectTags('1'), e => e.retryAfterMs === expectedDelay);
+  });
+}
+
+test('concurrent 429 responses cannot shorten the shared deadline', async () => {
+  const pending = []; let calls = 0;
+  const source = createWorkshopTaskSource({ settings: { enabled: true, base_url: 'https://fixture.test', auth_mode: 'bearer', access_token: 'secret' }, now: () => 1000,
+    fetchImpl: () => { calls++; return new Promise(r => pending.push(r)); } });
+  const first = source.platform.listProjectTags('1'); const second = source.platform.listProjectTags('2');
+  const settled = Promise.allSettled([first, second]);
+  await new Promise(r => setImmediate(r));
+  pending[0](new Response('{}', { status: 429, headers: { 'Retry-After': '60' } }));
+  await new Promise(r => setImmediate(r));
+  pending[1](new Response('{}', { status: 429, headers: { 'Retry-After': '1' } }));
+  await settled;
+  await assert.rejects(source.platform.listProjectTags('3'), e => e.retryAt === 61000);
+  assert.equal(calls, 2);
+});

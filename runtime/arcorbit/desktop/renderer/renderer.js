@@ -520,7 +520,11 @@ async function boot() {
     if (state.page === "chat" && selectedChatSession()?.task_id) scheduleChatRefresh();
   });
   api.onWorkSyncEvent((event) => {
+    if (event?.type === "work.error" && event.remote_committed === true) {
+      showToast(event.message || "远端写入已成功，本地同步失败，请勿重复提交。");
+    }
     if (applyWorkSyncHealth(state.snapshot, event)) {
+      state.workSyncHealthVersion = (state.workSyncHealthVersion || 0) + 1;
       updateTaskCreationAutomation();
       renderNavigation(); renderGlobalStatus();
       if (state.page === 'command') renderCommandSyncSummary();
@@ -576,6 +580,9 @@ async function boot() {
   }, 30_000);
   window.setInterval(() => {
     if (state.setup?.codex_setup?.operation?.started_at) renderCodexSetup();
+    renderSyncStatusText();
+    const cooldownLabel = syncCooldownLabel(state.snapshot);
+    if (state.lastRenderedCooldownLabel !== cooldownLabel) renderGlobalStatus();
   }, 1_000);
 }
 
@@ -1538,6 +1545,7 @@ async function refreshSnapshot({ quiet = false, surface = "all", afterMutation =
 }
 
 async function refreshWorkQuery({ quiet = false } = {}) {
+  const healthVersion = state.workSyncHealthVersion || 0;
   const input = currentWorkQueryInput();
   const request = workQueryState.begin(input);
   state.workQuery = {
@@ -1553,6 +1561,9 @@ async function refreshWorkQuery({ quiet = false } = {}) {
     if (!result.accepted) throw new Error("Work 查询返回了不匹配的 query key。");
     if (!result.current) return projection;
     state.workQuery = { key: request.key, projection, loading: false, error: "" };
+    if (healthVersion === (state.workSyncHealthVersion || 0)) {
+      state.snapshot = { ...state.snapshot, synced_at: projection.synced_at, realtime: projection.realtime, errors: projection.errors || [] };
+    }
     if (state.page === "work") renderWorkSurface();
     return projection;
   } catch (error) {
@@ -2056,7 +2067,7 @@ function render() {
   // Hidden workspaces are rendered when navigated to, using the latest state.
   if (state.page === 'chat') renderChat();
   if (state.page === 'organization') renderOrganization();
-  if (state.page === 'work') renderPlatformWork();
+  if (state.page === 'work') { renderSyncStatusText(); renderPlatformWork(); }
   if (state.page === 'feedback') renderPlatformFeedback();
   if (state.page === 'command') renderCommandCenter();
   if (state.page === 'tasks') renderTaskBrowser();
@@ -2069,6 +2080,7 @@ function renderWorkSurface() {
   renderNavigation();
   renderCommandBar();
   renderWorkset();
+  renderSyncStatusText();
   renderPlatformWork();
 }
 
@@ -2189,7 +2201,17 @@ function renderGlobalStatus() {
   const summary=syncSummary(state.snapshot,state.platform,{authenticated:state.authentication.authenticated,syncing:state.manualSyncing});
   els.accountSync.className=`sync-state ${summary.errors.length?'error':summary.time?'healthy':''}`;
   els.accountSync.querySelector('span').textContent=summary.label+(summary.time&&!summary.busy?` · ${formatTime(summary.time)}`:'');
-  document.getElementById('globalSyncDetails').textContent=[summary.label,summary.time?`最近任务源同步：${formatDateTime(summary.time)}`:'尚无已确认同步时间',...summary.errors].join('\n');
+  const cooldown = syncCooldownLabel(state.snapshot);
+  state.lastRenderedCooldownLabel = cooldown;
+  const cooling = cooldown.startsWith('限流冷却中');
+  const tone = summary.label === '未登录' ? 'neutral' : summary.busy ? 'busy' : cooling ? 'warning' : summary.errors.length ? 'error' : summary.time ? 'success' : 'neutral';
+  const headline = cooling && !summary.busy && summary.label !== '未登录' ? '等待重试' : summary.label;
+  const description = {neutral: summary.label === '未登录' ? '登录后即可同步工作空间数据' : '首次同步完成后将在这里显示结果', busy: '正在获取最新数据，请稍候', warning: '请求暂时受限，冷却结束后可重试', error: '部分数据未更新，请查看下方详情', success: '工作空间数据已完成同步'}[tone];
+  const statusIcon = {success:'✓', busy:'↻', warning:'!', error:'!', neutral:'−'}[tone];
+  document.getElementById('globalSyncDetails').innerHTML = `
+    <div class="sync-overview" data-tone="${tone}"><span class="sync-overview-icon" aria-hidden="true">${statusIcon}</span><div><strong>${escapeHtml(headline)}</strong><p>${escapeHtml(description)}</p></div></div>
+    <dl class="sync-facts"><div><dt>最近更新</dt><dd>${escapeHtml(summary.time ? formatDateTime(summary.time) : '尚未同步')}</dd></div><div><dt>实时连接</dt><dd>${escapeHtml(realtimeStatusLabel(state.snapshot.realtime).replace(/^实时/, ''))}</dd></div><div><dt>请求状态</dt><dd>${escapeHtml(cooldown === '无请求冷却' ? '正常' : cooldown)}</dd></div></dl>
+    ${summary.errors.length ? `<section class="sync-issues"><h4>需要关注 <span>${summary.errors.length}</span></h4><ul>${summary.errors.map(error => `<li>${escapeHtml(error)}</li>`).join('')}</ul></section>` : ''}`;
   document.getElementById('globalControlsSummary').textContent=summary.label;
   document.getElementById('globalControlsSummary').title=els.accountSync.querySelector('span').textContent;
   const snap=state.snapshot, runs=snap.active_executions||[], count=runs.length, queue=(snap.queue||[]).length, attention=(snap.attention_items||[]).length+(snap.recovery_items||[]).length;
@@ -5326,9 +5348,10 @@ function renderCommandInspector(projects) {
   els.projectSourceSummary.innerHTML = factRows([
     ["任务源", sourceStatusLabel(snapshot.source_status)],
     ["实时连接", realtimeStatusLabel(snapshot.realtime)],
+    ["请求冷却", syncCooldownLabel(snapshot)],
     ["认证用户", snapshot.user?.name || "未确认"],
     ["远端项目", String(projects.length)],
-    ["最近同步", snapshot.synced_at ? formatDateTime(snapshot.synced_at) : "尚未同步"]
+    ["数据更新时间", snapshot.synced_at ? formatDateTime(snapshot.synced_at) : "尚未同步"]
   ]);
   els.executionBoundary.innerHTML = factRows([
     ["自动领取总闸", snapshot.enabled ? snapshot.queue_paused ? "已开启 · 暂停领取" : "已开启" : "已关闭"],
@@ -5383,10 +5406,14 @@ function renderCommandInspector(projects) {
   });
 }
 
+function renderSyncStatusText() {
+  els.taskSnapshotTime.textContent = `${state.snapshot.synced_at ? `数据更新 ${formatDateTime(state.snapshot.synced_at)}` : "尚未同步"} · ${realtimeStatusLabel(state.snapshot.realtime)} · ${syncCooldownLabel(state.snapshot)}`;
+}
+
 function renderTaskBrowser() {
   els.taskBrowserHeading.textContent = STATE_LABELS[state.selectedState];
   els.taskBrowserSummary.textContent = `${currentProject()?.name || "项目集全部"} · ${state.snapshot.tasks.filter(scopedTaskFilter).length} 项 · 选择只改变观察范围`;
-  els.taskSnapshotTime.textContent = state.snapshot.synced_at ? `服务器快照 ${formatDateTime(state.snapshot.synced_at)}` : "尚未同步";
+  renderSyncStatusText();
   els.taskFilterInput.value = state.taskFilter;
   renderTaskTable();
   renderTaskInspector();
@@ -6406,9 +6433,22 @@ function sourceStatusLabel(value) {
   }[value] || "未知";
 }
 
+function syncCooldownLabel(snapshot = {}) {
+  const deadline = Math.max(0, ...(snapshot.errors || []).map(error => Number(error.retry_at) || 0),
+    ...Object.values(snapshot.realtime?.projects || {}).map(project => Date.parse(project.retry_at) || 0));
+  if (deadline > Date.now()) return `限流冷却中 · ${formatDateTime(new Date(deadline).toISOString())} 后可重试`;
+  return deadline > 0 || (snapshot.errors || []).some(error => error.code === "rate_limited")
+    ? "冷却已结束 · 等待同步恢复" : "无请求冷却";
+}
+
 function realtimeStatusLabel(value = {}) {
   const status = typeof value === "string" ? value : value?.status;
   const mode = typeof value === "object" ? value?.mode : "unknown";
+  const connections = Object.values(value?.projects || {});
+  if (connections.length && connections.every(project => project.connection_status === "connected")) {
+    if (status === "degraded") return "实时已连接 · 数据同步异常";
+    if (status === "recovering") return "实时已连接 · 数据恢复中";
+  }
   if (status === "connected" && mode === "legacy") return "实时兼容连接";
   if (status === "connected" && mode === "mixed") return "实时混合连接";
   return {
@@ -6417,7 +6457,7 @@ function realtimeStatusLabel(value = {}) {
     recovering: mode === "legacy" ? "兼容同步中" : "实时补取中",
     connected: "实时已连接",
     reconnecting: "实时重连中",
-    degraded: "实时连接异常 · 可立即同步"
+    degraded: "实时同步异常"
   }[status] || "实时未订阅";
 }
 
