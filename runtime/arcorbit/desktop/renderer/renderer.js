@@ -396,9 +396,17 @@ const engineeringSurface = createEngineeringSurface({root: document.getElementBy
 
 document.getElementById('chatSidebarTask').addEventListener('click', () => setChatTaskPanel('detail'));
 chatNativeSurface=createChatNativeSurface({api,coordinator:chatStateCoordinator,getProject:selectedChatProject,getSession:selectedChatSession,render:renderChat,performAction:runAction,closeList:()=>setChatSessionsOpen(false),onTaskOpened:()=>setChatTaskPanel("detail")});
+let chatWorkspaceProjectSwitch = null;
+async function selectChatWorkspaceProject(projectId) {
+  if (chatWorkspaceProjectSwitch) return chatWorkspaceProjectSwitch;
+  if (!chatProjectsInScope().some(project => project.id === projectId)) throw new Error('请选择当前范围内的项目。');
+  if (projectId === selectedChatProject()?.id) return;
+  chatWorkspaceProjectSwitch = globalThis.arcorbitChatFiles.chats.newPage(projectId, state.settings.codex.chat);
+  try { await chatWorkspaceProjectSwitch; } finally { chatWorkspaceProjectSwitch = null; renderChat(); }
+}
 document.getElementById('chatSidebarGit').addEventListener('click',()=>chatGitSurface.open(selectedChatProject()?.id||''));
 document.getElementById('chatSidebarFiles').addEventListener('click', () => setChatTaskPanel('files'));
-globalThis.arcorbitChatFiles=createChatFilesSurface({api,coordinator:chatStateCoordinator,onChatChanged:()=>renderChat(),getChatTitle:()=>selectedChatSession()?.title||'新对话',newChat:()=>globalThis.arcorbitChatFiles.chats.newPage(selectedChatProject()?.id||'',state.settings.codex.chat),
+globalThis.arcorbitChatFiles=createChatFilesSurface({api,getProjects:chatProjectsInScope,selectProject:selectChatWorkspaceProject,coordinator:chatStateCoordinator,onChatChanged:()=>renderChat(),getChatTitle:()=>selectedChatSession()?.title||'新对话',newChat:()=>globalThis.arcorbitChatFiles.chats.newPage(selectedChatProject()?.id||'',state.settings.codex.chat),
   setChatSuspended:value=>chatConversationSurface.setSuspended(value),
   getOwner:()=>({session_id:selectedChatSession()?.id||'',project_id:selectedChatProject()?.id||''}),
   isVisible:()=>state.page==='chat',getPanel:()=>chatTaskPanelMode,setPanel:setChatTaskPanel,
@@ -409,7 +417,7 @@ globalThis.arcorbitChatGit = createChatGitState({ api,
   getContext: () => ({ active: state.page === 'chat', scope: globalScope().key,
     project_ids: chatProjectsInScope().map(p => p.id), selected_project_id: chatState().owner.project_id }),
   onChange: scheduleChatGitRender });
-const chatGitSurface = createChatGitSurface({api,states:globalThis.arcorbitChatGit,host:document.getElementById('chatGitPanel'),getProjects:chatProjectsInScope,getPanel:()=>chatTaskPanelMode,setPanel:setChatTaskPanel,getProjectId:()=>selectedChatProject()?.id||'',openDocument:doc=>globalThis.arcorbitChatFiles.openDocument(doc),refreshDocument:()=>globalThis.arcorbitChatFiles.refreshDocument(),editFile:path=>globalThis.arcorbitChatFiles.openFile(path),newChat:async projectId=>{await globalThis.arcorbitChatFiles.chats.newPage(projectId,state.settings.codex.chat);globalThis.arcorbitChatFiles.showChat();renderChat();els.chatInput.focus();},addReference:ref=>globalThis.arcorbitChatFiles.addGitReference(ref)});
+const chatGitSurface = createChatGitSurface({api,selectProject:selectChatWorkspaceProject,states:globalThis.arcorbitChatGit,host:document.getElementById('chatGitPanel'),getProjects:chatProjectsInScope,getPanel:()=>chatTaskPanelMode,setPanel:setChatTaskPanel,getProjectId:()=>selectedChatProject()?.id||'',openDocument:doc=>globalThis.arcorbitChatFiles.openDocument(doc),refreshDocument:()=>globalThis.arcorbitChatFiles.refreshDocument(),editFile:path=>globalThis.arcorbitChatFiles.openFile(path),newChat:async projectId=>{await globalThis.arcorbitChatFiles.chats.newPage(projectId,state.settings.codex.chat);globalThis.arcorbitChatFiles.showChat();renderChat();els.chatInput.focus();},addReference:ref=>globalThis.arcorbitChatFiles.addGitReference(ref)});
 let chatGitRenderFrame = null;
 function scheduleChatGitRender() {
   if (state.page !== 'chat' || chatGitRenderFrame !== null) return;

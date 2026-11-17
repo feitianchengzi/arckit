@@ -49,3 +49,6 @@
 .chat-file-row:focus-visible, .chat-file-tabs button:focus-visible { outline:2px solid var(--colors-accent-base); outline-offset:-2px; }
 #chatView .chat-file-drawer-toggle { display:none; }
 @media(max-width:760px){#chatView .chat-file-drawer-toggle { display:block; position:sticky; right:0; background:var(--semantic-surface); }}
+
+#chatView .chat-workspace-picker { display:flex; align-items:center; gap:8px; padding:8px; min-width:0; }
+#chatView .chat-workspace-picker select { flex:1; min-width:0; max-width:100%; color:var(--semantic-text); background:var(--semantic-surface); border:1px solid var(--semantic-control-border); border-radius:6px; padding:6px; }

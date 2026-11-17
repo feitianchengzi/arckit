@@ -11,10 +11,16 @@ const treeIcon = kind => kind === 'directory'
 let vendorPromise;
 const vendor = () => vendorPromise ||= import('./vendor/release-vendor.js').catch(e => {vendorPromise=null;throw e;});
 
-export function createChatFilesSurface({api, coordinator, getOwner, isVisible, getPanel, setPanel, closeList, openList, notify, setChatSuspended = () => {}, getGitState = () => null, refreshGit = async () => {}, getChatTitle=()=> 'Chat', newChat=async()=>{}, onChatChanged=()=>{}}) {
+export function createChatFilesSurface({api, coordinator, getOwner, isVisible, getPanel, setPanel, closeList, openList, notify, setChatSuspended = () => {}, getGitState = () => null, refreshGit = async () => {}, getProjects=()=>[], selectProject=async()=>{}, getChatTitle=()=> 'Chat', newChat=async()=>{}, onChatChanged=()=>{}}) {
   const root = document.getElementById('chatView'), sidebar = document.getElementById('chatDetailsPanel');
   const main = root.querySelector('.chat-main');
   const treeHost = document.createElement('section'); treeHost.id = 'chatFilesTree'; treeHost.className = 'chat-files-tree-host'; sidebar.append(treeHost);
+  treeHost.addEventListener('change', async event => {
+    if (!event.target.matches('[data-files-project]')) return;
+    const id = event.target.value;
+    event.target.disabled = true;
+    try { await selectProject(id); } catch (error) { notify(error.message); } finally { lastTree = ''; render(); }
+  });
   const chats=createChatPageTabs({coordinator,getTitle:getChatTitle,changed:()=>{render();onChatChanged();}});
   const tabs = document.createElement('div'); tabs.className = 'chat-file-tabs'; tabs.setAttribute('role','tablist'); tabs.setAttribute('aria-label','Chat 和文件'); main.prepend(tabs);
   const pane = document.createElement('section'); pane.className = 'chat-file-pane'; pane.innerHTML = `<div class="chat-file-tools"><strong></strong>${button('save','保存')}${button('reload','重新读取')}${button('disk','查看磁盘')}${button('copy-draft','复制草稿')}${button('reveal','在系统中显示')}${button('editor-retry','重试编辑器')}</div><p class="chat-file-status" role="status"></p><div class="chat-file-editor"></div>`; main.append(pane);
@@ -54,7 +60,8 @@ export function createChatFilesSurface({api, coordinator, getOwner, isVisible, g
     if (!ownerMatches(s || {owner:{}})) hideMenu();
     treeHost.hidden=getPanel()!=='files';
     const git=s?gitView(s):{projection:null,notice:''}, rootGit=git.projection?.directories.get('');
-    const html=s?`<div class="chat-file-tree-tools"><strong${rootGit?` title="${esc(rootGit.meaning)}" aria-label="${esc(s.name+'，'+rootGit.meaning)}"`:''}>${esc(s.name)}</strong>${gitBadge(rootGit)}${button('menu','⋯','',`class="chat-file-root-menu" data-root-menu="true" aria-label="${esc(s.name)} 项目根目录更多操作"`)}</div>${s.error?`<p role="alert">${esc(s.error)}</p>`:''}${s.watch_error?`<p class="chat-file-stale" role="status">文件变化监听受限，正在定期核对。${esc(s.watch_error)}</p>`:''}${git.notice?`<p class="chat-file-stale" role="status">${git.notice}</p>`:''}${s.invalid?button('discard-workspace','放弃旧工作区草稿并重新打开'):''}<div class="chat-file-tree" role="tree" aria-label="项目文件">${treeRows(s,git.projection)}</div>${s.opening?.size?'<p role="status">正在打开文件…</p>':''}`:`<p role="status">${esc(model.error()||'正在读取工作区…')}</p>${button('context-retry','重试')}`;
+    const picker=`<label class="chat-workspace-picker">项目<select data-files-project aria-label="文件项目">${getProjects().map(p=>`<option value="${esc(p.id)}" ${p.id===getOwner().project_id?'selected':''}>${esc(p.name)}</option>`).join('')}</select></label>`;
+    const html=picker+(s?`<div class="chat-file-tree-tools"><strong${rootGit?` title="${esc(rootGit.meaning)}" aria-label="${esc(s.name+'，'+rootGit.meaning)}"`:''}>${esc(s.name)}</strong>${gitBadge(rootGit)}${button('menu','⋯','',`class="chat-file-root-menu" data-root-menu="true" aria-label="${esc(s.name)} 项目根目录更多操作"`)}</div>${s.error?`<p role="alert">${esc(s.error)}</p>`:''}${s.watch_error?`<p class="chat-file-stale" role="status">文件变化监听受限，正在定期核对。${esc(s.watch_error)}</p>`:''}${git.notice?`<p class="chat-file-stale" role="status">${git.notice}</p>`:''}${s.invalid?button('discard-workspace','放弃旧工作区草稿并重新打开'):''}<div class="chat-file-tree" role="tree" aria-label="项目文件">${treeRows(s,git.projection)}</div>${s.opening?.size?'<p role="status">正在打开文件…</p>':''}`:`<p role="status">${esc(model.error()||'正在读取工作区…')}</p>${button('context-retry','重试')}`);
     if(html!==lastTree){
       const scroll=treeHost.querySelector('.chat-file-tree')?.scrollTop||0, oldRows=[...treeHost.querySelectorAll('[data-file-row]')], before=oldRows.map(row=>row.dataset.fileRow);
       const focus=document.activeElement?.closest?.('[data-file-row]')?.dataset.fileRow||'';
