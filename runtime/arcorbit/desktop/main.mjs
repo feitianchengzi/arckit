@@ -470,6 +470,7 @@ app.on("before-quit", async (event) => {
       realtimeSubscriptionTimer = null;
     }
     workshopRealtimeAdapter?.stop();
+    workSyncCoordinator?.stop();
     powerMonitor.removeListener("resume", handleSystemResume);
     if (productFeedbackUnreadTimer) {
       clearInterval(productFeedbackUnreadTimer);

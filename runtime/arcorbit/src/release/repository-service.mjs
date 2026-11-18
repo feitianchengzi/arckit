@@ -21,7 +21,10 @@ export function createRepositoryService() {
     return simpleGit({baseDir:root,maxConcurrentProcesses:1,timeout:{block:120000},trimmed:false})
       .env({ ...environment, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' });
   };
-  async function raw(root,args) { const {stdout}=await exec('git',args,{cwd:root,timeout:120000,maxBuffer:MAX,env:{...process.env,GIT_TERMINAL_PROMPT:'0',GIT_EDITOR:process.platform==='win32'?'cmd /c exit':'true'}});return stdout; }
+  // Read commands must not refresh the index: its lock file would invalidate
+  // the workspace watcher and trigger another snapshot. Required write locks
+  // (add, commit, etc.) are unaffected by GIT_OPTIONAL_LOCKS.
+  async function raw(root,args) { const {stdout}=await exec('git',args,{cwd:root,timeout:120000,maxBuffer:MAX,env:{...process.env,GIT_OPTIONAL_LOCKS:'0',GIT_TERMINAL_PROMPT:'0',GIT_EDITOR:process.platform==='win32'?'cmd /c exit':'true'}});return stdout; }
   async function identity(root) { const gitRoot=(await raw(root,['rev-parse','--show-toplevel'])).trim();const common=(await raw(root,['rev-parse','--path-format=absolute','--git-common-dir'])).trim();return {root:await realpath(gitRoot),common:await realpath(common)}; }
   // Chat's always-visible summary must not load history, patches or the full index.
   async function summary(root) {

@@ -9,6 +9,9 @@ export function createWorkSyncCoordinator({
   taskSource,
   platformSource = taskSource?.platform,
   now = () => new Date().toISOString(),
+  setTimer = setTimeout,
+  clearTimer = clearTimeout,
+  random = Math.random,
   wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds))
 }) {
   if (!runManager || !taskSource || !platformSource) {
@@ -30,6 +33,42 @@ export function createWorkSyncCoordinator({
   const pendingReconcileReasons = new Set();
   let sessionEpoch = 0;
   let directoryCache = null;
+  let recoveryTimer = null;
+  let recoveryGeneration = 0;
+  let stopped = false;
+
+  function cancelRecovery() {
+    recoveryGeneration++;
+    if (recoveryTimer !== null) clearTimer(recoveryTimer);
+    recoveryTimer = null;
+  }
+
+  function scheduleRecovery(snapshot) {
+    cancelRecovery();
+    const failures = (snapshot.errors || []).filter(e => e.code === "rate_limited" && Number(e.retry_at) > 0);
+    if (stopped || !failures.length) return snapshot;
+    const epoch = sessionEpoch;
+    const generation = recoveryGeneration;
+    const deadline = Math.max(...failures.map(e => Number(e.retry_at)));
+    const projectIds = failures.some(e => !e.project_id) ? [] : [...new Set(failures.map(e => String(e.project_id)))];
+    const delay = Math.min(2_147_483_647, Math.max(1000, deadline - Date.parse(now())) + 1000 * random());
+    recoveryTimer = setTimer(() => {
+      if (generation !== recoveryGeneration) return;
+      recoveryTimer = null;
+      if (stopped || epoch !== sessionEpoch) return;
+      // Realtime recovery may already have repaired these collections.
+      getSnapshot().then(current => {
+        if (stopped || epoch !== sessionEpoch || generation !== recoveryGeneration) return;
+        const remaining = current.errors.filter(e => e.code === "rate_limited");
+        if (!remaining.length) return;
+        const ids = projectIds.filter(id => remaining.some(e => String(e.project_id) === id));
+        if (projectIds.length && !ids.length) return;
+        return reconcile({ reason: "rate-limit-recovery", projectIds: ids });
+      }).catch(() => {});
+    }, delay);
+    recoveryTimer?.unref?.();
+    return snapshot;
+  }
 
   const readState = async () => runManager.captureDesktopStateView
     ? (await runManager.captureDesktopStateView()).state : runManager.readDesktopStore();
@@ -82,7 +121,7 @@ export function createWorkSyncCoordinator({
           completedReconcileGeneration = targetGeneration;
         }
         return snapshot || getSnapshot();
-      })().finally(() => {
+      })().then(scheduleRecovery).finally(() => {
         reconcilePromise = null;
       });
     }
@@ -551,6 +590,7 @@ export function createWorkSyncCoordinator({
   }
 
   async function clearSession() {
+    cancelRecovery();
     sessionEpoch += 1;
     directoryCache = null;
     invalidations.clear();
@@ -762,6 +802,7 @@ export function createWorkSyncCoordinator({
     updateTask,
     deleteTask,
     clearSession,
+    stop() { stopped = true; cancelRecovery(); },
     getRealtimeProjectState,
     updateRealtimeProjectState,
     realtimeProjectIds

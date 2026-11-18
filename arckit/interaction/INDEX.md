@@ -49,10 +49,10 @@
   - default.html 统一顶部与范围内对象的可操作入口：范围切换、草稿恢复及本地模拟。✅
   - page-states.html Operations 线框：运营动作、受众与渠道、内容主题和示意效果信号。辅助状态说明 (14行)
   - interaction.md Operations 交互：待发布/进行中/已复盘状态、回流关系和外部平台边界。✅ (39行)
-- engineering-profile/ Engineering 页面：高密度管理 ArcOrbit 内置 Skills 的安装状态、场景使用方式和失败恢复。✅
+- engineering-profile/ Engineering 页面：高密度管理 ArcOrbit 内置 Skills 的安装状态、场景使用方式、Auto 能力选择和失败恢复。✅
   - default.html 统一顶部与范围内对象的可操作入口：范围切换、草稿恢复及本地模拟。✅
   - page-states.html Engineering 线框：紧凑摘要、搜索/状态筛选、行内管理、空态与保存恢复。辅助状态说明 (112行)
-  - interaction.md Engineering 交互：内置集合边界、信息层级、场景保存、非内置隔离与键盘/窄窗行为。✅ (74行)
+  - interaction.md Engineering 交互：内置集合边界、信息层级、场景保存、非内置隔离与键盘/窄窗行为。✅ (77行)
 - product-feedback-center/ ArcOrbit 产品反馈中心：在受限 SDK 窗口内提交产品反馈、查看我的反馈并从未配置或加载失败中恢复。✅
   - default.html 统一顶部与范围内对象的可操作入口：范围切换、草稿恢复及本地模拟。✅
   - page-states.html 产品反馈中心线框：SDK 加载、可用内容、账户/配置恢复和 SDK 失败恢复。辅助状态说明 (54行)

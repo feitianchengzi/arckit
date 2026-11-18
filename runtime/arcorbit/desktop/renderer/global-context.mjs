@@ -15,13 +15,33 @@ export function restoredSelection(items, current, remembered, id = item => Strin
 }
 export function syncSummary(snapshot = {}, platform = {}, {authenticated = true, syncing = false} = {}) {
   const projects = Object.entries(snapshot.realtime?.projects || {});
-  const errors = (platform.errors || []).map(e => `${e.section || e.source || '平台'}：${e.message || e.error || '同步失败'}`);
-  for (const [id, health] of projects) if (health.error || ['degraded','reconnecting'].includes(health.state)) errors.push(`产品 ${id}：${health.error || '正在重连'}`);
-  for(const error of snapshot.source_errors||[]) errors.push(typeof error==='string'?error:`${error.section||'任务源'}：${error.message||error.error||'同步失败'}`);
+  const errors = [], seen = new Set(), limitedProjects = new Set();
+  let limited = false, retryAt = 0;
+  function add(error, fallback) {
+    const e = typeof error === 'string' ? { message: error } : error;
+    const message = e.message || e.error || '同步失败';
+    if (e.code === 'rate_limited' || Number(e.status) === 429 || message === '请求过于频繁，正在等待同步恢复。') {
+      limited = true;
+      if (e.project_id) limitedProjects.add(String(e.project_id));
+      const deadline = typeof e.retry_at === 'number' ? e.retry_at : Date.parse(e.retry_at || '');
+      if (Number.isFinite(deadline)) retryAt = Math.max(retryAt, deadline);
+      return;
+    }
+    const section = e.section || e.source || fallback;
+    const key = JSON.stringify([e.project_id || '', section, message]);
+    if (seen.has(key)) return;
+    seen.add(key);
+    errors.push(`${e.project_id ? `产品 ${e.project_id} · ` : ''}${section}：${message}`);
+  }
+  for (const error of platform.errors || []) add(error, '任务源');
+  for (const [id, health] of projects) if (health.error || ['degraded','reconnecting'].includes(health.state)) add({ ...health, project_id: id, message: health.error || '正在重连' }, '实时同步');
+  for (const error of snapshot.source_errors || []) add(error, '任务源');
+  const onlyRateLimited = limited && !errors.length;
+  if (limited) errors.unshift(`请求限流，同步暂缓${limitedProjects.size ? `；受影响产品：${[...limitedProjects].join('、')}` : ''}${retryAt ? `；预计 ${new Date(retryAt).toLocaleTimeString()} 后重试` : '；正在等待自动恢复'}`);
   if (['error','degraded'].includes(snapshot.source_status) && !errors.length) errors.unshift(snapshot.source_error || '任务源部分同步失败');
   if (['error','degraded','unknown'].includes(platform.source_status) && !errors.length) errors.push('平台来源尚未全部同步成功');
   const busy = syncing || snapshot.source_status === 'syncing';
-  return { label: !authenticated || snapshot.source_status === 'unauthenticated' ? '未登录' : busy ? '正在同步…' : errors.length ? '部分同步失败' : snapshot.synced_at ? '已同步' : '尚未同步', time: snapshot.synced_at || '', errors, busy };
+  return { label: !authenticated || snapshot.source_status === 'unauthenticated' ? '未登录' : busy ? '正在同步…' : onlyRateLimited ? '同步暂缓' : errors.length ? '部分同步失败' : snapshot.synced_at ? '已同步' : '尚未同步', time: snapshot.synced_at || '', errors, busy };
 }
 
 // Serialize owner transitions. A scope switch must not overwrite another object's draft.

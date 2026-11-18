@@ -58,3 +58,5 @@ Engineering 内置 Skills 管理以 arcorbit-scene-skills.md 为产品源，scen
 统一待办对话：产品规则 `spec/agentic-software-development/arcorbit-planned-workspaces.md` → `interaction/chat-workspace/interaction.md` → `arcorbit/desktop-execution-solution.md`；原生任务及账号隔离继续由 `project-workbench-solution.md` 承接。
 
 - ArcOrbit 独立代理：arcorbit/installer-supply-chain.md 关联 spec/arcorbit-distribution.md 和 interaction/chat-workspace/interaction.md，约定应用/Agent 隔离、系统读取缓存、PAC 拒绝转换、迁移与新进程生效。
+
+- `arcorbit/auto-execution-solution.md`：承接 Automation Auto 产品规格，定义技能组配置、状态读取、回合续跑与交付恢复；与 desktop-execution-solution 共用运行与消息层。

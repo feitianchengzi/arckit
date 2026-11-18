@@ -222,7 +222,18 @@ async function autoRequestFixture(t,{state='pending_review',operation='start',me
  const scene=()=>invoke({tool:'arcorbit_scene_read'});
  const review=async()=>{const s=await scene();return invoke({tool:'arcorbit_call',arguments:{action:'brief.review',expected_revision:s.revision,request_id:crypto.randomUUID(),input:{content_version:s.content_version}}});};
  const request=async(overrides={})=>{const s=await scene();return invoke({tool:'arcorbit_call',arguments:{action:'auto.request',expected_revision:s.revision,request_id:'auto-request',input:{operation,content_version:s.content_version,authorization_quote:message,...overrides}}});};
- async function settle(){release();for(let i=0;i<200;i++){const d=await f.c.detail('1');if(!taskTurnOwner('local','1')&&!['waiting_turn','dispatching'].includes(d.scene.auto_request?.status))return d;await new Promise(r=>setTimeout(r,5));}throw Error('Auto request did not settle');}
+ async function settle(){
+  release();
+  for(let i=0;i<200;i++){
+   const d=await f.c.detail('1');
+   // Account switches hide the original scene; wait for its durable request,
+   // not the new account's empty scene. Use a fresh reader to avoid cached state.
+   const original=await createSceneStore({dataDir:f.options.dataDir}).read('account:7');
+   if(!taskTurnOwner('local','1')&&!['waiting_turn','dispatching'].includes(original.scenes['1']?.auto_request?.status))return d;
+   await new Promise(r=>setTimeout(r,5));
+  }
+  throw Error('Auto request did not settle');
+ }
  t.after(async()=>{release();for(let i=0;i<100&&taskTurnOwner('local','1');i++)await new Promise(r=>setTimeout(r,5));});
  return {...f,invoke,review,request,settle,released:()=>closed};
 }

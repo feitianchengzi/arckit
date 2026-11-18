@@ -13,10 +13,11 @@ app.setPath('userData',join(base,'user'));app.disableHardwareAcceleration();
 app.whenReady().then(async()=>{let win,gitService,files;
 try {
  const root=join(base,'repo');await mkdir(root);const git=(...a)=>execFileSync('git',a,{cwd:root,encoding:'utf8'});
- git('init','-b','main');git('config','user.name','Test');git('config','user.email','test@example.invalid');await writeFile(join(root,'app.js'),'const value = 1;\n');git('add','.');git('-c','commit.gpgsign=false','commit','-m','base');await writeFile(join(root,'app.js'),'const value = 2;\n');
+ git('init','-b','main');git('config','user.name','Test');git('config','user.email','test@example.invalid');git('config','gc.auto','0');git('config','maintenance.auto','false');await writeFile(join(root,'app.js'),'const value = 1;\n');git('add','.');git('-c','commit.gpgsign=false','commit','-m','base');await writeFile(join(root,'app.js'),'const value = 2;\n');
  const store={projects:[{id:'p',name:'ArcOrbit',path:root},{id:'q',name:'Second workspace',path:root}],sessions:{p:[{id:'a',project_id:'p',kind:'chat'}]}};const options={runManager:{readDesktopStore:async()=>store},getAccountScope:async()=>'fixture',authorizeSession:async()=>true};
  gitService=createChatGit(options);files=createChatFiles({...options,trashItem:async()=>{},revealItem:async()=>{}});
- ipcMain.handle('arckit:chat-git',(_e,action,input)=>gitService.command(action,input));ipcMain.handle('arckit:chat-files',(_e,action,input)=>files.command(action,input));
+ let workspaceReads=0;gitService.onEvent(event=>{if(win&&!win.isDestroyed())win.webContents.send('arckit:chat-git-event',event);});
+ ipcMain.handle('arckit:chat-git',(_e,action,input)=>{if(action==='workspace')workspaceReads++;return gitService.command(action,input);});ipcMain.handle('arckit:chat-files',(_e,action,input)=>files.command(action,input));
  ipcMain.on('arckit:appearance-initial',e=>{e.returnValue={preference:'light',resolved:'light',revision:0};});
  const renderer=dirname(fileURLToPath(new URL('../../desktop/renderer/index.html',import.meta.url)));const original=await readFile(join(renderer,'index.html'),'utf8');
  const css=[...original.matchAll(/<link rel="stylesheet"[^>]+>/g)].map(x=>x[0]).join('\n');const chat=original.slice(original.indexOf('<section id="chatView"'),original.indexOf('<section id="productView"')).replace('class="app-view"','class="app-view is-active"');
@@ -31,13 +32,21 @@ try {
  const state={owner:{project_id:'p',session_id:'a'},draft:'draft a',native_context:{refs:[]},configuration:{}};const saved=new Map();
  const coordinator={getState:()=>state,flushDraft:async()=>saved.set(state.owner.session_id,structuredClone(state)),setDraft:v=>state.draft=v,setNativeContext:v=>state.native_context=v,async newDraft(project){Object.assign(state,{owner:{project_id:project,session_id:''},draft:'',native_context:{refs:[]}})},async selectSession(id){saved.set(state.owner.session_id,structuredClone(state));Object.assign(state,saved.get(id)||{owner:{project_id:'p',session_id:id},draft:'',native_context:{refs:[]}})}};
  const observations=new Map((await arckitDesktop.chatGit('observe',{project_ids:['p','q']})).map(item=>[item.project_id,item]));const states={get:id=>observations.get(id)};
- globalThis.fixture={state,coordinator};
+ globalThis.fixture={state,coordinator};arckitDesktop.onChatGitEvent(next=>{observations.set(next.project_id,next);fixture.git?.render();});
  const projects=[{id:'p',name:'ArcOrbit'},{id:'q',name:'Second workspace'}];let mode='git';
  const selectProject=async id=>{await fixture.files.chats.newPage(id,{});fixture.files.sync();fixture.git.render();};fixture.setMode=value=>{mode=value;fixture.files.sync();fixture.git.render();};
  const surface=createChatFilesSurface({api:arckitDesktop,coordinator,getProjects:()=>projects,selectProject,getOwner:()=>state.owner,getChatTitle:()=>state.owner.session_id||'New Chat',isVisible:()=>true,getPanel:()=>mode,setPanel(){},closeList(){},openList(){},notify:text=>{throw Error(text)}});fixture.files=surface;
  const panel=createChatGitSurface({api:arckitDesktop,states,host:document.getElementById('chatGitPanel'),getProjects:()=>projects,selectProject,getPanel:()=>mode,setPanel(){document.getElementById('chatDetailsPanel').classList.add('is-git');document.getElementById('chatTaskInspector').hidden=true;},getProjectId:()=>state.owner.project_id,openDocument:doc=>surface.openDocument(doc),refreshDocument:()=>surface.refreshDocument(),newChat:async()=>{await surface.chats.newPage('p',{});surface.showChat()},addReference:ref=>surface.addGitReference(ref)});fixture.git=panel;surface.sync();panel.open('p');
  })()`);
  await wait(`!!document.querySelector('[data-git-action="file"]')`);
+ await wait(`!document.querySelector('#chatGitPanel [role="status"]')`);
+ await new Promise(r=>setTimeout(r,800));const settledReads=workspaceReads;
+ await new Promise(r=>setTimeout(r,1200));assert.equal(workspaceReads,settledReads,'idle panel must stop refreshing');
+ assert.equal(await run(`!!document.querySelector('#chatGitPanel [role="status"]')`),false);
+ await writeFile(join(root,'app.js'),'const value = 3;\n');
+ for(let i=0;i<150&&workspaceReads===settledReads;i++)await new Promise(r=>setTimeout(r,100));
+ assert.ok(workspaceReads>settledReads,'external edit must still refresh the panel');
+ await wait(`!document.querySelector('#chatGitPanel [role="status"]')`);
  await click('[data-git-action="file"]');await wait(`!!document.querySelector('.git-code-line.addition')`);
  assert.equal(await run(`document.querySelector('.chat-main').classList.contains('has-chat-file')`),true);
  await click('[data-git-doc="layout"]');await wait(`!!document.querySelector('.git-split-row')`);
@@ -46,7 +55,7 @@ try {
  await click('[data-git-action="file"]');await wait(`fixture.files.fileActive()`);await click('[data-git-doc="reference"]');await wait(`!!document.querySelector('dialog[open] select')`);
  await run(`document.querySelector('dialog[open] select').selectedIndex=0;document.querySelector('dialog[open] form').requestSubmit()`);
  await wait(`!document.querySelector('dialog[open]')`);assert.equal(await run(`fixture.state.owner.session_id`),'a');assert.equal(await run(`fixture.state.native_context.refs.length`),1);
- await click('[data-git-action="file"]');await wait(`fixture.files.fileActive()`);await click('[data-git-doc="stage"]');await wait(`!!document.querySelector('.git-stale')`);assert.match(git('diff','--cached'),/value = 2/);
+ await click('[data-git-action="file"]');await wait(`fixture.files.fileActive()`);await click('[data-git-doc="stage"]');await wait(`!!document.querySelector('.git-stale')`);assert.match(git('diff','--cached'),/value = 3/);
  await run(`document.querySelector('[data-git-project]').value='q';document.querySelector('[data-git-project]').dispatchEvent(new Event('change',{bubbles:true}))`);
  await wait(`fixture.state.owner.project_id==='q'&&!document.querySelector('#chatGitPanel [role="status"]')`);
  assert.equal(await run(`document.querySelector('[data-git-project]').value`),'q');
@@ -57,7 +66,7 @@ try {
  await run(`fixture.coordinator.selectSession('a').then(()=>fixture.files.sync())`);
  assert.equal(await run(`fixture.state.draft`),'draft a');
  await writeFile(join(output,'git-workspace.png'),(await win.webContents.capturePage()).toPNG());
- assert.deepEqual(errors,[]);console.log(JSON.stringify({ok:true,checks:['real diff tab','split diff','active chat reference preserves draft','retained chat/new preview','file page target choice','deduplication','real staging and stale snapshot','Git project switch','file project switch','original draft restored'],output}));
+ assert.deepEqual(errors,[]);console.log(JSON.stringify({ok:true,checks:['idle panel settles with live observation','external edits refresh panel','real diff tab','split diff','active chat reference preserves draft','retained chat/new preview','file page target choice','deduplication','real staging and stale snapshot','Git project switch','file project switch','original draft restored'],output}));
 } catch(e){console.error(e);process.exitCode=1;} finally {gitService?.close();files?.close();win?.destroy();await rm(base,{recursive:true,force:true});app.exit(process.exitCode||0);}
 
 });

@@ -4,6 +4,17 @@ import { productScope, scopedChatProjects, restoredSelection, syncSummary, creat
 import { createChatStateCoordinator } from '../desktop/renderer/chat-state-coordinator.mjs';
 
 const platform={user:{id:'user'},active_workset:{id:'set',project_ids:['A','B','C']},projects:[{id:'A',local_project_id:'local-A'},{id:'B',local_project_id:'local-B'},{id:'C'}]};
+test('shared cooldown collapses duplicate projections and realtime errors without hiding unrelated failures', () => {
+ const errors = ['97', '108'].flatMap(project_id => ['tasks', 'tags'].map(section => ({ project_id, section, code:'rate_limited', message:'请求过于频繁，正在等待同步恢复。', retry_at:1800000000000 })));
+ const snapshot = { source_errors:errors, realtime:{ projects:{97:{state:'degraded',error:errors[0].message}} } };
+ const summary = syncSummary(snapshot, { errors });
+ assert.equal(summary.label, '同步暂缓'); assert.equal(summary.errors.length, 1);
+ assert.match(summary.errors[0], /97、108/); assert.match(summary.errors[0], /预计/);
+ const denied = { project_id:'108', section:'tasks', message:'denied' };
+ const mixed = syncSummary({ ...snapshot, source_errors:[...errors, denied] }, { errors:[...errors, denied] });
+ assert.equal(mixed.label, '部分同步失败'); assert.equal(mixed.errors.length, 2);
+ assert.match(mixed.errors[1], /产品 108.*denied/);
+});
 test('product scope constrains local Chat workspaces and rejects another workset',()=>{
  const locals=[{id:'local-A'},{id:'local-B'},{id:'unbound'}];
  assert.deepEqual(scopedChatProjects(locals,platform,productScope(platform,'A')).map(p=>p.id),['local-A']);

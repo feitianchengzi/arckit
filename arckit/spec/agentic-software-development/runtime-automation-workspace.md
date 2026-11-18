@@ -6,7 +6,7 @@ ArcOrbit Desktop 是以项目待办和验收问题为两条独立工作来源的
 
 该工作区承担任务服务器与本地 ArcOrbit 之间的控制面职责。任务服务器拥有项目、任务归属和任务生命周期事实；Runtime 拥有本地工作区绑定、自动化参与状态、单任务执行状态、Agent turn 生命周期、事件和 ledger 证据。
 
-Runtime 替代的是人类在 Codex 中持续读取最新状态、发送下一轮输入、观察执行、处理恢复、调用 ledger、提交代码和回写远端任务的自动化劳动，不替代 Codex Agent 对任务的语义理解、skill 选择、仓库调查、实现、验证与自我审查能力。人工直接使用 `$using-arckit` 与 Runtime 自动桥接使用同一个 Agent Loop 语义；差异只在触发、授权、事件存储、自动续轮和外部生命周期管理。
+Runtime 替代的是人类在 Codex 中持续读取最新状态、发送下一轮输入、观察执行、处理恢复、托管交付和回写远端任务的自动化劳动，不替代 Codex Agent 对任务的语义理解、skill 选择、仓库调查、实现、验证与自我审查能力。人工直接使用 `$using-arckit` 与 Runtime 自动桥接使用同一个 Agent Loop 语义；差异只在触发、授权、事件存储、自动续轮和外部生命周期管理。
 
 默认执行路径把一个待办视为一个连贯的 Codex 工作单元。Runtime 为待办持久化唯一 Codex thread，并在每次 ledger 写回后向该 thread 发起新的 turn。每个 turn 从 fresh canonical Project/Case State 选择并完成一个 gap，Agent 在 turn 内自行使用必要工具与 skills，最后返回一个 Case control、Case transition 或需要人工/外部介入的 handoff。Runtime 不提供 Controller planning、Worker dispatch 或 Controller review 分段路径。
 
@@ -86,7 +86,7 @@ Automation 全局最多同时运行三个 workspace lane。全局仲裁器只从
 
 Workbench 保持窗口壳、左右信息栏和底部输入区稳定，只有中间共享 Conversation Surface 垂直滚动。左栏承载任务、人工请求、执行边界、恢复条件和当前控制状态；右栏承载完整执行时间、累计 gap 轮数、逐 gap 目标/工作/结果、当前阶段、Token、验证、Gate、ledger、Git 收尾和证据动作。逐 gap 全貌覆盖同一 task session 的全部 Runtime runs，并按 round 顺序展示 selected gap、Agent 工作摘要、accepted closeout 或未收束状态；用户无需从 transcript 逐条拼接执行历史。
 
-进行中的完整执行时间从 task session 首次 Runtime 开始持续计时，终态后固定为首次开始到最终结束的墙钟时长；它不以模型耗时与命令耗时相加替代。累计 gap 轮数只统计实际启动的 state-driven rounds，不把 Chat turn、人工输入、Agent repair、context compaction 或 Git-only closeout误计为 gap。普通只读审查不提供运行控制输入；只有 completed 结果审查提供独立验收问题 Composer，它只创建问题项，不修改旧运行；accepted 结果审查保持只读。三种模式使用同一个共享消息组件和滚动边界。
+进行中的完整执行时间从 task session 首次 Runtime 开始持续计时，终态后固定为首次开始到最终结束的墙钟时长；它不以模型耗时与命令耗时相加替代。累计 gap 轮数按已接受 Case round 的稳定身份去重，当前未收束工作单独展示，不把 Chat turn、人工输入、Agent repair、context compaction 或 Git-only closeout误计为 gap。普通只读审查不提供运行控制输入；只有 completed 结果审查提供独立验收问题 Composer，它只创建问题项，不修改旧运行；accepted 结果审查保持只读。三种模式使用同一个共享消息组件和滚动边界。
 
 ### 人工事项
 
@@ -138,19 +138,17 @@ Work Sync 使用本地投影的确认版本执行必要的服务器条件式更�
 
 领取发生版本冲突时，Work Sync 保持原本地任务状态并发布结构化失败或恢复结果；Automation 不创建 Runtime，并从后续本地状态重新计算队列。多个客户端对同一任务的竞争结果仍由服务器决定，但远端一致性责任属于 Work Sync。
 
-Runtime 按 Case State 驱动 Agent turn、结构与授权 Gate、ledger writeback。主页面把当前 gap、Agent 进展、工具执行、Case transition、Gate、ledger 和证据摘要投影为可观察状态；Workbench 把同一 Agent thread 的多个 turn 组合为当前待办的一条消息流。
+Runtime 使用配置的 Auto 能力启动同一持久 Agent thread。Arckit Auto 由 using-arckit 引导执行、arckit-development-ledger 提供可信状态与 Auto 读取入口；工程页选择能力，依赖技能随所选能力锁定。保存配置不启动执行，活动执行固定能力身份与版本，变化时进入恢复。
 
-默认每个生产性 Loop 只发起一次 Codex Agent turn。Runtime 向已加载 `$using-arckit` 的 Agent 提供原始待办意图、当前增量、trusted ledger snapshot receipt、candidate catalog、revision 与执行授权；Agent 结合完整 Project decisions/invariants 与 fresh Case facts 发现并比较候选，选择唯一 Case 和一个 gap，自主发现并使用所需 skills 与工具，只完成该 Gap 的 acceptance claim 及必要证据，最后提交一个绑定 snapshot token、比较轨迹和证据的 Case transition。执行中暴露的新事实只进入 Case delta 与后续候选，不授权同一 turn 改做另一个独立结果。`using-arckit` 约束 Agent 如何从 Case gap 开始并形成 closeout，但不把同一个 Agent 强制拆成互相隔离的 Controller 与 Worker 调用。结构化 Agent 输出或 trusted Ledger claim 出现可修正校验错误时，Runtime 可在同一生产性 Loop 内发起有限 repair turn；repair 不重复实现工作、不形成新的 acceptance claim，也不计入业务 no-progress rounds。
+一个 Chat turn 可以包含多个有界 Loop。Agent 在回合内通过可信脚本提交、读取接受或拒绝回执，并在展示 closeout 后 fresh-read 再选择下一 Gap；final 为自然语言汇报，不承担机器结果协议。Completion Review、finding 转 Gap、内容版本失效和人工预算保持原有规则。
 
-Runtime 不创建固定 Worker、独立复审或其它 Codex thread，也不以固定 definition skill 集合、预测式 `allowed_paths` 或固定 skill 顺序限制 Agent turn；工作区、sandbox、approval policy、外部权限和 ledger transition 校验仍构成确定性安全边界。
+Auto 在 Agent 停止后读取持久状态：continue 自动续跑，waiting_user 等待明确决定，waiting_external 等待外部条件，completed 进入交付。状态缺失、过期或协议不可读进入有限状态恢复，不视作完成，也不以固定业务进展阈值停止。用户暂停和停止优先，活动 turn 内的完成观察不直接触发远端完成。
 
-Runtime 每次 ledger writeback 后先原样投影 ledger 的 `round_closeout`，再以 receipt 中的 post-commit token 调 manifest 声明的 trusted snapshot entrypoint，从 fresh canonical state 重建当前事实与授权。Runtime 不自行复刻候选、revision 或 fresh-read 判定，writeback 返回的内存 candidate 也不能充当 fresh state。fresh state 不等于 fresh conversation thread：Agent thread 提供语义连续性，canonical state 提供事实权威性；历史中的 selected gap、revision、授权或未接受 claim 不能覆盖 fresh state。
+状态绑定本次 execution、目标版本、明确的 Case 链及最新交接；Case 可以为 active 或 closed。Agent 通过可信脚本显式绑定并说明覆盖依据，不能从唯一 Case、文件时间或标题猜测。完成要求本次绑定 Case 均 closed/resolved 且 Review 有效，并由 Agent 明确核对本次目标全部增量。已接受 Ledger 状态与执行声明分开呈现。
 
-`writeback_required=true` 的 Round 只有在 trusted ledger 返回 `written=true` 后才可采用 ledger-derived handoff、进入完成判断或启动 Git closeout。Agent 输出 Schema 尽可能前置表达 Ledger 的确定性字段组合规则；其余 Runtime validation、Gate block、transition preflight 和 apply 拒绝产生带 issue path、reason 与 repairability 的结构化 rejection。可修正 rejection 在同一持久 thread 上使用 fresh trusted state 和被拒 claim 发起定向 repair，明确 canonical state 尚未写入且不得重复已经完成的实现；repair 使用独立有限预算，成功后继续正常 writeback，预算耗尽或不可修正时才进入 Recovery Center，并展示 rejection 原因而不是未被 ledger 接受的成功 handoff 文案。
+Automation 监听能力声明的状态变化并重新读取一致快照，定期补读且在回合结束、重连与启动时核验。运行消息、Token、工具事件与耗时仍来自执行通道。重复通知不重复累计 Loop，不重复启动 Agent；新要求使旧目标的完成与交付结果失效。
 
-当当前待办已被一个既有 Case 完整覆盖时，Agent 可以提交类型化 `bind_closed_case`，而不是创建重复 Case。该主张必须指向唯一 canonical Case，并携带当前 `updated_at`、Case 源文件 SHA-256、语义覆盖理由和证据引用；trusted ledger 只在 Project commit lock 内确认目标恰为 `closed + resolved` 且所有身份材料仍新鲜后，返回幂等 `written=true` 绑定收据。自然语言提到 Case、仓库中只有一个 Case、旧 Run 缓存或未经接受的 Agent 完成声明都不能替代该收据。
-
-任意 terminal Agent handoff 在没有权威 `case_id` 时统一停在 `case_binding_required`：不得返回 completed、不得启动 Git closeout、不得写回远端完成。收束顺序固定为“accepted ledger receipt 追加进 Run activity → Desktop 持久化 task-to-Case 投影 → Git closeout checkpoint → Work Sync 完成写回”；应用在任一点退出后按已持久收据幂等恢复，不回滚已接受绑定，也不重复 closeout。
+Git 收尾仍是独立授权的同线程阶段，使用持久交付回执并核对实际提交；原任务遗漏返回 Loop，远端同步失败只重试同步。旧 Run 与接受回执继续可读，旧活动执行的可信 checkpoint 用于恢复绑定，不能与新 Auto 同时驱动同一任务。
 
 Persisted candidate 的稳定身份由 `selected_ref`、Gap id、Case revision、Project revision、selection token 与当前 ready 状态共同确认。Agent 可以用自己的语言表达同一 Gap 的目标和原因；这些描述不要求与 snapshot 逐字一致，也不能替代身份与 freshness 校验。Ledger apply 时重新读取当前 canonical candidate，并以 canonical 内容形成 round 和 closeout；真正的 stale snapshot、错误引用、候选不再 ready 或责任变化仍然拒绝。
 

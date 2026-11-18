@@ -1226,3 +1226,30 @@ test('catalog permission cleanup preserves errors for remaining accessible proje
   assert.deepEqual(result.errors.map(error => error.project_id), ['2']);
   assert.equal(result.source_status, 'degraded');
 });
+
+test('catalog 429 schedules one automatic recovery without realtime subscriptions and clears it on logout', async () => {
+  const state = createState({ platform: { active_workset_id: 'main', worksets: [{ id: 'main', name: 'Main', project_ids: ['1'] }] } });
+  const timers = new Set(); let limited = true, time = 1000, reads = 0;
+  const platform = { async listProjectTasks() { reads++; return []; }, async listProjectTags() { return []; } };
+  const source = authenticatedTaskSource([{ id: '1' }], platform);
+  const originalList = source.listProjects;
+  source.listProjects = async () => {
+    if (limited) throw Object.assign(Error('limited'), { code: 'rate_limited', status: 429, retryAt: 31000 });
+    return originalList();
+  };
+  const sync = createWorkSyncCoordinator({ runManager: state.runManager, taskSource: source, platformSource: platform,
+    now: () => new Date(time).toISOString(), random: () => 0,
+    setTimer(fn, ms) { const t = { fn, ms }; timers.add(t); return t; }, clearTimer(t) { timers.delete(t); } });
+  await sync.reconcile(); assert.equal(reads, 0); assert.equal(timers.size, 1);
+  const timer = [...timers][0]; assert.equal(timer.ms, 30000);
+  limited = false; time = 31000; timers.delete(timer); timer.fn();
+  for (let i = 0; i < 10; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(reads, 1); assert.equal((await sync.getSnapshot()).source_status, 'healthy'); assert.equal(timers.size, 0);
+  limited = true; await sync.reconcile({ allProjects: true }); assert.equal(timers.size, 1);
+  const cancelled = [...timers][0];
+  await sync.clearSession(); assert.equal(timers.size, 0);
+  cancelled.fn(); await new Promise(resolve => setImmediate(resolve)); assert.equal(timers.size, 0);
+  await sync.reconcile(); assert.equal(timers.size, 1);
+  sync.stop();
+  assert.equal(timers.size, 0);
+});

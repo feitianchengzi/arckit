@@ -30,9 +30,13 @@ test('watchdog writes during a real blocked main event loop, with fresh recovery
   function simulatedMainWork() { const end = Date.now() + 500; while (Date.now() < end) { /* intentional main-thread stall */ } }
   traceStallOperation('test.main.parse', simulatedMainWork, { chars: 123456 });
   // Synchronous read before yielding proves the worker wrote while main was blocked.
-  const names = readdirSync(directory).filter(n => n.endsWith('.json'));
-  assert.equal(names.length, 1);
-  const during = JSON.parse(readFileSync(join(directory, names[0]), 'utf8'));
+  // Startup may itself stall under suite load. Select the active incident
+  // instead of assuming no earlier incident was recorded during warmup.
+  const active = readdirSync(directory).filter(n => n.endsWith('.json'))
+    .map(name => ({ name, record: JSON.parse(readFileSync(join(directory, name), 'utf8')) }))
+    .filter(({ record }) => record.source === 'main' && record.recovered_at === null);
+  assert.equal(active.length, 1);
+  const { name, record: during } = active[0];
   assert.equal(during.source, 'main'); assert.equal(during.recovered_at, null);
   // Concurrent tests can cause additional stalls while we await recovery.
   // Check the incident observed during simulatedMainWork, not the global count.
@@ -40,7 +44,7 @@ test('watchdog writes during a real blocked main event loop, with fresh recovery
     const matching = (await monitor.pending()).filter(report => JSON.parse(report.content).id === during.id);
     return matching.length && JSON.parse(matching[0].content).metrics_after && matching;
   });
-  const recovered = JSON.parse(await readFile(join(directory, names[0]), 'utf8'));
+  const recovered = JSON.parse(await readFile(join(directory, name), 'utf8'));
   assert.ok(recovered.recovered_at); assert.ok(recovered.max_heartbeat_gap_ms >= 150);
   assert.equal(recovered.metrics_before.processes[0].cpu_percent, 12);
   assert.equal(reports.length, 1);

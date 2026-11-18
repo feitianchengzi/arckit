@@ -2,7 +2,7 @@
 
 ## 定位
 
-Desktop Execution Plane 负责承载自由 Chat 与受监督待办执行共用的 Codex transport、持久 thread、消息投影和安全控制。Automation 把 Work Sync 发布的本地待办状态绑定到可恢复的执行会话，并把 Runtime 过程投影为可审查的 transcript、耗时与 Token 用量；Chat 在独立 session 中直接运行自由 Codex turn。共享 transport 不判断 Case 语义，不以固定 Token 总量或总轮次终止研发事项；Runtime 的停止与续接仍由 handoff、状态进展、人工决策和安全控制决定。
+Desktop Execution Plane 负责承载自由 Chat 与受监督待办执行共用的 Codex transport、持久 thread、消息投影和安全控制。Automation 把 Work Sync 发布的本地待办状态绑定到可恢复的执行会话，并把 Runtime 过程投影为可审查的 transcript、耗时与 Token 用量；Chat 在同一主待办 session 中运行普通 Codex turn，显式 Auto 复用原线程。共享 transport 不判断 Case 语义，不以固定 Token 总量或总轮次终止研发事项；Runtime 的停止与续接仍由 handoff、状态进展、人工决策和安全控制决定。
 
 ### 会话与归档的有界读取
 
@@ -20,7 +20,7 @@ Automation Store 为活动任务与最近完成项保存 `session_id`。Coordina
 - 会话类型 `automation-task` 和任务标题。
 - 创建时间与最后活动时间。
 
-一个远端待办的初始 Runtime、自动续轮、跨进程恢复、人工介入和 Git 收尾共用该 `session_id`。不同远端待办不共用 session；Personal / Chat 的自由会话只服务人工普通对话，不作为自动化任务缺失归属时的兜底。
+一个远端待办的初始 Runtime、自动续轮、跨进程恢复、人工介入和 Git 收尾共用该 `session_id`。不同远端待办不共用 session；旧的无绑定 Chat 仅在下一次用户提交时建立明确关联，不作为未知任务归属的兜底。
 
 消息记录携带 `session_id`、`task_id` 和可选 `run_id`。Workbench 只根据活动任务或最近完成项的 `session_id` 读取消息；session 不存在或归属与任务不符时返回空 transcript 和可诊断错误，不读取项目首个 session。最近完成项保存最终 `run_id`、持久 `thread_id` 与 `session_id`，历史审查打开同一待办的完整执行链。
 
@@ -36,9 +36,9 @@ Automation runner 与事件投影使用相同的确定性 checkpoint reducer；�
 
 正常结束通知与启动恢复共用一个结果消费入口。结构有效性、业务等待与技术失败分别表达：`needs_human` 保留人的决定，`external_wait` 保留依赖与恢复条件，`resume_loop` 恢复普通执行，`failed` 进入技术恢复。UI 使用同一收尾契约解释消息状态。用户结束执行仍保留未完成义务，不等同于 Case 完成或远端待办完成。
 
-## 自由 Chat 会话
+## Chat 协作会话
 
-自由 Chat 使用 `kind=chat` 的独立 Desktop session。每个 session 在首条消息提交时固定写入 `local_project_id`、Product Workspace 引用、规范化项目根、标题、创建/更新时间和非 ephemeral `thread_id`；它不携带 `task_id`、`feedback_id`、Case binding、Runtime context、task thread lease 或 Automation lane。一个 Chat session 只绑定一个工作区，改变工作区必须创建新 session。
+Chat 草稿首次提交建立 session，主待办绑定成功后使用 `kind=automation-task`。每个 session 在首条消息提交时固定写入 `local_project_id`、Product Workspace 引用、规范化项目根、标题、创建/更新时间和非 ephemeral `thread_id`；关联成功时它携带明确的主 `task_id` 并遵守 task thread lease；普通讨论不因此建立 Case 或占用 Automation lane。一个 Chat session 只绑定一个工作区，改变工作区必须创建新 session。
 
 Store 对 Chat 持久化以下状态：
 
@@ -47,7 +47,7 @@ Store 对 Chat 持久化以下状态：
 - 启动、恢复、失败与 thread recovery 诊断摘要；不持久化逐 token delta 或完整命令输出。
 - 首条消息的幂等提交键，以及每次 turn 的稳定 request id，防止 Renderer 重试产生重复消息或 turn。
 
-`ensureProjectSession` 不再为任意项目制造会进入 Chat 列表的默认 session。Automation Coordinator 显式创建 `automation-task` session；Chat Coordinator 只列出 `kind=chat` 且归属完整的 session。旧的无 `kind` 默认会话保持不可见，除非迁移证据能证明其确属自由 Chat；不能依据“项目第一个 session”推断归属。
+`ensureProjectSession` 不再为任意项目制造会进入 Chat 列表的默认 session。Automation Coordinator 显式创建 `automation-task` session；Chat Coordinator 读取已授权的 chat/automation-task session，列表按消息存在性区分对话与尚未讨论的待办。旧的无 `kind` 默认会话保持不可见，除非迁移证据能证明其确属自由 Chat；不能依据“项目第一个 session”推断归属。
 
 应用启动恢复 session、消息、草稿和 thread binding。Store 中处于活动状态但 main process 没有对应活跃 turn 的记录原子改为 `interrupted`，原因标记为应用退出或进程丢失；系统不自动重放用户输入。下一条消息先执行 `thread/resume`。瞬时 resume 失败保留原绑定进入可重试恢复；只有 app-server 明确确认 thread 永久不存在时才建立替代 thread，并保存原 thread id、替代 id 与原因。
 
@@ -226,7 +226,7 @@ Automation Store 以本地项目身份和远端项目/任务组合身份为键�
 
 当前 turn 的 trusted ledger snapshot receipt、revision、candidate catalog 与授权覆盖 thread 中冲突的旧事实。首个 turn 携带完整待办意图；后续 turn 只携带任务标识、当前增量、fresh snapshot 投影、授权与输出契约，不重复历史 prompt、状态正文或旧报告。每轮启动时 Desktop 展示 persisted catalog；Agent result 到达后展示其 persisted/fresh comparison trace 与 selected gap，Runtime 不重新排序。写回后 Desktop 先展示 ledger `round_closeout`，再展示 post-commit `fresh_read` receipt；Runtime 不自行生成这两者的 canonical 语义。Completion Review 是唯一显式语义自查；Case resolved 后的 Git closeout 仍复用同一 thread，但只允许 commit/no-op，不再验证、编辑或修复。
 
-每次成功 ledger 写回后、下一 gap 前，Coordinator 读取最新请求的 `inputTokens / modelContextWindow`。达到 80% 且上一个 Agent turn 后尚未压缩时，调用同一 thread 的 `thread/compact/start`，等待压缩完成并保存 checkpoint，再继续 fresh-state loop。累计 Token 只用于观测，不触发压缩或停止。
+Auto 在回合结束、下一回合前读取最新请求的 `inputTokens / modelContextWindow`。达到 80% 且上一个 Agent turn 后尚未压缩时，调用同一 thread 的 `thread/compact/start`，等待压缩完成并保存 checkpoint，再继续 fresh-state loop。累计 Token 只用于观测，不触发压缩或停止。
 
 Automation 的 schema-bound Agent 输出具有独立于上下文 Token 占用的字符健康边界。结构化结果最多累计 1 MiB，其他 Agent 正文最多累计 8 MiB，任意连续尾部空白达到 64 KiB 时视为异常生成。adapter 在 `item/agentMessage/delta` 和 `item/completed` 两条路径持续计算累计字符与尾部空白；触发边界时立即向当前 thread/turn 发送 `turn/interrupt`，返回带观测值、阈值和修复要求的 typed error。该熔断不依赖 app-server 是否开放 `max_output_tokens`，也不等待 80% context compaction 门槛。
 
@@ -345,33 +345,11 @@ Runtime 的有效结果要求外部等待时，Coordinator 保留 external 责�
 
 Automation Store 把每个活动执行收尾拆成 `case_status/case_resolved_at`、`closeout_status/closeout_completed_at` 和 `remote_completion_status` 三个持久检查点，并始终保留 `thread_id`。`phase` 只投影当前控制动作，不承担全部完成事实。Coordinator 只能从目标执行 Run 的 trusted ledger write 恢复 `case_id` 及绑定来源；收尾完成只接受同一 thread 的结构化 success/no-op 结果；合法等待和续办分别保存在执行 checkpoint 中，不冒充完成或格式失败。
 
-### Agent 语义命令与 Ledger 确定性物化
+### Auto 能力接入
 
-Agent Loop 的状态输出是 `Semantic Case Command`，不是 `development-case-record` 或内部 Case Transition 的存储补丁。Agent 根据当前操作者输入、fresh snapshot、完整候选比较、实现与验证证据完成所有业务判断，并显式声明：选择哪个候选、接受或取代哪些事实、解决或新增什么 Gap、哪些 Project 决策或不变量受到何种影响、每项判断的理由与证据。事实陈述、Gap 目标、影响方向、invariant disposition 和是否更新某个 Project 决策都属于 Agent 语义，Runtime 与 Ledger 不补写、不改写，也不从自然语言猜测。
+Automation 的默认执行使用配置化 Auto，契约与恢复规则见 [Auto 技术方案](auto-execution-solution.md)。Agent 的状态提交发生在普通回合内；领域状态由可信 Skill 脚本维护，宿主消费只读状态投影。通用 Loop 的 semantic command/v8 可信提交仍由 Ledger 校验，旧 schema-bound Run 保留历史读取与显式兼容路径。
 
-命令使用 snapshot token、canonical candidate ref、既有稳定 ref 和仅在当前命令内有效的 local handle 表达语义关系。新事实、新 Gap、新影响和其他新增实体使用 local handle 相互引用；Agent 不分配 canonical id，不填写内容 revision，不复制 selected Gap，不预测 Project 决策更新后的 revision，也不维护同一关系的反向存储字段。Agent 仍完整评估当前 invariant catalog，并为每个 judgment 提供 disposition、理由、证据以及显式事实/Gap 关系；local handle 只替代机械身份，不替代语义关系。
-
-`arckit-development-ledger` 的 manifest-declared trusted entrypoint 在 Project commit lock 内完成唯一的 `Command Materializer`。Materializer 只执行以下确定性工作：验证 snapshot/candidate freshness；校验 stable ref 与 local handle 可解析且作用域正确；分配无冲突 canonical id 和 revision；从 canonical state 读取当前 Project/Case revision；把 Agent 已声明的单向权威关系展开为反向索引；把命令编译成内部完整 Case Transition；对完整 projected Project/Case/Iteration 执行交叉校验；最后原子提交或不写入。Materializer 不根据 statement、reason、文件内容或字段缺失选择业务 target、effect、disposition、Gap 责任或下一步工作。
-
-内部 Case Transition 保留为 Ledger 的 canonical commit protocol 和直接 Agent 的可信入口，但不再作为 ArcOrbit Agent output schema。Runtime 只做传输、shape validation、artifact ownership 扫描和结果投影，不持有第二份命令到 Transition 的转换规则。Command Materializer 返回 accepted command receipt、内部 transition receipt、canonical id mapping、round closeout 与 post-commit snapshot token；这些 receipt 是 append-only Run 事实，latest activity 只是投影，不能覆盖先前成功 receipt。
-
-拒绝按责任边界分类，而不是统一消耗 Agent repair：
-
-- `claim_invalid` 表示 Agent 显式语义主张自相矛盾、引用不存在或缺少语义关系；返回一次完整 preflight 的全部 issue paths，同一 thread 修正完整命令并计入 repair budget。
-- `snapshot_stale` 表示 snapshot、candidate 或 canonical revision 已变化；丢弃旧物化结果，fresh-read 后重新规划，不计入 claim repair budget。
-- `protocol_incompatible` 表示 canonical protocol 无法由当前 Ledger 解释；进入 trusted reconciliation，不要求 Agent 伪造普通 Case 命令。
-- `materialization_failed` 表示 handle 分配、关系投影或内部 Transition 编译违反 Materializer 自身保证；责任属于 Ledger/Runtime，fail closed 且不得要求 Agent 猜测存储字段修复。
-- `infrastructure_failed` 表示进程、I/O、锁或 adapter 失败；保留 canonical state 与已接受 receipt，进入 Runtime recovery。
-
-只有 `claim_invalid` 进入 `arckit-agent-repair-instruction/v1`。同一 persistent Agent thread 的下一 turn 获得全部 issue paths、被拒语义命令、`write_accepted=false`、fresh trusted snapshot 和修正约束；已完成实现不重复执行。Runtime 不静默删除 evidence、改变 effect/disposition、选择替代 target 或构造缺失关系。State-driven runner 在 `writeback_required=true` 时只接受 `written=true`；未接受写回不得采用 Agent 的 terminal handoff、不得返回 completed、不得启动 Git-only closeout。
-
-Automation Coordinator 从 task session 的 append-only accepted ledger receipts 建立 Case binding。每个成功 case-control 或 case-command receipt 立即成为可恢复事实；后续 repair、失败 round 或 latest activity 更新不得使它消失。多个 accepted receipts 指向同一 Case 时保持绑定，指向不同 Case 时进入 `case_binding_conflict`，Coordinator 不按时间或数量猜测。
-
-`case_binding_required` 投影为专门 recovery，而不是通用成功或无界重试。Renderer 暴露 `retry_case_reuse`、`retry_as_new_case`、`feedback_continue` 和 `mark_blocked`；前两者复用持久 task session/thread，并把恢复约束作为新 Run 的 operator task suffix。复用路径只授权 Agent 提交 fresh `bind_closed_case`，新事项路径只授权创建独立 Case，Coordinator 本身不从标题、文本或仓库结构决定等价性。
-
-启动同步先执行 detached Run、持久 thread binding、权威 Case binding 与 canonical Case 的本地对账，再创建任务源 adapter 或检查认证。该阶段不调用远端 API：已绑定的 active Case resume 同一 thread 继续 loop；已绑定的 closed/resolved Case 若未 closeout 则 resume 同一 thread 执行收尾，已完成 closeout 时进入 `remote_completion_pending`。任务源未配置、未登录、认证失效或不可达都不能跳过或回退该对账。未绑定任务不能因仓库碰巧只有一个可读 Case 而进入收尾；`retry_start` 会清除陈旧的 closeout phase/checkpoint 并启动正常 Runtime，让新的 trusted ledger write 建立绑定。
-
-认证和 Work Sync 本地 Task Projection 就绪后，Coordinator 再执行允许任务状态动作的对账。完成要求任务已有权威 Case binding，并 fresh-read 到该 Case 的 canonical `closed/resolved` 状态；仅有 `closeout_status=completed`、裸 `case_id` 或 Agent 完成声明都不足以向 Work Sync 提交 `in_progress -> completed`。Work Sync 发布本地 `completed` 后清理对应 lane 的活动执行并立即允许该 lane 重新仲裁。closeout 状态先持久化再提交 Work Sync，因此应用退出、401 或网络失败后不会重复 Git 操作。`remote_completion_pending` 不属于 Runtime process ownership，Presence Recovery 不得生成 Runtime 丢失错误，也不占用 Runtime 并发进程名额，但在远端完成确认前继续持有 workspace lane 的串行租约。
+任务与 Case 的绑定来自 Auto 可信状态入口或旧 accepted receipt/checkpoint；未绑定、冲突或状态不可读时不能进入交付。Git 与远端完成仍有独立持久检查点，同线程、workspace lease、Work-owned 同步边界保持不变。
 
 ## 恢复
 
@@ -476,3 +454,14 @@ ChatNative 仅在会话允许自动关联且尚无主待办时，在普通 turn 
 
 草稿与 session 保存布尔 `auto_associate_task`，缺失值按 true 兼容旧数据。新草稿默认 true；Renderer 保存与恢复该字段，发送时显式传递；未显式传递时 Coordinator 继承当前草稿选择，并在首条消息创建 session 时固定保存。失败重试与刷新保留草稿选择，已有 session 使用自身策略，不被新的草稿覆盖。false 只阻止隐式主待办创建，不阻止正常 Agent turn 或用户明确要求的 task.create。无主待办时上下文不注入正文维护与 review 要求，false 会话额外明确禁止因执行或整理自动建待办。
 
+Chat work surface 的对话/待办 Tab 独立于中央选择，待办列表通过 tasks_only catalog 读真实 Work Sync 投影，不为列表扫描文件或解析 skills。直接创建调用受信 Workbench task.create；不创建会话。打开待办复用 ChatNative.openTask；异步结果须匹配当前工作和项目范围，不能覆盖更新的选择。
+
+Auto 控制复用 Workbench command 和 scene 乐观版本、请求去重、任务锁，再交由 Automation 排队或恢复；Renderer 不创建 Runtime，也不重建 thread。仅显式控件可调用；阅读列表、消息与详情不会授权执行。task-conversation 继续合并人工与 Auto 消息，运行中的补充使用既有 steer 回执，暂停等待原执行释放后再讨论。
+
+### Chat 正文核对与 Auto 只读授权
+
+brief-policy 统一正文摘要、讨论覆盖与冻结快照。Chat session 保存 brief_pending_message 和 brief_review（消息、正文版本、时间）。arcorbit_todo review 不改正文；兼容 Workbench 讨论通过 brief.review 提交同类回执。版本不匹配要求重读。Agent 正文更新记录来源消息、原因及前后内容。
+
+Workbench bridge 的宿主 grant 绑定 chat/auto 模式、当前回合和执行正文快照；MCP 与 dynamic tool 路径均把 grant 传到命令入口，忽略模型自行声明的 mode。Auto 隐藏且拒绝 task.update/brief.review，正文外部变化使旧 grant 失效。Renderer 平台编辑 IPC 和 Workbench 更新分别检查活动执行；Auto 暂停请求不等于已释放。
+
+Automation 在启动前再次检查讨论覆盖并持久化 brief_snapshot，继续回合与收尾复用该版本。Work Sync 正文变化创建 task_content_changed 恢复项并请求中断；处理结束结果、收尾和远端完成前重复检查版本。显式恢复新目标保留 thread、清除旧 closeout/checkpoint 完成记录，等待当前目标的新 Auto 完成 handoff。handoff.publish 复用共享文字附件存储，带正文版本和声明标签；不把 scene report 当作远端共享或已验证结果。

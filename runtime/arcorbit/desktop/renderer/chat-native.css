@@ -38,7 +38,7 @@
 .chat-brief-revisions::backdrop{background:var(--semantic-scrim)}.chat-brief-revisions form{text-align:right}.chat-brief-revisions section{border-top:1px solid var(--semantic-divider);padding:12px 0}.chat-brief-revisions pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}.chat-brief-revisions button{background:transparent;color:inherit;border:1px solid var(--semantic-control-border);border-radius:6px;padding:5px 10px}
 #chatAutoControls{flex-wrap:wrap}
 
-.chat-task-association{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;font-size:max(13px,var(--type-caption));color:var(--semantic-muted)}
+.chat-task-association{display:inline-flex;align-items:center;min-height:36px;gap:6px;white-space:nowrap;font-size:max(13px,var(--type-caption));color:var(--semantic-muted)}
 .chat-task-association[hidden]{display:none}
 .chat-task-association input{width:14px;height:14px;margin:0;accent-color:var(--colors-accent-strong)}
 

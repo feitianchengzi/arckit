@@ -880,7 +880,7 @@ for (const [header, expectedDelay] of [[new Date(61000).toUTCString(), 60000], [
 
 test('concurrent 429 responses cannot shorten the shared deadline', async () => {
   const pending = []; let calls = 0;
-  const source = createWorkshopTaskSource({ settings: { enabled: true, base_url: 'https://fixture.test', auth_mode: 'bearer', access_token: 'secret' }, now: () => 1000,
+  const source = createWorkshopTaskSource({ requestSchedulerOptions: { minIntervalMs: 0 }, settings: { enabled: true, base_url: 'https://fixture.test', auth_mode: 'bearer', access_token: 'secret' }, now: () => 1000,
     fetchImpl: () => { calls++; return new Promise(r => pending.push(r)); } });
   const first = source.platform.listProjectTags('1'); const second = source.platform.listProjectTags('2');
   const settled = Promise.allSettled([first, second]);
@@ -891,4 +891,30 @@ test('concurrent 429 responses cannot shorten the shared deadline', async () => 
   await settled;
   await assert.rejects(source.platform.listProjectTags('3'), e => e.retryAt === 61000);
   assert.equal(calls, 2);
+});
+
+test('a burst is stopped at the first 429 and queued writes are never replayed', async () => {
+  let calls = 0;
+  const source = createWorkshopTaskSource({ settings: { enabled: true, base_url: 'https://fixture.test', auth_mode: 'bearer', access_token: 'secret' },
+    fetchImpl: async () => { calls++; return new Response('{}', { status: 429 }); } });
+  const results = await Promise.allSettled([
+    ...Array.from({ length: 10 }, (_, i) => source.platform.listProjectTags(String(i + 1))),
+    source.platform.requestV2('/tasks', { method: 'POST', body: { content: 'queued write' } })
+  ]);
+  assert.equal(calls, 1);
+  assert.equal(results.filter(r => r.status === 'rejected' && r.reason.code === 'rate_limited').length, 11);
+});
+
+test('logout invalidates unsent requests queued with the old credentials', async () => {
+  let release, calls = 0;
+  const source = createWorkshopTaskSource({ requestSchedulerOptions: { minIntervalMs: 0, maxConcurrent: 1 },
+    settings: { enabled: true, base_url: 'https://fixture.test', auth_mode: 'bearer', access_token: 'secret' },
+    fetchImpl: () => { calls++; return new Promise(resolve => { release = resolve; }); } });
+  const first = source.platform.listProjectTags('1');
+  const second = source.platform.listProjectTags('2');
+  const rejected = assert.rejects(second, e => e.code === 'unauthenticated');
+  await new Promise(resolve => setImmediate(resolve));
+  await source.logout();
+  release(new Response('{"data":{"tags":[]}}', { status: 200 }));
+  await first; await rejected; assert.equal(calls, 1);
 });

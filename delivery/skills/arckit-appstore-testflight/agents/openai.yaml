@@ -1,6 +1,6 @@
 interface:
   display_name: "App Store TestFlight 交付"
   short_description: "建立并验证 Apple 应用的持续内部 TestFlight 发布"
-  default_prompt: "使用 $arckit-appstore-testflight 先定位并读取必需依赖 arckit-appstore-connect，再复用或建立按项目版本规则持续运行的构建、上传及内部测试组分发，以真实发布验证全链路。先调查替代路径再交接最小人工步骤，收到完成信号后验证续接；手动 API 入组仅算本次补救，用户目标变化须更新完成条件。不正式送审或上架。"
+  default_prompt: "使用 $arckit-appstore-testflight 先定位并读取必需依赖 arckit-appstore-connect，再复用或建立按项目版本规则持续运行的构建、上传及内部测试组分发，以真实发布验证全链路。分支与 tag 分阶段推送并核验同步，以关联 run 确认触发；未触发时按门禁仅自动同名同 SHA 重推一次。先调查替代路径再交接最小人工步骤，收到完成信号后验证续接；手动 API 入组仅算本次补救，用户目标变化须更新完成条件。不正式送审或上架。"
 policy:
   allow_implicit_invocation: false

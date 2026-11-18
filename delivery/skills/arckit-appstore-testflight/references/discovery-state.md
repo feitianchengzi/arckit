@@ -18,6 +18,8 @@
 
 进度：交付目标（持续自动化或显式仅本次）及最新指令来源、本次交付状态、自动化状态（unknown/configured/verified/failed）、最终配置与全链路证据、会话内补救记录；schemaVersion、repo 标识、发布单元、目标 SHA/tag、获准范围及指令来源、资源 IDs、runId/buildId、阶段状态、verifiedAt、证据摘要、pendingHumanAction 和下一步查询。pendingHumanAction 包含具体阻塞、已查路径与证据、最小操作、完成标志、信号来源、验证查询和接管步骤。旧记录不提供无限授权，当前用户指令优先；目标变化立即更新完成条件。旧记录缺少自动化证据时视为 unknown，不从 ready 或历史入组推断 verified。
 
+触发恢复进度另按 cloud-version 保存三类触发状态、分支/各次 tag 推送时间、完整 SHA、重建前后 tag 对象与 peeled SHA、查询与门禁证据、触发期限、triggerRecoveryCount 和当前恢复步骤。首次删除前落盘计数；中断或新会话不能重置一次恢复额度。旧记录缺少计数或操作历史时先对账，不能默认尚未重试。
+
 使用同目录临时文件及原子 rename，权限 0600，保留上一个有效记录。解析失败不盲目覆盖。恢复时无论记录是否完整，都重新查询关键远端事实。这个版本由 Agent 维护记录，不宣称附带 API 客户端是自动状态机或常驻服务。
 
 ## 幂等键

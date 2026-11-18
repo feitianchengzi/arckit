@@ -5,7 +5,7 @@
 
 本文定义 ArcOrbit 的真实 Chat、Operations 计划工作空间和 Engineering 内置 Skills 管理页面，并说明它们与现有 Today、Work、Automation、Feedback 和 Organization 的关系。
 
-Chat 是由 Codex app-server 驱动的本地项目自由对话工作空间。Operations 是产品方向的可交互展示面，不因此宣称新的市场或监控平台已经接入。Engineering 真实管理 ArcOrbit 随包安装 Skills 的 Chat / Automation 使用方式，不管理用户自行安装的其他 Skills。
+Chat 是由 Codex app-server 驱动、与待办共享身份的项目协作工作空间。Operations 是产品方向的可交互展示面，不因此宣称新的市场或监控平台已经接入。Engineering 真实管理 ArcOrbit 随包安装 Skills 的 Chat / Automation 使用方式，不管理用户自行安装的其他 Skills。
 
 ## 主导航信息架构
 
@@ -18,7 +18,7 @@ Chat 是由 Codex app-server 驱动的本地项目自由对话工作空间。Ope
 
 中文语义分别为“个人”“产品全生命周期”“组织能力”。`发布` 在英文界面中显示为 `Release`，`运营` 显示为 `Operations`；同一界面不混用中英文入口名。
 
-Today 仍是跨产品的今日推进摘要。Chat 位于 Today 下方，提供不依赖待办或 Case 的本地项目自由协作。
+Today 仍是跨产品的今日推进摘要。Chat 位于 Today 下方，提供同一待办内的人工讨论与显式 Auto 接力；普通讨论不要求创建 Case。
 
 Idea 位于 Work 上方，作为产品全生命周期的起点。Work、Automation 和 Feedback 保留既有真实能力；Release 和 Operations 位于 Automation 与 Feedback 之间，表达研发完成后的发布与外部运营阶段。
 
@@ -29,7 +29,7 @@ Organization 保留组织治理职责。Engineering 位于其下方，是本机 
 所有页面都满足以下边界：
 
 - Chat 会话列表直接按本地 Product Workspace 分组，不要求先选择项目；新对话在首条消息发送前显式显示并允许切换目标工作区。没有可用本地工作区时保留草稿，但不启动对话。
-- Chat 会话、消息、Codex thread 绑定和运行状态由 ArcOrbit 本地持久化，不写入 Workshop、Project State、Case 或 Automation queue。
+- Chat 会话、消息和 Codex thread 本地持久化；主待办由 Workshop 维护，创建或讨论不加入 Automation queue，也不自动写 Project/Case。
 - Chat 中的工具和文件操作继续受 Codex sandbox、workspace roots 与 approval policy 约束；Renderer 不获得 Codex 进程、凭据、文件系统或通用 RPC 权限。
 - Operations 的标题、摘要、卡片、状态、时间线和动作可以使用可信的计划示例，帮助团队讨论目标形态。
 - 计划示例优先来自 ArcOrbit 当前真实对象与约束，不虚构已接入的远端接口、权限或自动化结果。
@@ -42,29 +42,29 @@ Organization 保留组织治理职责。Engineering 位于其下方，是本机 
 
 ### 目标
 
-Chat 是面向本地 Product Workspace 的自由 Codex 对话入口。用户在不创建待办、Case 或 Automation Run 的前提下完成提问、解释、探索、讨论和明确请求的 Agent 操作。
+Chat 与 Work 是同一工作的两种视角。首条非空消息建立主待办，用户在同一会话完成讨论与明确请求的 Agent 操作；仅明确点击交给或继续 Auto 才授权 Runtime。普通讨论不要求创建 Case。
 
 ### 会话能力
 
 - Chat 中央消息与 Composer 填满可用宽度并保留合理边距，右侧列表可拖拽调宽、输入区可上下拖拽调高；760px 及以下会话列表为可收起抽屉，选择后关闭，Esc 恢复触发按钮焦点，页面切换不丢失会话草稿。
-- Chat 右栏直接按 Product Workspace 分组展示当前用户的本地会话，并支持新建、选择、重命名和删除。项目及组内会话使用稳定顺序，活跃、选中和更新不触发重排；会话单行展示。
+- Chat 左栏通过对话/待办 Tab 按 Product Workspace 分组展示工作，并支持新建、选择、重命名和删除。项目顺序稳定；对话按最近提交消息排序，选择及无消息的配置更新不重排。会话单行展示。
 - 每个项目默认最多显示 5 个会话；有剩余时显示“查看更多”，每次增加 5 条。点击项目标题展开或收起所有会话，收起再展开恢复 5 条。展开、收起和浏览历史不改变当前会话或后台 turn。
 - 新会话在用户提交第一条非空消息时落盘；未发送的空白新会话只保留一个临时草稿，不污染历史列表。
 - 临时新会话在标题区和 Composer 边界摘要中显式显示目标 Product Workspace。目标默认取当前会话所属的可用工作区，没有当前会话时取最近成功使用的可用工作区；用户可在首条消息发送前快速切换，切换保留草稿且不创建 session 或 thread。
 - 每个会话在首个 turn 前固定绑定一个 Product Workspace、本地项目根和持久 Codex thread。切换产品会创建新会话，不把既有 thread 迁移到另一个工作目录。
 - 会话保留标题、创建与更新时间、工作区引用、thread 绑定、消息记录、草稿和最近运行状态。标题默认取第一条用户消息的有界摘要，并允许用户修改。
-- 删除会话前显示确认；活动 turn 先 interrupt 并等待进入终态，再移除 ArcOrbit 的本地会话、消息和 thread 绑定。删除不声明擦除 Codex 自身可能保留的底层 thread 数据。
+- 删除会话前显示确认；活动 turn 先 interrupt 并等待进入终态，绑定待办的会话仅从对话列表隐藏，保留待办、消息和 thread，重新打开待办复用原会话；未绑定草稿可移除本地会话。
 - 应用重启后恢复会话列表、消息、草稿和 thread 绑定；重启前仍在生成的 turn 以“已中断”恢复，不自动继续执行。
 - 首次进入或从其他页面返回 Chat 时，页面立即切换到 Chat 壳并显示内存中最近一次会话、消息与草稿投影；fresh snapshot 在后台同步并提供可见但不阻塞阅读和输入的状态。后台同步失败保留现有投影和重试入口，不让用户继续停留在旧页面等待。
 
 ### 消息与运行能力
 
-- Chat 与 Auto 保留各自对话入口。同一待办复用 session、持久 thread 和连续消息流；Automation 的“查看对话”进入自身 Intervention Workbench，保留左右执行面板，中间复用 Chat Conversation Surface。自由 Chat 不要求创建待办。
+- Chat 与 Auto 保留各自对话入口。同一待办复用 session、持久 thread 和连续消息流；Automation 的“查看对话”进入自身 Intervention Workbench，保留左右执行面板，中间复用 Chat Conversation Surface。新 Chat 的首条非空消息创建主待办；旧的无绑定会话在下一次提交时保留原线程建立主待办。
 - Composer 接受多行文本，支持输入法组合，`Enter` 发送、`Shift+Enter` 换行；空白内容和重复提交不启动 turn。
 - 用户消息在提交成功后立即进入 transcript；Agent 正文以稳定消息 ID 流式更新，不为每个 delta 创建新消息。
 - Assistant 正文支持段落、列表、引用、链接、代码块与复制。reasoning 默认折叠；工具调用以单行活动展示开始、进行中、完成或失败，不把完整 stdout、stderr、文件正文或 raw protocol payload 填入普通消息。
 - 生成期间 Composer 保留草稿编辑能力，并提供明确的停止按钮。停止调用当前 Codex turn 的 interrupt，保留已显示的部分回答并标记“已中断”；再次继续会启动同一 thread 的新 turn，不伪装成恢复原 turn。
-- 一个待办同一时间只有一个写入者；人工讨论与 Auto 通过同一任务锁串行接力。人工 turn 必须确认 app-server 退出后才能释放任务锁；不同待办和自由 Chat 保持隔离。
+- 一个待办同一时间只有一个写入者；人工讨论与 Auto 通过同一任务锁串行接力。人工 turn 必须确认 app-server 退出后才能释放任务锁；不同待办保持隔离。
 - 用户切换会话或页面不会隐式中断活动 turn；对应会话在列表中显示运行状态，返回后继续接收同一 turn 的投影。
 - transcript 位于底部阈值内时自动跟随新内容；用户上滚后保持阅读位置并显示“回到最新”。
 - app-server 初始化、thread resume、turn start、权限请求、运行失败和进程退出均产生可恢复状态。可重试错误保留用户输入、部分消息与 thread 绑定；只有 Codex 明确确认 thread 不存在时才创建替代 thread，并显示恢复记录。
@@ -163,3 +163,20 @@ Idea、Work、Release、Operations 与 Feedback 的跨入口关系要求用户�
 - 现有 Today、Work、Automation、Feedback、Organization 和账号入口保持可用。
 
 - Engineering 的可信内置集合、紧凑管理、真实保存、核心保护与 Chat 入口遵守场景技能规格；安装和旧副本迁移仍由 Setup Readiness 负责。
+
+
+### Chat 主待办与 Auto
+
+每个 Chat 最多关联一个主待办，每个待办复用唯一主 session 和 thread。首条消息使用持久创建标识与原始输入建立 pending_review 待办；失败保留输入，重试不另造工作。既有无绑定 Chat 在下一次提交时引用原始消息及本次补充，保留全部历史。无可访问的唯一远端项目绑定时阻止执行并说明恢复条件。
+
+左栏对话只显示有消息记录的会话；待办包含尚无对话的工作。两种视角均按项目折叠、单行显示，每组先展示五项，使用查看更多逐批展开。顶部使用轻量文字 Tab，不提供搜索、状态过滤或刷新工具栏。项目标题右侧使用弱化的加号：对话创建草稿，待办复用现有新建页面，预填当前项目、本人为执行人及 pending_review 状态；这些入口默认值优先于上次创建设置，字段仍可修改。创建不制造消息或启动 Agent。切换视角和展开折叠不改变中央工作、草稿与 Auto；失败保留上次列表并注明错误。
+
+当前工作标题区域显示工作编号、业务/执行状态和明确的交给 Auto、取消排队、暂停并讨论或继续 Auto 动作。状态与队列来源于可信服务，不以 pending 推断已排队。所有动作受账户、项目、负责人、scene revision 和任务执行锁约束，选择/创建/编辑不授权 Auto。仍使用原 Automation Runtime 的同线程、队列、Review 和交付机制，结果进入待验收而非自动验收。
+
+### 待办正文维护与执行边界
+
+正文承载当前有效工作说明：目标背景、范围约束、已确认要求、完成标准、必要资料和待确认问题。普通 Chat 仅合并用户已明确的变化，不把未认可建议写成确定要求，不追加进度流水账。Agent 先读取版本，必要时更新并说明原因；无变化不重写，回合结束前提交说明核对回执。回执绑定本轮消息与正文版本，仅代表已处理讨论，不证明语义正确或工作完成。
+
+启动/恢复 Auto 前要求最新普通 Chat 已核对到当前正文；未核对时显示“说明待同步”，提供普通 Chat 整理入口，仍由用户显式启动 Auto。直接待办没有讨论时可直接使用其正文。Auto 绑定正文快照与版本，任务正文只读；权限由宿主执行模式决定，不能靠 Agent 参数或提示词解除。ArcOrbit 人工编辑也须等待执行完全释放。暂停期间可讨论并修改，显式恢复保持原 thread，并重新验证新目标；旧目标的完成和交付结论不自动覆盖新目标。
+
+进展、问题与建议使用工作报告，目标变化需要等待用户并回到普通 Chat，不通过改正文来解决。跨客户端正文变更触发原执行中断与恢复提示，阻止旧结果直接完成新目标；外部修改的发现依赖同步到达。Chat 整理产生的正文修订保存来源、前后内容及原因，并提供本机修订记录查看。跨人交接使用共享文字工作记录，标明正文版本及 Agent 声明；本机 scene 不能充当跨账号交接的唯一来源。

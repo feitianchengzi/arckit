@@ -42,7 +42,7 @@
   if(page==='Operations'){
    content=`<p>当前范围：${C.projects.filter(p=>C.includes(p.id)).map(p=>p.name).join('、')||'没有产品'}</p><h2>运营记录</h2><p>当前范围尚无已接入的运营记录。运营能力处于规划阶段。</p><p>发布、渠道连接与效果回流尚未接入，不调用外部平台。</p>`;
   }else if(isGlobal){
-   const key='global:'+page;content=`<h2>${page==='Engineering'?'本机 Skills 与配置':page==='产品反馈'?'向 ArcOrbit 提交产品反馈':'整理新的 Idea'}</h2><p>${page==='Engineering'?'本机配置独立于产品观察范围。':page==='产品反馈'?'此反馈属于 ArcOrbit 产品，与当前产品筛选无关。':'未接入的 Idea 仅在全部范围中展示。'}</p><label>${page==='Engineering'?'本机配置备注':'内容'}<textarea data-draft="${key}">${esc(C.state.drafts[key]||'')}</textarea></label><button data-save>保存本机草稿</button><p role="status" id="gc-result"></p>`;
+   const key='global:'+page;content=`<h2>${page==='Engineering'?'本机 Skills 与配置':page==='产品反馈'?'向 ArcOrbit 提交产品反馈':'整理新的 Idea'}</h2><p>${page==='Engineering'?'本机配置独立于产品观察范围。':page==='产品反馈'?'此反馈属于 ArcOrbit 产品，与当前产品筛选无关。':'未接入的 Idea 仅在全部范围中展示。'}</p>${page==='Engineering'?'<label>Automation · Auto 能力<select aria-label="Auto 能力" data-auto-capability><option value="arckit">Arckit Auto</option></select></label><p>所需 Skills：using-arckit、arckit-development-ledger。下一次 Automation 运行生效；此处仅为本地模拟。</p>':''}<label>${page==='Engineering'?'本机配置备注':'内容'}<textarea data-draft="${key}">${esc(C.state.drafts[key]||'')}</textarea></label><button data-save>保存本机草稿</button><p role="status" id="gc-result"></p>`;
   }else if(productPage&&!detailProduct){
    content=`<section class="gc-object-list">${items.map(p=>`<button data-product="${p.id}">${p.name}<small>打开产品详情</small></button>`).join('')||'<p>当前范围没有产品。</p>'}</section><a href="../idea-add/default.html" data-new-idea>添加 Idea</a>`;
   }else{
@@ -56,6 +56,7 @@
   C.save();
  }
  root.addEventListener('input',e=>{if(e.target.dataset.draft){C.state.drafts[e.target.dataset.draft]=e.target.value;C.save();}if(e.target.id==='gc-search'){const at=e.target.selectionStart;search=e.target.value;render();const input=root.querySelector('#gc-search');input.focus();input.setSelectionRange(at,at);}});
+ root.addEventListener('change',e=>{if(e.target.matches('[data-auto-capability]')){C.state.engineeringAuto=e.target.value;C.save();root.querySelector('#gc-result').textContent='已保存 Auto 配置（本地模拟）；下一次运行生效。';}});
  root.addEventListener('click',e=>{
   const today=e.target.closest('[data-today-project]');if(today){chooseToday(today.dataset.todayProject);return;}
   const object=e.target.closest('[data-object]');if(object){selected=object.dataset.object;C.remember(page,selected);render();}

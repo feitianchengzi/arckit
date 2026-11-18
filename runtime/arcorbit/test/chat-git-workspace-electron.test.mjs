@@ -9,5 +9,5 @@ test('production Git and file surfaces route references and execute real Git thr
 },async()=>{
  const env={...process.env};delete env.ELECTRON_RUN_AS_NODE;
  const {stdout}=await promisify(execFile)(electron,[fileURLToPath(new URL('./fixtures/chat-git-workspace-electron.mjs',import.meta.url))],{env,timeout:85000});
- const result=JSON.parse(stdout.trim());assert.equal(result.ok,true);assert.equal(result.checks.length,10);
+ const result=JSON.parse(stdout.trim());assert.equal(result.ok,true);assert.equal(result.checks.length,12);
 });

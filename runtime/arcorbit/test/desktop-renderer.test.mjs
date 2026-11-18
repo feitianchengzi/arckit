@@ -154,7 +154,7 @@ test("Chat state coordinator captures draft ownership and flushes before selecti
   await coordinator.selectSession("CHAT-B");
 
   assert.deepEqual(calls, [
-    { session_id: "CHAT-A", project_id: "PROJECT-A", text: "draft A", response: "ack" }
+    { session_id: "CHAT-A", project_id: "PROJECT-A", text: "draft A", auto_associate_task: true, response: "ack" }
   ]);
   assert.equal(coordinator.getState().owner.session_id, "CHAT-B");
 });
@@ -318,12 +318,12 @@ test("Chat state coordinator serializes captured draft owners without applying p
   coordinator.setDraft("new");
   const flushed = coordinator.flushDraft();
 
-  assert.deepEqual(calls, [{ session_id: "CHAT-A", project_id: "PROJECT-A", text: "old", response: "ack" }]);
+  assert.deepEqual(calls, [{ session_id: "CHAT-A", project_id: "PROJECT-A", text: "old", auto_associate_task: true, response: "ack" }]);
   releases.shift()({ selected_session_id: "CHAT-A" });
   await new Promise((resolveImmediate) => setImmediate(resolveImmediate));
   assert.deepEqual(calls, [
-    { session_id: "CHAT-A", project_id: "PROJECT-A", text: "old", response: "ack" },
-    { session_id: "CHAT-B", project_id: "PROJECT-B", text: "new", response: "ack" }
+    { session_id: "CHAT-A", project_id: "PROJECT-A", text: "old", auto_associate_task: true, response: "ack" },
+    { session_id: "CHAT-B", project_id: "PROJECT-B", text: "new", auto_associate_task: true, response: "ack" }
   ]);
   releases.shift()({ selected_session_id: "CHAT-B" });
   await flushed;
@@ -341,7 +341,7 @@ test("Chat session selection flushes the old draft before persisting and applyin
   coordinator.setDraft("draft A");
   await coordinator.selectSession("CHAT-B");
   assert.deepEqual(order, [
-    ["flush", { session_id: "CHAT-A", project_id: "PROJECT-A", text: "draft A", response: "ack" }],
+    ["flush", { session_id: "CHAT-A", project_id: "PROJECT-A", text: "draft A", auto_associate_task: true, response: "ack" }],
     ["select", { session_id: "CHAT-B" }]
   ]);
   assert.equal(coordinator.getState().draft, "draft B");
@@ -414,6 +414,7 @@ test("Chat new-draft response preserves and persists Composer input typed while 
     session_id: "",
     project_id: "PROJECT-B",
     text: "typed while new-chat request is pending",
+    auto_associate_task: true,
     response: "ack"
   });
 });
@@ -446,6 +447,7 @@ test("Chat workspace response preserves and persists newer Composer input for th
     session_id: "",
     project_id: "PROJECT-B",
     text: "typed while workspace request is pending",
+    auto_associate_task: true,
     response: "ack"
   });
 });
@@ -531,6 +533,7 @@ test("Chat first send adopts the new session without losing or misowning an in-f
     session_id: "CHAT-A",
     project_id: "PROJECT-A",
     text: "next message",
+    auto_associate_task: true,
     response: "ack"
   }]);
 });
@@ -564,7 +567,7 @@ test("Chat send does not clear newer Composer input while the accepted draft is 
   await sending;
 
   assert.equal(coordinator.getState().draft, "next message");
-  assert.deepEqual(persisted.at(-1), { session_id: "CHAT-A", project_id: "PROJECT-A", text: "next message", response: "ack" });
+  assert.deepEqual(persisted.at(-1), { session_id: "CHAT-A", project_id: "PROJECT-A", text: "next message", auto_associate_task: true, response: "ack" });
 });
 
 test("Chat session mutation response cannot project the old transcript after a later selection", async () => {

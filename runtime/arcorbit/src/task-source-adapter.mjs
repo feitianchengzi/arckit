@@ -3,6 +3,7 @@ import { createWorkshopPlatformAdapter } from "./workshop-platform-adapter.mjs";
 import { signFeedbackAttachmentUrl, uploadFeedbackAttachmentWithPolicy } from "./feedback-v2-attachment-access.mjs";
 import { signWorkTaskAttachmentUrl, uploadWorkTaskAttachmentResource } from "./work-task-attachment-resource.mjs";
 import { taskDisplayTitle } from "./task-display-title.mjs";
+import { createWorkshopRequestScheduler } from "./workshop-request-scheduler.mjs";
 
 export const TASK_STATES = Object.freeze([
   "pending_review",
@@ -38,11 +39,13 @@ export function createWorkshopTaskSource({
   saveSettings,
   fetchImpl = globalThis.fetch,
   now = () => Date.now(),
+  requestSchedulerOptions = {},
   feedbackV2ProjectIds = process.env.ARCORBIT_FEEDBACK_V2_PROJECT_IDS || "*",
   feedbackV2NotificationProjectIds = process.env.ARCORBIT_FEEDBACK_V2_NOTIFICATION_PROJECT_IDS || "*"
 }) {
   let config = normalizeTaskSourceSettings(settings);
   const cooldowns = new Map();
+  const requestScheduler = createWorkshopRequestScheduler(requestSchedulerOptions);
   let refreshPromise = null;
   let startupRecoveryPromise = null;
   let startupRecoveryAttempted = false;
@@ -313,6 +316,16 @@ export function createWorkshopTaskSource({
     const origin = new URL(url).origin;
     const blockedUntil = cooldowns.get(origin) || 0;
     if (blockedUntil > now()) throw rateLimitError(blockedUntil);
+    const epoch = authEpoch;
+    return requestScheduler.run(origin, () => {
+      if (epoch !== authEpoch) throw new TaskSourceError("Workshop 会话已变化。", { code: "unauthenticated" });
+      return fetchScheduledJson(url, { method, headers, body }, origin);
+    });
+  }
+
+  async function fetchScheduledJson(url, { method, headers, body }, origin) {
+    const blockedUntil = cooldowns.get(origin) || 0;
+    if (blockedUntil > now()) throw rateLimitError(blockedUntil);
     let response;
     try {
       response = await fetchImpl(url, {
@@ -334,6 +347,7 @@ export function createWorkshopTaskSource({
         : Number.isFinite(date) ? date : now() + 30_000;
       const retryAt = Math.max(cooldowns.get(origin) || 0, now() + 1000, deadline);
       cooldowns.set(origin, retryAt);
+      requestScheduler.rateLimited(origin, rateLimitError(retryAt, raw));
       // Consume the body so the connection remains reusable; its content is not logged.
       await readPayload(response);
       throw rateLimitError(retryAt, raw);

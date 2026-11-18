@@ -27,6 +27,11 @@
 9. Cloud 等待累计上限耗尽：保存 pending_wait_budget 与原 run/build，不误报失败或完成，不自动重建或后台等待；与需要人工配置分别处理。
 10. 用户“只检查”：全部只读；外部测试、审核、证书吊销、权限扩张不属于裸调用授权。
 
+11. 分阶段触发：分支 push 成功但 Cloud 提交尚不可见时先有界查询；查询不可用时记录 unknown 与限制。tag 单独推送后分别报告远端存在、Apple 识别、run 创建；仅托管平台 CI 通过不得报告 triggered。
+12. 未触发恢复：首轮窗口结束，无 run/上传产物、原 SHA 与对象一致、无并发或下游使用时，无需再问授权，先保存恢复计数再条件删除、核验消失、在原 SHA 重建并单独重推一次；记录两次推送、对象及最终 run。只使用模拟 Git 接口，不向真实远端推送。
+13. 迟到与不确定状态：删除前出现 run 直接续接；删除后重建前出现 run 停止触发并保存 tag 缺失恢复点。远端 SHA/对象变化、分页未完成、查询失败、产物关联不清、并发或下游使用均先对账，不删建；条件删除遭竞争拒绝时不改为无条件删除。
+14. 一次恢复仍未触发或中途断线：停止重复删建，不换版本/SHA/tag、不自动手动 start build。跨会话保留计数、步骤与原总截止时间；写结果未知先回读，旧状态无法确认是否重试过时保持阻塞。累计预算耗尽后不再触发，49 分钟不是固定等待阈值。
+
 这些场景通过模拟官方 schema、浏览器能力、执行器日志和 API 回执验证判断与续接；执行器没有入组记录时，不能用 Agent 的成功声明补证。真实 Apple 全链路仍需另行在授权项目实测。
 
 ## post_maintenance_handoff
@@ -34,7 +39,7 @@
 ```yaml
 post_maintenance_handoff:
   recommended_next_step: verify_then_sync
-  reason: "涉及阻塞调查、人工交接和持续自动发布完成条件；本地工具测试之后仍应验证 Agent 隔离执行，再决定安装分发。"
+  reason: "涉及分阶段同步核验、同名同 SHA tag 的一次自动恢复及跨会话额度；本地检查后仍需隔离验证安全门禁，再决定安装分发。"
   formal_source_path: "delivery/skills/arckit-appstore-testflight"
   working_copy_path: "delivery/skills/arckit-appstore-testflight"
   maintenance_source_path: "delivery/skills/arckit-appstore-testflight"

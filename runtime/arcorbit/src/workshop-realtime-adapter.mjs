@@ -305,7 +305,7 @@ export function createWorkshopRealtimeAdapter({
         if (Number(error?.status) !== 429 && error?.code !== "rate_limited") throw error;
         connection.attempt = Math.min(connection.attempt + 1, 6);
         connection.degraded = true;
-        const delay = Math.max(backoff(connection.attempt), Number(error.retryAt || error.details?.retry_at || 0) - nowMs(), Number(error.retryAfterMs || 0));
+        const delay = Math.max(backoff(connection.attempt), Number(error.retryAt || error.details?.retry_at || 0) - nowMs(), Number(error.retryAfterMs || 0)) + 1000 * random();
         emit(connection.projectId, "degraded", { mode: connection.mode, error: error.message, retry_at: new Date(nowMs() + delay).toISOString() });
         await new Promise(resolve => {
           const waiter = { timer: null, resolve };
