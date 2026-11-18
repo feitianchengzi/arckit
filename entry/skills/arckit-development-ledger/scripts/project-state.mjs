@@ -23,6 +23,16 @@ const TARGET_KEYS = new Set(['kind', 'ref']);
 
 function nowIso() { return new Date().toISOString(); }
 function unique(values) { return [...new Set(values)]; }
+// Canonical refs are workspace-relative. CLI creation may return an absolute path.
+// Normalize only existing, in-workspace active Case files; never drop an obligation.
+function activeCaseRef(value) {
+  const root = fs.realpathSync(process.cwd());
+  const file = fs.realpathSync(path.resolve(process.cwd(), value));
+  const ref = path.relative(root, file).split(path.sep).join('/');
+  if (!/^arckit\/cases\/active\/CASE-\d{8}-\d+(?:-[^/]+)?\.md$/.test(ref)) throw new Error('Case ref must identify an active canonical Case inside this workspace.');
+  return ref;
+}
+
 function isObject(value) { return value !== null && typeof value === 'object' && !Array.isArray(value); }
 function isVolatile(ref) { return VOLATILE_PREFIXES.some((prefix) => String(ref).startsWith(prefix)); }
 function normalize(text) { return String(text).replaceAll('\r\n', '\n').trim(); }
@@ -240,8 +250,8 @@ if (isMain) {
     } else if (command === 'register-case') {
       if (!args['case-ref']) throw new Error('register-case requires --case-ref');
       const { record } = resolveRecord();
-      const caseRef = args['case-ref'];
-      record.advancement.active_case_refs = unique([...record.advancement.active_case_refs, caseRef]);
+      const caseRef = activeCaseRef(args['case-ref']);
+      record.advancement.active_case_refs = unique([...record.advancement.active_case_refs.map(activeCaseRef), caseRef]);
       if (args.intent) record.advancement.selection_context.current_focus = args.intent;
       record.project.revision += 1;
       record.project.updated_at = nowIso();

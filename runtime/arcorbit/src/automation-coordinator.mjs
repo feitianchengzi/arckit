@@ -1,3 +1,5 @@
+import {briefReadiness,briefSnapshot,briefChanged} from './workbench/brief-policy.mjs';
+import { resolveAutoCapability } from './auto/capability.mjs';
 import { taskTurnOwner } from './workbench/task-turn-lock.mjs';
 import { buildExecutionHistory } from './automation/execution-history.mjs';
 import { automationDeliveryPolicy } from './automation/delivery-policy.mjs';
@@ -808,6 +810,7 @@ function createLaneAutomationCoordinator({
   let syncPromise = null;
   let dispatchPromise = null;
   let runEventQueue = Promise.resolve();
+  let completionInFlight = false;
 
   const unsubscribeRunManager = runManager.onEvent((event) => {
     runEventQueue = runEventQueue
@@ -968,6 +971,11 @@ function createLaneAutomationCoordinator({
         const id = String(project.id);
         if (!(id in automation.project_participation)) automation.project_participation[id] = false;
       }
+      automation.recovery_items = automation.recovery_items.filter(item => {
+        if (item.type !== "completion_writeback_failed" || automation.active_task?.task_id === item.task_id) return true;
+        return !automation.recent_completions.some(completion => completion.task_id === item.task_id
+          && completion.project_id === item.project_id && completion.run_id === item.run_id);
+      });
       reconcileActiveTask(automation);
       reconcileUnassociatedInProgress(automation, now());
     });
@@ -1102,6 +1110,12 @@ function createLaneAutomationCoordinator({
     } else {
       const task = store.automation.snapshot.tasks.find((item) => String(item.id) === String(active.task_id));
       const session = await ensureTaskSession(active, task);
+      const ready=briefReadiness(session,task.content);if(!ready.ready)throw Error(ready.reason);
+      if(briefChanged(active,task))throw Error('待办正文已变化，请暂停讨论并明确恢复后再执行。');
+      active.brief_snapshot ||= session.brief_authorized_snapshot || briefSnapshot(task.content,session,now());
+      if(briefChanged(active,task))throw Error('已授权排队的正文版本已变化，请重新核对并启动 Auto。');
+      await patchAutomation(a=>{if(a.active_task?.execution_id===active.execution_id)a.active_task.brief_snapshot=active.brief_snapshot;});
+
       await runManager.addMessage(active.local_project_id, {
         session_id: session.id,
         role: "user",
@@ -1247,7 +1261,7 @@ function createLaneAutomationCoordinator({
       || (await readStore()).automation.acceptance_feedback_items.find((item) => item.feedback_id === feedbackId);
   }
 
-  async function manageExecution({ history_id: historyId, action, message = "" }) {
+  async function manageExecution({ history_id: historyId, action, message = "", decision_binding: decisionBinding = null }) {
     if (!["resume", "cancel", "archive", "unarchive"].includes(action)) throw new Error("未知执行操作。");
     let store = await readStore();
     const automation = store.automation;
@@ -1298,11 +1312,13 @@ function createLaneAutomationCoordinator({
       if (matches(current) && ["cli_handoff", "switching_to_cli"].includes(current.phase)) {
         throw new Error("请先结束 CLI 接管并交还 Automation。");
       }
-      if (history.status === "resolved") throw new Error("此问题已解决；发现新问题请使用“提出验收问题”。");
+      if (history.status === "resolved" && !decisionBinding) throw new Error("此问题已解决；发现新问题请使用“提出验收问题”。");
       const task = automation.snapshot.tasks.find(item => String(item.id) === String(history.task_id));
       const project = store.projects.find(item => String(item.id) === String(history.local_project_id));
       if (!project || !task) throw new Error("缺少来源待办或本地项目，请同步并修复绑定后重试。");
-      if (feedback ? task.state !== "completed" : !["in_progress", "blocked"].includes(task.state)) {
+      const decisionResume=Boolean(decisionBinding && target && ['completed','in_progress','blocked'].includes(task.state) && target.execution_id===decisionBinding.execution_id && target.thread_id===decisionBinding.thread_id && target.auto_binding?.id===decisionBinding.capability_id && target.auto_binding?.fingerprint===decisionBinding.capability_fingerprint && target.auto_binding?.goal_version===decisionBinding.goal_version && String(task.id)===decisionBinding.task_id && String(task.project_id)===decisionBinding.project_id);
+      if(decisionBinding && (!decisionResume || briefChanged(target,task)))throw Error('原决策执行或目标版本已变化，不能恢复到其他上下文。');
+      if (feedback ? task.state !== "completed" : !decisionResume && !["in_progress", "blocked"].includes(task.state)) {
         throw new Error(feedback ? "来源待办须处于已完成状态。" : "来源待办须处于进行中或已阻塞状态。");
       }
       const sourceRunId = target?.run_id || feedback?.current_run_id || "";
@@ -1323,6 +1339,11 @@ function createLaneAutomationCoordinator({
           case_binding_run_id: sourceRunId, case_status: "active" });
       }
       if (!restored.thread_id && sourceRunId) throw new Error("找不到原 Agent 对话，已保留历史记录；请先修复对话关联。");
+      const session=(await runManager.listSessions(project.id)).find(s=>s.id===restored.session_id);
+      const ready=briefReadiness(session,task.content);if(!ready.ready)throw Error(ready.reason);
+      if(briefChanged(restored,task)){restored.execution_checkpoint=null;restored.closeout_status='pending';restored.closeout_completed_at='';restored.case_resolved_at='';restored.remote_completion_status='pending';restored.auto_resume_token=now();restored.brief_revalidation_required=true;restored.previous_auto_goal_version=restored.auto_binding?.goal_version||'';}
+      if(decisionResume){restored.execution_checkpoint=null;restored.decision_feedback_resume=true;restored.decision_feedback_only=feedback ? feedback.status==='resolved' : task.state==='completed';restored.closeout_status="pending";restored.closeout_completed_at="";restored.closeout_commit_hash="";restored.closeout_outcome="";restored.auto_resume_token=now();}
+      restored.brief_snapshot=briefSnapshot(task.content,session,now());
       await runManager.authorizeRunRecovery?.(sourceRunId, { projectId: project.id, taskId: history.task_id, executionId: restored.execution_id });
       if (!feedback && task.state === "blocked") {
         await workSync.updateTaskState({ taskId: task.id, state: "in_progress", expectedState: "blocked" });
@@ -1344,7 +1365,7 @@ function createLaneAutomationCoordinator({
           item.progress = "正在恢复原执行"; item.updated_at = now();
         }
       });
-      await startRuntimeForActiveTask({ taskOverride: String(message).trim() });
+      await startRuntimeForActiveTask({ taskOverride: String(message).trim(), explicitRecovery: true });
     }
     emit("automation.changed", { reason: `execution-${action}`, historyId });
     return getSnapshot();
@@ -1459,6 +1480,7 @@ function createLaneAutomationCoordinator({
     await patchAutomation((automation) => {
       if (automation.active_task?.task_id !== active.task_id) return;
       automation.active_task.phase = "starting";
+      automation.active_task.auto_resume_token = now();
       automation.active_task.intervention_kind = "";
       automation.active_task.intervention_reason = "";
       automation.active_task.intervention_resume_condition = "";
@@ -1500,8 +1522,14 @@ function createLaneAutomationCoordinator({
     const caseId = caseBinding.case_id;
     const bindingFile = sourceRun?.scene_skill_binding_file || sourceRun?.run?.scene_skill_binding_file;
     const sceneSkillBinding = bindingFile ? await validateSceneSkillBinding(JSON.parse(await readFile(bindingFile, 'utf8'))) : null;
+    const autoBinding = sourceRun?.result?.auto_binding || sourceRun?.activity?.auto_binding || current.auto_binding;
+    let auto = null;
+    if (autoBinding) {
+      const capability = await resolveAutoCapability({ projectRoot: project.path, id: autoBinding.id, binding: sceneSkillBinding, expectedFingerprint: autoBinding.fingerprint });
+      auto = { ...autoBinding, state_script: capability.script, instructions: capability.instructions };
+    }
     const prompt = buildCodexCliHandoffPrompt({
-      caseId,
+      auto, caseId,
       sceneSkillBinding,
       taskTitle: taskDisplayTitle(task.content, task.title || current.task_title || current.task_id),
       taskIntent: buildAutomationTask(task)
@@ -1563,7 +1591,7 @@ function createLaneAutomationCoordinator({
           }
         }
       });
-      await startRuntimeForActiveTask({ recoveryId });
+      await startRuntimeForActiveTask({ recoveryId, explicitRecovery: true });
       return getSnapshot();
     }
     if (["retry_case_reuse", "retry_as_new_case"].includes(action)) {
@@ -1597,6 +1625,12 @@ function createLaneAutomationCoordinator({
       const task = store.automation.snapshot.tasks.find((item) => String(item.id) === String(active.task_id));
       if (!project || !task) throw new Error("The recovery task or its local project binding is missing.");
       const session = await ensureTaskSession(active, task);
+      const ready=briefReadiness(session,task.content);if(!ready.ready)throw Error(ready.reason);
+      if(briefChanged(active,task))throw Error('待办正文已变化，请暂停讨论并明确恢复后再执行。');
+      active.brief_snapshot ||= session.brief_authorized_snapshot || briefSnapshot(task.content,session,now());
+      if(briefChanged(active,task))throw Error('已授权排队的正文版本已变化，请重新核对并启动 Auto。');
+      await patchAutomation(a=>{if(a.active_task?.execution_id===active.execution_id)a.active_task.brief_snapshot=active.brief_snapshot;});
+
       const sourceRun = await getRunDetail(runManager, [], recovery.run_id || active.run_id, { projectId: active.local_project_id });
       await runManager.authorizeRunRecovery?.(recovery.run_id || active.run_id);
       await patchAutomation((automation) => {
@@ -1659,7 +1693,7 @@ function createLaneAutomationCoordinator({
     if (action === "retry_closeout") {
       await runManager.authorizeRunRecovery?.(recovery.run_id || store.automation.active_task?.run_id);
       await removeRecovery(recoveryId);
-      await startSameThreadCloseout();
+      await startSameThreadCloseout({ explicitRecovery: true });
       return getSnapshot();
     }
     if (action === "accept_server_state") {
@@ -1926,7 +1960,7 @@ function createLaneAutomationCoordinator({
     }
   }
 
-  async function startRuntimeForActiveTask({ recoveryId = "", taskOverride = "" } = {}) {
+  async function startRuntimeForActiveTask({ recoveryId = "", taskOverride = "", explicitRecovery = false } = {}) {
     const store = await readStore();
     const active = store.automation.active_task;
     if (!active) {
@@ -1953,6 +1987,13 @@ function createLaneAutomationCoordinator({
     });
     try {
       const session = await ensureTaskSession(active, task);
+      const ready=briefReadiness(session,task.content);if(!ready.ready)throw Error(ready.reason);
+      if(briefChanged(active,task))throw Error('待办正文已变化，请暂停讨论并明确恢复后再执行。');
+      active.brief_snapshot ||= session.brief_authorized_snapshot || briefSnapshot(task.content,session,now());
+      if(briefChanged(active,task))throw Error('已授权排队的正文版本已变化，请重新核对并启动 Auto。');
+      await patchAutomation(a=>{if(a.active_task?.execution_id===active.execution_id)a.active_task.brief_snapshot=active.brief_snapshot;});
+
+      await runManager.updateDesktopStore(store=>{const s=(store.sessions?.[project.id]||[]).find(v=>v.id===session.id);if(s)delete s.brief_authorized_snapshot;return store;});
       if (!active.started_at && active.execution_kind !== "acceptance_feedback") {
         await runManager.addMessage(project.id, {
           session_id: session.id,
@@ -1969,6 +2010,12 @@ function createLaneAutomationCoordinator({
       if (closeoutOnly && caseBinding.status !== "bound") {
         throw new Error("Task closeout requires an authoritative task-to-Case binding from a trusted Runtime ledger write.");
       }
+      const recoveryContext = value => explicitRecovery ? {
+        ...value, auto_resume_token: now(), auto_recovery: {
+          execution_id: active.execution_id,
+          from_fingerprint: active.auto_binding?.fingerprint || '', requested_at: now()
+        }
+      } : value;
       const run = await runManager.startRun({
         projectId: project.id,
         sessionId: session.id,
@@ -1977,7 +2024,7 @@ function createLaneAutomationCoordinator({
           ? buildAcceptanceFeedbackTask(store.automation.acceptance_feedback_items.find((item) => item.feedback_id === active.feedback_id))
           : buildAutomationTask(task)),
         threadId: active.thread_id || "",
-        runtimeContext: checkpoint ? {
+        runtimeContext: recoveryContext(checkpoint ? {
           ...continuationContext(active, task), closeout_only: closeoutOnly,
           ...(active.execution_kind === 'acceptance_feedback' ? acceptanceFeedbackRuntimeContext(store.automation.acceptance_feedback_items.find((item) => item.feedback_id === active.feedback_id)) : {})
         } : closeoutOnly
@@ -1986,7 +2033,7 @@ function createLaneAutomationCoordinator({
             : { ...continuationContext(active, task), closeout_only: true, case_id: caseBinding.case_id }
           : active.execution_kind === "acceptance_feedback"
             ? { ...continuationContext(active, store.automation.snapshot.tasks.find((item) => String(item.id) === String(active.task_id))), ...acceptanceFeedbackRuntimeContext(store.automation.acceptance_feedback_items.find((item) => item.feedback_id === active.feedback_id)) }
-            : continuationContext(active, task),
+            : continuationContext(active, task)),
         adapter: "codex-app-server",
         approvalPolicy: "on-request",
         continuationPolicy: "automatic",
@@ -2040,6 +2087,13 @@ function createLaneAutomationCoordinator({
   }
 
   async function consumeFinishedRun(active, event, { allowRemoteCompletion = true } = {}) {
+    if(await guardBriefChange())return "blocked";
+    if(active.brief_revalidation_required){
+      const status=event.result?.auto_status,binding=event.result?.auto_binding;
+      if(status?.valid&&status.disposition==='completed'&&binding?.goal_version===status.goal_version&&status.goal_version!==active.previous_auto_goal_version){
+        await patchAutomation(a=>{if(a.active_task?.run_id===event.runId)a.active_task.brief_revalidation_required=false;});
+      }
+    }
     const eventThreadId = String(event.result?.thread_id || "");
     if (eventThreadId && eventThreadId !== active.thread_id) {
       await patchAutomation((automation) => {
@@ -2071,6 +2125,19 @@ function createLaneAutomationCoordinator({
     if (await applyExecutionDisposition(active, event.runId, disposition, handoff)) return disposition.state;
     if (disposition.state === "continue") return "continue";
     const caseComplete = disposition.state === "completed";
+    if (active.decision_feedback_only && event.status === 'completed' && caseComplete) {
+      // Feedback correction is separate from task delivery and remote acceptance.
+      await patchAutomation(automation => {
+        if (automation.active_task?.run_id !== event.runId) return;
+        automation.stopped_executions = upsertById(automation.stopped_executions || [], {
+          ...automation.active_task, id: active.execution_id, phase: 'completed',
+          decision_feedback_completed_at: now(), stopped_at: now()
+        });
+        if(active.feedback_id){const item=automation.acceptance_feedback_items.find(f=>f.feedback_id===active.feedback_id);if(item){item.status='resolved';item.progress='决策反馈处理已结束';item.updated_at=now();}}
+        automation.active_task = null;
+      });
+      return 'completed';
+    }
     if (event.status === "completed" && caseComplete) {
       if (caseBinding.status !== "bound") {
         await addRecovery({
@@ -2097,7 +2164,7 @@ function createLaneAutomationCoordinator({
     }
     const closeoutFailed = active.execution_checkpoint?.phase === 'closeout'
       || ["closeout_starting", "closeout_running"].includes(active.phase);
-    const message = disposition.reason || `Runtime finished with status ${event.status}.`;
+    const message = event.activity?.error || disposition.reason || `Runtime finished with status ${event.status}.`;
     const classifiedRecovery = classifyRuntimeRecovery({ message, closeoutFailed });
     const recoveryType = classifiedRecovery.type;
     const current = await readStore();
@@ -2112,11 +2179,12 @@ function createLaneAutomationCoordinator({
     return "failed";
   }
 
-  async function startSameThreadCloseout() {
+  async function startSameThreadCloseout({ explicitRecovery = false } = {}) {
+    if(await guardBriefChange())return null;
     const store = await readStore();
     const active = store.automation.active_task;
     if (!active) return null;
-    if (active.closeout_status === "completed") return null;
+    if (active.closeout_status === "completed" || active.brief_revalidation_required) return null;
     const caseBinding = persistedCaseBinding(active);
     if (caseBinding.status !== "bound") {
       await addRecovery({
@@ -2162,7 +2230,7 @@ function createLaneAutomationCoordinator({
       }
     });
     try {
-      const run = await startRuntimeForActiveTask();
+      const run = await startRuntimeForActiveTask({ explicitRecovery });
       if (!run) throw new Error("Same-thread closeout Runtime did not start.");
       endTodoLifecycleSpan(lifecycleContext, startSpan, { status: "ok", attributes: { run_id: run.id } });
       emit("automation.changed", { reason: "same-thread-closeout-started", taskId: active.task_id, runId: run.id });
@@ -2186,6 +2254,7 @@ function createLaneAutomationCoordinator({
     await patchAutomation((automation) => {
       const item = automation.acceptance_feedback_items.find((entry) => entry.feedback_id === active.feedback_id);
       if (!item) return;
+      if(active.auto_binding?.decision_collaboration?.protocol==='arcorbit-decision/v1')automation.stopped_executions=upsertById(automation.stopped_executions||[],{...active,id:active.execution_id,phase:'completed',stopped_at:now()});
       item.status = "resolved";
       item.progress = "验收问题已解决";
       item.current_run_id = event.runId;
@@ -2202,14 +2271,34 @@ function createLaneAutomationCoordinator({
     await maybeStartNext();
   }
 
-  async function completeRemoteTask({ syncAfter = true } = {}) {
-    const store = await readStore();
+  async function completeRemoteTask(options = {}) {
+    // Projection changes can re-enter completion while the remote write is pending.
+    // Do not await the owner here: it may itself be awaiting that projection event.
+    if (completionInFlight) return null;
+    completionInFlight = true;
+    try {
+      return await completeRemoteTaskOnce(options);
+    } finally {
+      completionInFlight = false;
+    }
+  }
+
+  function sameCompletionExecution(current, expected) {
+    return Boolean(current && expected && ["task_id", "project_id", "execution_id", "run_id", "case_id"]
+      .every(key => String(current[key] || "") === String(expected[key] || "")));
+  }
+
+  async function completeRemoteTaskOnce({ syncAfter = true } = {}) {
+    if(await guardBriefChange())return null;
+    let store = await readStore();
     const active = store.automation.active_task;
     if (!active) return null;
+    if(active.brief_revalidation_required)return null;
     const caseBinding = persistedCaseBinding(active);
     if (caseBinding.status !== "bound") {
       await addRecovery({
         type: "case_binding_missing",
+        requireCurrentExecution: true,
         task: active,
         message: "Remote completion was refused because this task has no authoritative Case binding.",
         actions: caseBindingRecoveryActions()
@@ -2227,17 +2316,21 @@ function createLaneAutomationCoordinator({
     if (!isCanonicalCaseResolved(canonicalCase)) {
       await addRecovery({
         type: "case_not_resolved",
+        requireCurrentExecution: true,
         task: active,
         message: `Remote completion was refused because canonical Case ${caseBinding.case_id} is not resolved.`,
         actions: ["retry_sync", "retry_start", "mark_blocked"]
       });
       return null;
     }
-    const awaitingConfirmation = active.remote_completion_status === "awaiting_sync";
+    store = await readStore();
+    if (!sameCompletionExecution(store.automation.active_task, active)
+      || store.automation.active_task.brief_revalidation_required) return null;
+    const awaitingConfirmation = store.automation.active_task.remote_completion_status === "awaiting_sync";
     const confirmationReady = isRemoteSourceReady(store.automation.snapshot.source_status)
       && !(store.automation.snapshot.errors || []).some(error => error.section !== "tags"
         && (!error.project_id || String(error.project_id) === String(active.project_id)));
-    const observedCompletion = awaitingConfirmation && confirmationReady
+    const observedCompletion = confirmationReady
       ? store.automation.snapshot.tasks.find(task => String(task.id) === String(active.task_id) && String(task.project_id) === String(active.project_id) && task.state === "completed")
       : null;
     if (awaitingConfirmation && !observedCompletion) return null;
@@ -2248,12 +2341,15 @@ function createLaneAutomationCoordinator({
       cost_center: "external",
       attributes: { task_id: active.task_id, project_id: active.project_id }
     });
+    let claimed = false;
     await patchAutomation((automation) => {
-      if (automation.active_task) {
+      if (sameCompletionExecution(automation.active_task, active) && !automation.active_task.brief_revalidation_required) {
+        claimed = true;
         automation.active_task.phase = "completing";
         automation.active_task.remote_completion_status = "writing";
       }
     });
+    if (!claimed) return null;
     try {
       const updateSpan = startTodoLifecycleSpan(lifecycleContext, {
         parent_span_id: completionSpan?.span_id,
@@ -2269,7 +2365,11 @@ function createLaneAutomationCoordinator({
         endTodoLifecycleSpan(lifecycleContext, updateSpan, { status: "error", error });
         throw error;
       }
+      let finalized = false;
       await patchAutomation((automation) => {
+        if (!sameCompletionExecution(automation.active_task, active)) return;
+        finalized = true;
+        if(active.auto_binding?.decision_collaboration?.protocol==='arcorbit-decision/v1')automation.stopped_executions=upsertById(automation.stopped_executions||[],{...active,id:active.execution_id,phase:'completed',stopped_at:now()});
         automation.recent_completions.unshift({
           task_id: completed.id,
           project_id: completed.project_id,
@@ -2289,6 +2389,7 @@ function createLaneAutomationCoordinator({
         automation.recovery_items = automation.recovery_items.filter((item) => item.task_id !== active.task_id);
       });
       endTodoLifecycleSpan(lifecycleContext, completionSpan, { status: "ok", attributes: { remote_state: "completed" } });
+      if (!finalized) return completed;
       const lifecycleSummary = await finishTodoLifecycleTrace(lifecycleContext, {
         status: "ok",
         attributes: { task_id: active.task_id, final_state: "completed" }
@@ -2307,12 +2408,13 @@ function createLaneAutomationCoordinator({
     } catch (error) {
       endTodoLifecycleSpan(lifecycleContext, completionSpan, { status: "error", error });
       await patchAutomation((automation) => {
-        if (automation.active_task?.task_id === active.task_id) {
+        if (sameCompletionExecution(automation.active_task, active)) {
           automation.active_task.remote_completion_status = error?.details?.remote_committed === true ? "awaiting_sync" : "failed";
         }
       });
       await addRecovery({
         type: "completion_writeback_failed",
+        requireCurrentExecution: true,
         task: active,
         message: error.message,
         actions: error?.details?.remote_committed === true ? ["retry_sync"] : ["retry_sync", "retry_complete", "mark_blocked"]
@@ -2345,6 +2447,8 @@ function createLaneAutomationCoordinator({
     const store = await readStore();
     const active = store.automation.active_task;
     if (!active || ["closeout_running", "completing"].includes(active.phase)) return "not_applicable";
+    if(active.brief_revalidation_required)return "awaiting_current_goal_handoff";
+    if(active.decision_feedback_resume)return "awaiting_decision_feedback_handoff";
     if (active.phase === "switching_to_cli") return "handoff_in_progress";
     if (active.run_id && runManager.isRunActive?.(active.run_id) && active.phase !== "cli_handoff") return "runtime_active";
 
@@ -2362,6 +2466,22 @@ function createLaneAutomationCoordinator({
         return "missing";
       }
       return "unbound";
+    }
+    const autoBinding = run?.result?.auto_binding || run?.activity?.auto_binding || active.auto_binding;
+    if (autoBinding && active.closeout_status !== 'completed') {
+      // Case completion alone must not bypass a newer Auto wait or task-coverage handoff.
+      if (!allowAgentResume) return 'active';
+      await patchAutomation(automation => {
+        if (automation.active_task?.task_id !== active.task_id) return;
+        automation.active_task.auto_binding = autoBinding;
+        automation.active_task.auto_resume_token = now();
+        automation.active_task.phase = 'starting';
+        automation.active_task.cli_handoff_ended_at = now();
+        automation.attention_items = automation.attention_items.filter(item => item.task_id !== active.task_id);
+        automation.recovery_items = automation.recovery_items.filter(item => item.task_id !== active.task_id);
+      });
+      await startRuntimeForActiveTask();
+      return 'agent_resumed';
     }
     const checkpoint = checkpointFromRun(run) || active.execution_checkpoint;
     if (!allowAgentResume && ['needs_human', 'external_wait'].includes(checkpoint?.closeout_result?.status)) return 'human';
@@ -2500,6 +2620,8 @@ function createLaneAutomationCoordinator({
   }
 
   async function resolveTaskCaseBinding(active, run) {
+    const autoBinding = run?.result?.auto_binding || run?.activity?.auto_binding;
+    if (autoBinding) await patchAutomation(a => { if (a.active_task?.task_id === active.task_id) a.active_task.auto_binding = autoBinding; });
     const binding = mergeCaseBindings(
       persistedCaseBinding(active),
       extractAuthoritativeCaseBindingFromRun(run)
@@ -2708,8 +2830,9 @@ function createLaneAutomationCoordinator({
     }
   }
 
-  async function addRecovery({ type, task, message, actions, freezeScope = "lane", replaceRecoveryIds = [], responsibility = "runtime", cause = null }) {
+  async function addRecovery({ type, task, message, actions, freezeScope = "lane", replaceRecoveryIds = [], responsibility = "runtime", cause = null, requireCurrentExecution = false }) {
     await patchAutomation((automation) => {
+      if (requireCurrentExecution && !sameCompletionExecution(automation.active_task, task)) return;
       const taskId = task?.task_id || task?.id || "unknown";
       const active = automation.active_task;
       const availableActions = recoveryActionsForItem({ task_id: taskId, actions }, active);
@@ -2839,12 +2962,22 @@ function createLaneAutomationCoordinator({
     return "resumed";
   }
 
+  async function guardBriefChange(){
+    const store=await readStore(),active=store.automation.active_task;
+    if(!active)return false;
+    const task=store.automation.snapshot.tasks.find(t=>String(t.id)===String(active.task_id));
+    if(!briefChanged(active,task))return false;
+    await patchAutomation(a=>reconcileActiveTask(a));
+    await stopRuntimeForExternalChange();
+    return true;
+  }
+
   async function stopRuntimeForExternalChange() {
     const store = await readStore();
     const active = store.automation.active_task;
     if (!active) return;
     const recovery = store.automation.recovery_items.find((item) => (
-      item.task_id === active.task_id && ["external_state_change", "task_missing"].includes(item.type)
+      item.task_id === active.task_id && ["external_state_change", "task_missing", "task_content_changed"].includes(item.type)
     ));
     if (!recovery) return;
     let stopError = "";
@@ -3117,6 +3250,13 @@ function reconcileActiveTask(automation) {
       responsibility: "operator",
       actions: ["retry_sync"],
       created_at: new Date().toISOString()
+    });
+    return;
+  }
+  if(briefChanged(active,task)){
+    automation.recovery_items=upsertById(automation.recovery_items,{
+      id:`RECOVERY-content-change-${active.task_id}`,type:'task_content_changed',task_id:active.task_id,project_id:active.project_id,run_id:active.run_id,
+      message:'待办正文版本已变化。原执行结果不能直接用于新目标；请暂停并讨论后明确恢复。',freeze_scope:'global',responsibility:'operator',actions:['retry_sync','accept_server_state'],created_at:new Date().toISOString()
     });
     return;
   }
@@ -3577,7 +3717,10 @@ export function continuationContext(active, task = null) {
   const customerFeedbackRef = active?.customer_feedback_id ? `customer-feedback:${active.customer_feedback_id}` : "";
   return {
     execution_product: "automation", delivery_policy: automationDeliveryPolicy(),
-    task_id: String(active?.task_id || ''), original_task: task?.content || task?.title || active?.task_title || '',
+    ...(active?.decision_feedback_resume ? { decision_feedback_resume: true, decision_feedback_only: active.decision_feedback_only === true } : {}),
+    ...(active?.auto_resume_token ? { auto_resume_token: active.auto_resume_token } : {}),
+    ...(active?.auto_binding ? { auto_binding: active.auto_binding } : {}),
+    task_id: String(active?.task_id || ''), brief_snapshot:active?.brief_snapshot||null, original_task: active?.brief_snapshot?.content ?? task?.content ?? task?.title ?? active?.task_title ?? '',
     // 桥1受控来源：Agent 在 ledger 中记录 Gap.derived_from 时引用，不得当作推理依据。
     ...(customerFeedbackRef ? { customer_feedback_ref: customerFeedbackRef } : {}),
     case_id: binding.status === 'bound' ? binding.case_id : '',

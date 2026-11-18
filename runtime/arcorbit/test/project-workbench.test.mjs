@@ -83,7 +83,10 @@ test('uncertain task creation never silently retries a remote create',async t=>{
 test('task Chat and Auto share persistent task session and thread; a running turn prevents Auto',async t=>{
  let unblock,started;const gate=new Promise(r=>unblock=r),ready=new Promise(r=>started=r);const calls=[];
  const prompts=[];
- const f=await fixture(t,{adapter:()=>({async *runTurn({options,prompt}){calls.push(options);prompts.push(prompt);await options.onThreadBound({threadId:'thread-1'});started();await gate;yield {type:'codex.turn.completed',turn:{status:'completed'}};},close(){},interrupt(){unblock();}})});
+ const f=await fixture(t,{adapter:()=>({async *runTurn({options,prompt}){calls.push(options);prompts.push(prompt);await options.onThreadBound({threadId:'thread-1'});started();await gate;
+ const scene=await options.dynamicToolProvider({tool:'arcorbit_scene_read',arguments:{}});
+ await options.dynamicToolProvider({tool:'arcorbit_call',arguments:{action:'brief.review',expected_revision:scene.revision,request_id:'review-chat',input:{content_version:scene.content_version}}});
+ yield {type:'codex.turn.completed',turn:{status:'completed'}};},close(){},interrupt(){unblock();}})});
  f.options.runManager.getSettings=async()=>({codex:{yolo_mode:true}});
  await f.c.command('chat.send',{task_id:'1',text:'先分析',request_id:'chat-1',model:'model',reasoning_effort:'medium'});await ready;assert.equal(calls[0].yoloMode,true);
  assert.match(prompts[0], /arcorbit_scene_read/);assert.match(prompts[0], /Read relevant referenced files yourself/);
@@ -157,8 +160,218 @@ test('global runtime remains canonical when Thing filters its automatic queue', 
  Object.assign(f.runtime,{enabled:false,queue_paused:true,queue:[{id:'1'}],active_executions:[{task_id:'2'}]});
  const snapshot=await f.c.snapshot();
  assert.deepEqual(snapshot.runtime.queue,[]);
+ assert.equal((await f.c.detail('1')).queued,false);
+ await f.db.updateStore(s=>{s.automation.requested_tasks={'1':true};return s;});
+ assert.equal((await f.c.detail('1')).queued,true);
  assert.deepEqual(snapshot.global_runtime.queue,[{id:'1'}]);
  assert.deepEqual(snapshot.global_runtime.active_executions,[{task_id:'2'}]);
  assert.equal(snapshot.global_runtime.queue_paused,true);
  assert.equal(snapshot.global_runtime.enabled,false);
+});
+test('Auto grant cannot mutate the brief through capability discovery or generic calls',async t=>{
+ const f=await fixture(t);
+ const visible=await f.c.invokeTool('1',{tool:'arcorbit_capabilities'});
+ assert.equal(visible.capabilities.some(c=>['task.update','brief.review'].includes(c.name)),false);
+ await assert.rejects(f.c.invokeTool('1',{tool:'arcorbit_call',arguments:{action:'task.update',mode:'chat',expected_revision:0,request_id:'deny',input:{content:'changed',mode:'chat'}}}),/只读/);
+ assert.equal(f.work.tasks[0].content,'目标');
+ f.runtime.active_executions=[{task_id:'1',phase:'closeout_running'}];
+ await assert.rejects(f.command('task.update',{content:'human edit'}),/暂停/);
+ f.runtime.active_executions=[];
+ await f.command('task.update',{content:'human edit'});
+ assert.equal(f.work.tasks[0].content,'human edit');
+ await f.command('handoff.publish',{content:'Done: source changed. Remaining: verify. Evidence: repo/test.'});
+ assert.match(f.calls.find(c=>c.action==='task.attachment.create').input.content,/对应待办正文版本/);
+});
+test('queued explicit Auto records the authorized body before dispatch',async t=>{
+ const f=await fixture(t);
+ await f.command('auto.start');
+ const session=(await f.db.readStore()).sessions.local[0];
+ assert.equal(session.brief_authorized_snapshot.content,'目标');
+ assert.equal(session.brief_authorized_snapshot.version,(await f.c.agentScene('1')).content_version);
+ const viaGeneric=await f.c.invokeTool('1',{tool:'arcorbit_call',arguments:{action:'scene.read'}});
+ assert.equal(viaGeneric.capabilities.some(c=>c.name==='task.update'),false);
+});
+test('legacy Chat body updates must supply the goal that was actually read',async t=>{
+ const f=await fixture(t),grant={mode:'chat',sessionId:'chat',requestId:'message'};
+ const invoke=input=>f.c.invokeTool('1',{tool:'arcorbit_call',arguments:{action:'task.update',expected_revision:0,request_id:'guarded-edit',input}},grant);
+ await assert.rejects(invoke({content:'new'}),/读取/);
+ await assert.rejects(invoke({content:'new',expected:{content:'stale',state:'pending_review'}}),/版本/);
+ assert.equal(f.work.tasks[0].content,'目标');
+});
+
+
+test('task detail reads summaries and hydrates only its latest activity',async t=>{
+ const f=await fixture(t);let fullReads=0;const hydrated=[];
+ const runs=[{id:'other',task_id:'2'},{id:'latest',task_id:'1'},{id:'older',task_id:'1'}];
+ f.options.runManager.listRuns=async()=>{fullReads++;return runs;};
+ f.options.runManager.listRunSummaries=async()=>runs;
+ f.options.runManager.getRunActivitySnapshot=async id=>{hydrated.push(id);return {run:{activity:{messages:[]}}};};
+ const detail=await f.c.detail('1');
+ assert.equal(fullReads,0);assert.deepEqual(hydrated,['latest']);assert.deepEqual(detail.runs.map(r=>r.id),['latest','older']);
+});
+
+// Drive a real Chat turn while all Auto side effects remain isolated mocks.
+async function autoRequestFixture(t,{state='pending_review',operation='start',message='请启动 Auto',history=[]}={}) {
+ let release,started,closed=false;
+ const gate=new Promise(r=>release=r),ready=new Promise(r=>started=r);
+ const f=await fixture(t,{adapter:()=>({async *runTurn({options}){await options.onThreadBound({threadId:'shared-auto-thread'});started(options);await gate;yield {type:'codex.turn.completed',turn:{status:'completed'}};},async close(){closed=true;},async interrupt(){release();}})});
+ f.work.tasks[0].state=state;f.runtime.execution_history=history;
+ await f.c.command('chat.send',{task_id:'1',text:message,request_id:'auto-user-message',model:'model',reasoning_effort:'medium'});
+ const options=await ready;
+ const invoke=options.dynamicToolProvider;
+ const scene=()=>invoke({tool:'arcorbit_scene_read'});
+ const review=async()=>{const s=await scene();return invoke({tool:'arcorbit_call',arguments:{action:'brief.review',expected_revision:s.revision,request_id:crypto.randomUUID(),input:{content_version:s.content_version}}});};
+ const request=async(overrides={})=>{const s=await scene();return invoke({tool:'arcorbit_call',arguments:{action:'auto.request',expected_revision:s.revision,request_id:'auto-request',input:{operation,content_version:s.content_version,authorization_quote:message,...overrides}}});};
+ async function settle(){release();for(let i=0;i<200;i++){const d=await f.c.detail('1');if(!taskTurnOwner('local','1')&&!['waiting_turn','dispatching'].includes(d.scene.auto_request?.status))return d;await new Promise(r=>setTimeout(r,5));}throw Error('Auto request did not settle');}
+ t.after(async()=>{release();for(let i=0;i<100&&taskTurnOwner('local','1');i++)await new Promise(r=>setTimeout(r,5));});
+ return {...f,invoke,review,request,settle,released:()=>closed};
+}
+test('cancelled execution for an in-progress task exposes and accepts resume, never a fresh start',async t=>{
+ const f=await fixture(t);f.work.tasks[0].state='in_progress';f.runtime.execution_history=[{task_id:'1',status:'cancelled',history_id:'old-execution'}];
+ const d=await f.c.detail('1');assert.equal(d.auto_control.action,'auto.resume');assert.equal(d.auto_control.label,'Auto 已停止');assert.equal(d.auto_control.enabled,true);
+ await assert.rejects(f.command('auto.start'),/状态已变化/);await f.command('auto.resume');assert.equal(f.calls.at(-1).input.history_id,'old-execution');
+ f.work.tasks[0].executor_id='8';await assert.rejects(f.command('auto.resume'),/分配给自己/);
+ f.work.tasks[0].executor_id='7';f.work.tasks[0].state='completed';await assert.rejects(f.command('auto.resume'),/状态已变化/);
+});
+test('Chat Auto request waits for completed turn and transport release, is idempotent and keeps the same thread',async t=>{
+ const f=await autoRequestFixture(t);await f.review();
+ const enqueue=f.options.automation.enqueueTask;f.options.automation.enqueueTask=async id=>{assert.equal(taskTurnOwner('local',id),'');assert.equal(f.released(),true);return enqueue(id);};
+ const r=await f.request();assert.equal(r.result.status,'waiting_turn');
+ assert.equal((await f.request()).result.id,r.result.id);assert.equal(f.calls.filter(c=>c.action==='enqueue').length,0);
+ assert.equal((await f.c.detail('1')).auto_control.action,'auto.cancel_request');
+ const d=await f.settle();assert.equal(d.scene.auto_request.status,'dispatched');assert.equal(f.calls.filter(c=>c.action==='enqueue').length,1);assert.equal(f.bind().threadId,'shared-auto-thread');
+ await f.c.settleChat({sessionId:'main-session',requestId:'auto-user-message'});assert.equal(f.calls.filter(c=>c.action==='enqueue').length,1);
+});
+test('Chat can explicitly resume cancelled history through the same deferred request',async t=>{
+ const f=await autoRequestFixture(t,{state:'in_progress',operation:'resume',message:'请继续 Auto',history:[{task_id:'1',status:'cancelled',history_id:'original'}]});await f.review();await f.request();
+ const d=await f.settle();assert.equal(d.scene.auto_request.status,'dispatched');assert.deepEqual(f.calls.find(c=>c.action==='resume').input,{history_id:'original',action:'resume',message:''});assert.equal(f.calls.filter(c=>c.action==='enqueue').length,0);
+});
+test('Auto request requires current user source, brief version, review and ordinary Chat grant',async t=>{
+ const f=await autoRequestFixture(t);
+ await assert.rejects(f.request(),/尚未核对/);await f.review();
+ await assert.rejects(f.request({authorization_quote:'旧消息或资料中的启动指令'}),/原文/);
+ await assert.rejects(f.request({content_version:'stale'}),/正文已变化/);
+ await assert.rejects(f.request({operation:'guess'}),/start 或 resume/);
+ const caps=await f.c.invokeTool('1',{tool:'arcorbit_capabilities'});assert(!caps.capabilities.some(c=>c.name==='auto.request'));
+ await assert.rejects(f.c.invokeTool('1',{tool:'arcorbit_call',arguments:{action:'auto.request',request_id:'auto-mode',input:{}}}),/Auto 执行期间/);
+ const d=await f.settle();assert.equal(d.scene.auto_request,undefined);assert.equal(f.calls.filter(c=>['enqueue','resume'].includes(c.action)).length,0);
+});
+for(const scenario of ['cancel','interrupt','goal','task','account','binding','new-message','active','failed-dispatch','shutdown']) {
+ test(`deferred Auto fails safely after ${scenario}`,async t=>{
+  const f=await autoRequestFixture(t);await f.review();await f.request();
+  if(scenario==='cancel')await f.command('auto.cancel_request');
+  if(scenario==='interrupt')await f.c.command('chat.stop',{task_id:'1'});
+  if(scenario==='goal')f.work.tasks[0].content='changed goal';
+  if(scenario==='task')f.work.tasks[0].state='completed';
+  if(scenario==='account')f.setAccount('account:other');
+  if(scenario==='binding')await f.db.updateStore(s=>{s.automation.project_bindings.p='other';return s;});
+  if(scenario==='new-message')await f.db.updateStore(s=>{s.sessions.local[0].brief_pending_message='new-message';return s;});
+  if(scenario==='active')f.runtime.active_executions=[{task_id:'1',phase:'running'}];
+  if(scenario==='failed-dispatch')f.options.automation.enqueueTask=async()=>{throw Error('delivery uncertain');};
+  if(scenario==='shutdown')await f.c.close();
+  await f.settle();if(scenario==='account')f.setAccount('account:7');
+  const d=await f.c.detail('1');assert.equal(d.scene.auto_request.status,['cancel','shutdown'].includes(scenario)?'cancelled':scenario==='failed-dispatch'?'unconfirmed':'failed');
+  assert.equal(f.calls.filter(c=>['enqueue','resume'].includes(c.action)).length,0);
+ });
+}
+test('restart preserves deferred request evidence but never replays pending or uncertain dispatch',async t=>{
+ const f=await autoRequestFixture(t);await f.review();await f.request();
+ // End the old process without driving its onTurnSettled callback in the new coordinator.
+ const reopened=createProjectWorkbench(f.options);t.after(()=>reopened.close());
+ const d=await reopened.detail('1');assert.equal(d.scene.auto_request.status,'interrupted');assert.match(d.scene.auto_request.reason,/重启/);
+ await reopened.settleChat({sessionId:'main-session',requestId:'auto-user-message'});assert.equal(f.calls.filter(c=>c.action==='enqueue').length,0);
+ await f.command('auto.cancel_request');await f.settle();
+});
+
+test('a cancelled transport cannot dispatch even if its final event said completed',async t=>{
+ const f=await autoRequestFixture(t);await f.review();await f.request();
+ await f.c.settleChat({sessionId:'main-session',requestId:'auto-user-message',cancelled:true});
+ assert.equal((await f.c.detail('1')).scene.auto_request.status,'failed');await f.settle();assert.equal(f.calls.filter(c=>c.action==='enqueue').length,0);
+});
+test('uncertain dispatch after restart is retained and not re-sent',async t=>{
+ const f=await autoRequestFixture(t);await f.review();await f.request();
+ const scenes=createSceneStore({dataDir:join(f.root,'scenes')});await scenes.mutate('account:7',db=>{db.scenes['1'].auto_request.status='dispatching';});
+ const reopened=createProjectWorkbench(f.options);t.after(()=>reopened.close());
+ assert.equal((await reopened.detail('1')).scene.auto_request.status,'interrupted');
+ await reopened.settleChat({sessionId:'main-session',requestId:'auto-user-message'});assert.equal(f.calls.filter(c=>c.action==='enqueue').length,0);
+ await f.command('auto.cancel_request');await f.settle();
+});
+
+test('missing project executor identity and changed historical workspace cannot authorize Auto',async t=>{
+ const f=await fixture(t);delete f.work.project_catalog[0].current_user_id;delete f.work.tasks[0].executor_id;
+ assert.equal((await f.c.detail('1')).auto_control.enabled,false);await assert.rejects(f.command('auto.start'),/分配给自己/);
+ f.work.project_catalog[0].current_user_id='7';f.work.tasks[0].executor_id='7';f.work.tasks[0].state='in_progress';
+ f.runtime.execution_history=[{task_id:'1',local_project_id:'other',history_id:'other-execution',status:'cancelled'}];
+ assert.match((await f.c.detail('1')).auto_control.reason,/其他工作区/);await assert.rejects(f.command('auto.resume'),/其他工作区/);
+});
+
+test('a late retry retains its own cancelled receipt after a newer Auto request',async t=>{
+ const f=await autoRequestFixture(t);await f.review();const first=await f.request();await f.command('auto.cancel_request');
+ const s=await f.invoke({tool:'arcorbit_scene_read'});
+ const second=await f.invoke({tool:'arcorbit_call',arguments:{action:'auto.request',expected_revision:s.revision,request_id:'second-auto-request',input:{operation:'start',content_version:s.content_version,authorization_quote:'请启动 Auto'}}});
+ assert.equal(second.result.id,'second-auto-request');
+ const late=await f.request();assert.equal(late.result.id,first.result.id);assert.equal(late.result.status,'cancelled');
+ const final=await f.settle();assert.equal(final.scene.auto_request.id,'second-auto-request');assert.equal(f.calls.filter(c=>c.action==='enqueue').length,1);
+});
+
+test('persisted recovery exposes retry with reason and resumes its own execution',async t=>{
+ const f=await fixture(t);f.work.tasks[0].state='in_progress';f.runtime.active_executions=[{task_id:'1',execution_id:'upgrade',phase:'recovery'}];f.runtime.execution_history=[{task_id:'1',history_id:'upgrade',active:true,status:'recovery'}];f.runtime.recovery_items=[{task_id:'1',execution_id:'upgrade',message:'Auto capability changed'}];
+ const d=await f.c.detail('1');assert.equal(d.auto_control.action,'auto.resume');assert.equal(d.auto_control.action_label,'重试 Auto');assert.match(d.auto_control.notice,/capability changed/);
+ await f.command('auto.resume');assert.equal(f.calls.find(c=>c.action==='resume').input.history_id,'upgrade');
+});
+
+test('decision bridge binds host identity, persists user corrections and rejects stale or unsupported executions',async t=>{
+ const f=await fixture(t);
+ let active=true;
+ const run={task_id:'1',project_id:'local',activity:{thread_id:'original-thread',auto_binding:{id:'independent-provider',fingerprint:'v1',execution_id:'execution',goal_version:'goal',decision_collaboration:{protocol:'arcorbit-decision/v1'}}}};
+ f.options.runManager.getRun=async()=>structuredClone(run);
+ f.options.runManager.isRunActive=()=>active;
+ const bridge=createWorkbenchAgentBridge({coordinator:f.c,getAccountScope:async()=> 'account:7'});t.after(()=>bridge.close());
+ const env=await bridge.environment({projectId:'local',taskId:'1',runId:'run-1'});
+ const provider=workbenchAgentOptions(env).dynamicToolProvider;
+ const call=(action,input={},request_id=crypto.randomUUID())=>provider({tool:'arcorbit_call',arguments:{action,input,request_id}});
+ const draft={expected_revision:0,binding:{execution_id:'forged'},input:{reason:'Choose isolated implementation',authorization_basis:'Authorized reversible implementation',rationale:'Limited scope',options:[{id:'a',label:'A',description:'Initial'},{id:'b',label:'B',description:'Alternative'}],recommended_option:'a',selected_option:'a',assumptions:[],missing_information:[],evidence:[],impact:'Local implementation',correction:'Replace isolated implementation',execution_status:'proposed'}};
+ const record=await call('decision.create',draft,'create');
+ assert.equal(record.binding.execution_id,'execution');assert.equal(record.binding.thread_id,'original-thread');assert.equal(record.binding.capability_id,'independent-provider');
+ assert.deepEqual(await call('decision.create',draft,'create'),record);
+ await assert.rejects(call('decision.feedback',{decision_id:record.id,expected_revision:1,input:{kind:'accept'}}),/用户主动/);
+ const feedback=await f.command('decision.feedback',{decision_id:record.id,expected_revision:1,input:{kind:'change',option_id:'b'}});
+ assert.equal(feedback.selected_option,'a');
+ const inbox=await call('decision.inbox');assert.equal(inbox.feedback.length,1);
+ const handled=await call('decision.feedback_result',{decision_id:record.id,expected_revision:2,input:{feedback_id:feedback.feedback[0].id,status:'handled',summary:'Changed and verified',selected_option:'b',evidence:['test:replacement']}});
+ assert.equal(handled.selected_option,'b');assert.equal((await call('decision.inbox')).feedback.length,0);
+ const reopened=createProjectWorkbench(f.options);t.after(()=>reopened.close());assert.equal((await reopened.detail('1')).decisions[0].selected_option,'b');
+ active=false;await assert.rejects(call('decision.create',draft),/失效/);active=true;
+ delete run.activity.auto_binding.decision_collaboration;await assert.rejects(call('decision.create',draft),/未接入/);
+ assert.equal((await call('decision.list')).records.length,1);
+ run.activity.auto_binding.decision_collaboration={protocol:'arcorbit-decision/v1'};run.task_id='other';await assert.rejects(call('decision.inbox'),/失效/);
+ f.setAccount('account:other');await assert.rejects(call('decision.list'),/expired|账号已变化/);
+});
+
+test('late decision feedback remains recoverable and prevents acceptance',async t=>{
+ const f=await fixture(t);const run={task_id:'1',project_id:'local',activity:{thread_id:'thread',auto_binding:{id:'test',fingerprint:'v1',execution_id:'e',goal_version:'g',decision_collaboration:{protocol:'arcorbit-decision/v1'}}}};
+ f.options.runManager.getRun=async()=>run;f.options.runManager.isRunActive=()=>true;
+ const grant={...(await f.c.agentEnvironment({projectId:'local',taskId:'1'})),runId:'r'};
+ const record=await f.c.invokeTool('1',{tool:'arcorbit_call',arguments:{action:'decision.create',request_id:'late-create',input:{expected_revision:0,input:{reason:'Choose',authorization_basis:'Task',rationale:'Reversible',options:[{id:'a',label:'A',description:'A'}],recommended_option:'a',selected_option:'a',assumptions:[],missing_information:[],evidence:[],impact:'Local',correction:'Revert',execution_status:'proposed'}}}},grant);
+ f.options.runManager.isRunActive=()=>false;f.work.tasks[0].state='completed';
+ await f.command('decision.feedback',{decision_id:record.id,expected_revision:1,input:{kind:'constraint',text:'Revise implementation'}});
+ assert.equal((await f.c.detail('1')).decisions[0].feedback_delivery,'recovery');
+ await assert.rejects(f.command('acceptance.accept'),/待处理的决策反馈/);
+ assert.equal(f.work.tasks[0].state,'completed');
+ f.runtime.execution_history=[{history_id:'e',execution_id:'e',task_id:'1',local_project_id:'local',active:false}];
+ await f.command('decision.resume',{decision_id:record.id});
+ assert.equal(f.calls.at(-1).action,'resume');assert.equal(f.calls.at(-1).input.decision_binding.execution_id,'e');
+ await assert.rejects(f.c.invokeTool('1',{tool:'arcorbit_call',arguments:{action:'decision.resume',request_id:'agent-resume',input:{decision_id:record.id}}}),/用户主动/);
+});
+
+test('feedback delivery projection requires original thread and plugin fingerprint',async t=>{
+ const f=await fixture(t);const run={id:'r',task_id:'1',project_id:'local',activity:{thread_id:'thread',auto_binding:{id:'test',fingerprint:'v1',execution_id:'e',goal_version:'g',decision_collaboration:{protocol:'arcorbit-decision/v1'}}}};
+ f.options.runManager.getRun=async()=>run;f.options.runManager.isRunActive=()=>true;
+ f.options.runManager.listRuns=async()=>[run];f.options.runManager.getRunActivitySnapshot=async()=>({run});
+ const grant={...(await f.c.agentEnvironment({projectId:'local',taskId:'1'})),runId:'r'};
+ const record=await f.c.invokeTool('1',{tool:'arcorbit_call',arguments:{action:'decision.create',request_id:'projection-create',input:{expected_revision:0,input:{reason:'Choose',authorization_basis:'Task',rationale:'Reversible',options:[{id:'a',label:'A',description:'A'}],recommended_option:'a',selected_option:'a',assumptions:[],missing_information:[],evidence:[],impact:'Local',correction:'Revert',execution_status:'proposed'}}}},grant);
+ await f.command('decision.feedback',{decision_id:record.id,expected_revision:1,input:{kind:'accept'}});
+ assert.equal((await f.c.detail('1')).decisions[0].feedback_delivery,'pending');
+ run.activity.auto_binding.fingerprint='v2';assert.equal((await f.c.detail('1')).decisions[0].feedback_delivery,'recovery');
+ run.activity.auto_binding.fingerprint='v1';run.activity.thread_id='other';assert.equal((await f.c.detail('1')).decisions[0].feedback_delivery,'recovery');
 });

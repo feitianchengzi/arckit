@@ -1,3 +1,4 @@
+import {briefSnapshot} from '../src/workbench/brief-policy.mjs';
 import { automationDeliveryPolicy } from '../src/automation/delivery-policy.mjs';
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -8,6 +9,7 @@ import {
   buildCaseBindingRecoveryTask,
   buildQueue,
   createAutomationCoordinator,
+  continuationContext,
   extractAuthoritativeCaseBindingFromRun,
   isCanonicalCaseResolved,
   selectTaskCloseoutResult,
@@ -546,6 +548,7 @@ test("closed Case recovery resumes the persisted thread for same-thread closeout
   assert.equal(starts.length, 1);
   assert.equal(starts[0].threadId, "THREAD-PERSISTED");
   assert.equal(starts[0].runtimeContext.closeout_only, true);
+  assert.equal(starts[0].runtimeContext.auto_recovery, undefined);
   assert.equal(starts[0].runtimeContext.case_id, "CASE-20260809-001");
   assert.equal(starts[0].runtimeContext.case_binding.source, 'runtime_ledger');
   assert.equal(starts[0].runtimeContext.original_task, 'finish');
@@ -1015,6 +1018,8 @@ test("retry_start clears stale closeout state and starts a normal Runtime", asyn
   const starts = [];
   const store = recoveryStore({
     phase: "recovery",
+    execution_id: "EXEC-RETRY-UPGRADE",
+    auto_binding: { id: "arckit", fingerprint: "previous-install" },
     case_id: "CASE-20260810-003",
     case_status: "resolved",
     closeout_status: "running"
@@ -1038,6 +1043,8 @@ test("retry_start clears stale closeout state and starts a normal Runtime", asyn
   assert.equal(starts.length, 1);
   assert.equal(starts[0].runtimeContext.task_id, "t");
   assert.equal(starts[0].runtimeContext.case_binding.status, "unbound");
+  assert.equal(starts[0].runtimeContext.auto_recovery.execution_id, "EXEC-RETRY-UPGRADE");
+  assert.equal(starts[0].runtimeContext.auto_recovery.from_fingerprint, "previous-install");
   assert.equal(store.automation.active_task.phase, "running");
   assert.equal(store.automation.active_task.closeout_status, "pending");
   coordinator.dispose();
@@ -1110,7 +1117,7 @@ test("recovery feedback continues the same Agent thread and persists the user me
   assert.equal(starts[0].task, "说明文字可以改写，请从 fresh state 继续。");
   assert.deepEqual(starts[0].runtimeContext, {
     execution_product: 'automation', delivery_policy: automationDeliveryPolicy(),
-    task_id: "t", original_task: "finish", case_id: "",
+    task_id: "t", original_task: "finish", case_id: "", brief_snapshot:starts[0].runtimeContext.brief_snapshot,
     case_binding: { status: "unbound", case_ids: [], observations: [] },
     execution_id: starts[0].runtimeContext.execution_id,
     kind: "recovery_feedback",
@@ -2563,4 +2570,240 @@ test('logout clears explicit work-item Auto requests before another account can 
   const store=multiProjectStore(3);store.automation.enabled=false;store.automation.queue_paused=true;store.automation.requested_tasks={'task-2':'remote-2'};
   const starts=[];const coordinator=createAutomationCoordinator({runManager:fakeRunManager(store,starts),setupReadinessPreflight:async()=>{}});
   try {await coordinator.clearRemoteSession();assert.deepEqual(store.automation.requested_tasks,{});assert.equal(store.automation.enabled,false);await coordinator.maybeStartNext();assert.equal(starts.length,0);}finally{coordinator.dispose();}
+});
+
+test('external body changes interrupt the original execution and preserve its frozen brief',async()=>{
+ const store=recoveryStore({phase:'running',brief_snapshot:briefSnapshot('finish',null)});
+ const controls=[],starts=[];
+ const coordinator=createAutomationCoordinator({runManager:fakeRunManager(store,starts,{isRunActive:()=>true,async controlRun(runId,input){controls.push({runId,input})}})});
+ store.automation.snapshot.tasks[0].content='Different goal';
+ await coordinator.handleTaskProjectionChanged({dispatch:false});
+ assert.ok(controls.some(c=>c.input.type==='interrupt'));
+ assert.equal(store.automation.active_executions.local.brief_snapshot.content,'finish');
+ assert.ok(store.automation.recovery_items.some(r=>r.type==='task_content_changed'));
+ assert.equal(starts.length,0);
+ assert.equal(store.automation.snapshot.tasks[0].state,'in_progress');
+ coordinator.dispose();
+});
+test('explicit resume binds the new brief in the same thread and drops old closeout acceptance',async()=>{
+ const store=recoveryStore({execution_id:'EXEC-BRIEF',phase:'recovery',brief_snapshot:briefSnapshot('finish',null),closeout_status:'completed',closeout_completed_at:'old'});
+ store.automation.snapshot.tasks[0].content='New confirmed goal';
+ const starts=[],coordinator=unconfiguredCoordinator(fakeRunManager(store,starts));
+ try{
+  const snapshot=await coordinator.getSnapshot();
+  const history=snapshot.execution_history.find(h=>h.task_id==='t');
+  await coordinator.manageExecution({history_id:history.history_id,action:'resume'});
+  assert.equal(starts.length,1);
+  assert.equal(starts[0].threadId,'THREAD-PERSISTED');
+  assert.equal(starts[0].runtimeContext.brief_snapshot.content,'New confirmed goal');
+  assert.notEqual(starts[0].runtimeContext.closeout_only,true);
+  assert.equal(store.automation.active_executions.local.closeout_status,'pending');
+  assert.equal(store.automation.active_executions.local.brief_revalidation_required,true);
+ }finally{coordinator.dispose();}
+});
+
+test('cancelled ordinary execution explicitly resumes the persisted thread without creating another task',async()=>{
+ const store=recoveryStore({phase:'cancelled',execution_id:'EXEC-CANCELLED'}),starts=[];
+ store.automation.stopped_executions=[store.automation.active_task];store.automation.active_task=null;
+ const coordinator=unconfiguredCoordinator(fakeRunManager(store,starts));
+ try {
+  const before=await coordinator.getSnapshot();assert.equal(before.active_executions.length,0);
+  assert.equal(before.execution_history.find(h=>h.history_id==='EXEC-CANCELLED').status,'cancelled');
+  await coordinator.manageExecution({history_id:'EXEC-CANCELLED',action:'resume'});
+  assert.equal(starts.length,1);assert.equal(starts[0].threadId,'THREAD-PERSISTED');assert.equal(store.automation.snapshot.tasks.length,1);
+ }finally{coordinator.dispose();}
+});
+
+test('explicit recovery from a persisted failed run supplies scoped capability rebind without replacing thread',async()=>{
+ const store=recoveryStore({phase:'recovery',execution_id:'upgrade-execution',auto_binding:{id:'arckit',fingerprint:'old-install'}}),starts=[];
+ const coordinator=unconfiguredCoordinator(fakeRunManager(store,starts));
+ try{const history=(await coordinator.getSnapshot()).execution_history[0];await coordinator.manageExecution({history_id:history.history_id,action:'resume'});
+ assert.equal(starts[0].threadId,'THREAD-PERSISTED');assert.deepEqual(starts[0].runtimeContext.auto_recovery,{execution_id:'upgrade-execution',from_fingerprint:'old-install',requested_at:starts[0].runtimeContext.auto_recovery.requested_at});assert.ok(starts[0].runtimeContext.auto_resume_token);
+ assert.equal(continuationContext(store.automation.active_task).auto_recovery,undefined);
+ }finally{coordinator.dispose();}
+});
+
+function completionRecoveryFixture(updateTaskState) {
+  const store = recoveryStore({
+    case_id: "CASE-20260810-005", case_status: "resolved",
+    case_binding_source: "runtime_ledger", case_binding_run_id: "RUN-OLD",
+    case_bound_at: "2026-08-10T00:00:00Z", closeout_status: "completed"
+  });
+  store.automation.snapshot.source_status = "healthy";
+  store.automation.recovery_items.push({
+    id: "completion-retry", type: "completion_writeback_failed", task_id: "t",
+    project_id: "p", run_id: "RUN-OLD", actions: ["retry_complete"]
+  });
+  const coordinator = createAutomationCoordinator({
+    runManager: fakeRunManager(store, []),
+    workSync: { attachLocalProjection(value) { return value; }, async reconcile() {}, updateTaskState }
+  });
+  return { store, coordinator, retry: () => coordinator.resolveRecovery({ recoveryId: "completion-retry", action: "retry_complete" }) };
+}
+
+test("completion write tolerates reentrant projection reconciliation without a second write or deadlock", async () => {
+  let writes = 0;
+  const fixture = completionRecoveryFixture(async () => {
+    writes++;
+    fixture.store.automation.snapshot.tasks[0].state = "completed";
+    await fixture.coordinator.handleTaskProjectionChanged({ dispatch: false });
+    return fixture.store.automation.snapshot.tasks[0];
+  });
+  try {
+    await fixture.retry();
+    assert.equal(writes, 1);
+    assert.equal(fixture.store.automation.recent_completions.length, 1);
+    assert.equal(fixture.store.automation.recovery_items.length, 0);
+    assert.equal((await fixture.coordinator.getSnapshot()).active_task, null);
+  } finally { fixture.coordinator.dispose(); }
+});
+
+test("already completed trusted task closes local execution without repeating the remote write", async () => {
+  const fixture = completionRecoveryFixture(async () => { assert.fail("must not write completed task again"); });
+  fixture.store.automation.snapshot.tasks[0].state = "completed";
+  try {
+    await fixture.retry();
+    assert.equal(fixture.store.automation.recent_completions.length, 1);
+    assert.equal(fixture.store.automation.recovery_items.length, 0);
+  } finally { fixture.coordinator.dispose(); }
+});
+
+test("late completion failure cannot attach recovery to a replacement execution", async () => {
+  const fixture = completionRecoveryFixture(async () => {
+    for (const active of Object.values(fixture.store.automation.active_executions)) {
+      active.task_id = "replacement";
+      active.run_id = "RUN-NEW";
+      active.phase = "running";
+    }
+    fixture.store.automation.active_task = null;
+    fixture.store.automation.recovery_items = [];
+    throw new Error("late write failure");
+  });
+  try {
+    await fixture.retry();
+    assert.equal(fixture.store.automation.recovery_items.length, 0);
+    const active = Object.values(fixture.store.automation.active_executions)[0];
+    assert.equal(active.task_id, "replacement");
+    assert.equal(active.phase, "running");
+  } finally { fixture.coordinator.dispose(); }
+});
+
+test("sync removes only orphaned completion failures matching the successful run", async () => {
+  const fixture = completionRecoveryFixture(async () => { assert.fail("must not write"); });
+  fixture.store.automation.active_task = null;
+  fixture.store.automation.snapshot.tasks[0].state = "completed";
+  fixture.store.automation.recovery_items[0].workspace_key = "local";
+  fixture.store.automation.recent_completions.push({ task_id: "t", project_id: "p", run_id: "RUN-OLD", local_project_id: "local" });
+  fixture.store.automation.recovery_items.push({ id: "other-run", workspace_key: "local", type: "completion_writeback_failed", task_id: "t", project_id: "p", run_id: "RUN-OTHER", actions: [] });
+  try {
+    await fixture.coordinator.sync({ dispatch: false });
+    assert.deepEqual(fixture.store.automation.recovery_items.map(item => item.id), ["other-run"]);
+  } finally { fixture.coordinator.dispose(); }
+});
+
+test("late completion success cannot clear a replacement execution", async () => {
+  const fixture = completionRecoveryFixture(async () => {
+    for (const active of Object.values(fixture.store.automation.active_executions)) {
+      active.task_id = "replacement";
+      active.run_id = "RUN-NEW";
+      active.phase = "running";
+    }
+    fixture.store.automation.active_task = null;
+    fixture.store.automation.recovery_items = [];
+    return { id: "t", project_id: "p", state: "completed" };
+  });
+  try {
+    await fixture.retry();
+    const active = Object.values(fixture.store.automation.active_executions)[0];
+    assert.equal(active.task_id, "replacement");
+    assert.equal(active.phase, "running");
+    assert.equal(fixture.store.automation.recent_completions.length, 0);
+    assert.equal(fixture.store.automation.recovery_items.length, 0);
+  } finally { fixture.coordinator.dispose(); }
+});
+
+
+test('explicit closeout retry authorizes capability recovery on the existing execution and thread', async () => {
+  const starts = [];
+  const store = recoveryStore({
+    execution_id: 'EXEC-CLOSEOUT-UPGRADE', auto_binding: { id: 'arckit', fingerprint: 'old-install' },
+    case_id: 'CASE-20260809-001', case_status: 'resolved', case_binding_source: 'runtime_ledger',
+    case_binding_run_id: 'RUN-OLD', case_bound_at: '2026-08-09T00:00:00Z', closeout_status: 'failed'
+  });
+  store.automation.recovery_items.push({ id: 'closeout-upgrade', type: 'closeout_failed', task_id: 't',
+    project_id: 'p', run_id: 'RUN-OLD', actions: ['retry_closeout'] });
+  const authorized = [];
+  const coordinator = unconfiguredCoordinator(fakeRunManager(store, starts, {
+    async authorizeRunRecovery(id) { authorized.push(id); }
+  }));
+  try {
+    await coordinator.resolveRecovery({ recoveryId: 'closeout-upgrade', action: 'retry_closeout' });
+    assert.deepEqual(authorized, ['RUN-OLD']);
+    assert.equal(starts.length, 1);
+    assert.equal(starts[0].threadId, 'THREAD-PERSISTED');
+    assert.equal(starts[0].runtimeContext.closeout_only, true);
+    assert.equal(starts[0].runtimeContext.auto_recovery.execution_id, 'EXEC-CLOSEOUT-UPGRADE');
+    assert.equal(starts[0].runtimeContext.auto_recovery.from_fingerprint, 'old-install');
+    assert.ok(starts[0].runtimeContext.auto_recovery.requested_at);
+    assert.equal(continuationContext(store.automation.active_task).auto_recovery, undefined);
+  } finally { coordinator.dispose(); }
+});
+
+test('completed decision execution resumes only matching original identity and keeps completed task state',async()=>{
+ const auto_binding={id:'independent',fingerprint:'v1',goal_version:'goal',execution_id:'EXEC-DECISION',decision_collaboration:{protocol:'arcorbit-decision/v1'}};
+ const store=recoveryStore({phase:'completed',execution_id:'EXEC-DECISION',auto_binding,brief_snapshot:briefSnapshot('finish',null),closeout_status:'completed'}),starts=[];
+ store.automation.snapshot.tasks[0].state='completed';store.automation.stopped_executions=[store.automation.active_task];store.automation.active_task=null;
+ const manager=fakeRunManager(store,starts);const coordinator=unconfiguredCoordinator(manager);
+ const binding={task_id:'t',project_id:'p',execution_id:'EXEC-DECISION',thread_id:'THREAD-PERSISTED',capability_id:'independent',capability_fingerprint:'v1',goal_version:'goal'};
+ try{
+  await assert.rejects(coordinator.manageExecution({history_id:'EXEC-DECISION',action:'resume'}),/进行中或已阻塞/);
+  await assert.rejects(coordinator.manageExecution({history_id:'EXEC-DECISION',action:'resume',decision_binding:{...binding,thread_id:'other'}}),/原决策执行/);
+  await coordinator.manageExecution({history_id:'EXEC-DECISION',action:'resume',decision_binding:binding});
+  assert.equal(starts.length,1);assert.equal(starts[0].threadId,'THREAD-PERSISTED');assert.equal(starts[0].runtimeContext.execution_id,'EXEC-DECISION');assert.notEqual(starts[0].runtimeContext.closeout_only,true);assert.equal(store.automation.snapshot.tasks[0].state,'completed');
+  assert.equal(starts[0].runtimeContext.decision_feedback_resume,true);assert.equal(starts[0].runtimeContext.decision_feedback_only,true);assert.equal(store.automation.active_task.closeout_status,'pending');
+  await manager.emitEvent({type:'run.finished',runId:'RUN-CLOSEOUT',status:'completed',result:{stop_reason:'completed',validation:{valid:true},auto_status:{valid:true,disposition:'completed'},auto_binding,thread_id:'THREAD-PERSISTED'}});
+  assert.equal(starts.length,1);assert.equal(store.automation.active_task,null);assert.equal(store.automation.stopped_executions[0].phase,'completed');assert.equal(store.automation.stopped_executions[0].closeout_commit_hash,'');assert.equal(store.automation.snapshot.tasks[0].state,'completed');
+ }finally{coordinator.dispose();}
+});
+
+test('successful collaboration completion retains the original recoverable execution',async()=>{
+ const f=completionRecoveryFixture(async()=>{f.store.automation.snapshot.tasks[0].state='completed';return f.store.automation.snapshot.tasks[0];});
+ f.store.automation.active_task.execution_id='EXEC-SAVED';f.store.automation.active_task.auto_binding={id:'independent',fingerprint:'v1',goal_version:'g',decision_collaboration:{protocol:'arcorbit-decision/v1'}};
+ try{await f.retry();const history=(await f.coordinator.getSnapshot()).execution_history.find(h=>h.history_id==='EXEC-SAVED');assert.ok(history);assert.equal(history.status,'completed');assert.equal(history.thread_id,'THREAD-PERSISTED');assert.equal(history.auto_binding.fingerprint,'v1');assert.equal(history.active,false);}finally{f.coordinator.dispose();}
+});
+
+ test('unfinished decision resume retains ordinary task completion instead of archiving correction only',async()=>{
+ const auto_binding={id:'independent',fingerprint:'v1',goal_version:'goal',execution_id:'EXEC-UNFINISHED',decision_collaboration:{protocol:'arcorbit-decision/v1'}};
+ const store=recoveryStore({phase:'waiting_user',execution_id:'EXEC-UNFINISHED',auto_binding,brief_snapshot:briefSnapshot('finish',null)}),starts=[];
+ store.automation.stopped_executions=[store.automation.active_task];store.automation.active_task=null;
+ const manager=fakeRunManager(store,starts),coordinator=unconfiguredCoordinator(manager);
+ const binding={task_id:'t',project_id:'p',execution_id:'EXEC-UNFINISHED',thread_id:'THREAD-PERSISTED',capability_id:'independent',capability_fingerprint:'v1',goal_version:'goal'};
+ try{
+ await coordinator.manageExecution({history_id:'EXEC-UNFINISHED',action:'resume',decision_binding:binding});
+ assert.equal(starts[0].runtimeContext.decision_feedback_resume,true);assert.equal(starts[0].runtimeContext.decision_feedback_only,false);
+ await manager.emitEvent({type:'run.finished',runId:'RUN-CLOSEOUT',status:'completed',result:{stop_reason:'completed',validation:{valid:true},auto_status:{valid:true,disposition:'completed'},auto_binding,thread_id:'THREAD-PERSISTED',closeout_result:closeoutResult(),ledger_write_result:{written:true,case_transition_result:{case_id:'CASE-20260809-001',case_resolution:{status:'resolved'}}}}});
+ assert.ok(store.automation.active_task);assert.equal(store.automation.active_task.closeout_status,'completed');assert.equal(store.automation.stopped_executions.length,0);
+ }finally{coordinator.dispose();}
+ });
+
+ test('resolved acceptance feedback decisions recover only their original identity',async()=>{
+ const store=stoppedFeedbackStore(),starts=[],target=store.automation.stopped_executions[0];
+ target.auto_binding={id:'independent',fingerprint:'v1',goal_version:'goal',execution_id:target.execution_id,decision_collaboration:{protocol:'arcorbit-decision/v1'}};target.brief_snapshot=briefSnapshot('finish',null);
+ store.automation.acceptance_feedback_items[0].status='resolved';
+ const manager=fakeRunManager(store,starts),coordinator=unconfiguredCoordinator(manager);
+ const binding={task_id:'t',project_id:'p',execution_id:target.execution_id,thread_id:'THREAD-PERSISTED',capability_id:'independent',capability_fingerprint:'v1',goal_version:'goal'};
+ try{
+ await assert.rejects(coordinator.manageExecution({history_id:'AF-ORIGINAL',action:'resume'}),/已解决/);
+ await coordinator.manageExecution({history_id:'AF-ORIGINAL',action:'resume',decision_binding:binding});
+ assert.equal(starts[0].runtimeContext.decision_feedback_only,true);assert.equal(starts[0].threadId,'THREAD-PERSISTED');
+ await manager.emitEvent({type:'run.finished',runId:'RUN-CLOSEOUT',status:'completed',result:{stop_reason:'completed',validation:{valid:true},auto_status:{valid:true,disposition:'completed'},auto_binding:target.auto_binding,thread_id:'THREAD-PERSISTED'}});
+ assert.equal(store.automation.active_task,null);assert.equal(store.automation.acceptance_feedback_items[0].status,'resolved');assert.equal(store.automation.stopped_executions[0].execution_id,target.execution_id);
+ }finally{coordinator.dispose();}
+ });
+test('successful acceptance feedback retains decision execution identity',async()=>{
+ const store=stoppedFeedbackStore(),target=store.automation.stopped_executions[0],starts=[];
+ target.phase='running';target.auto_binding={id:'independent',fingerprint:'v1',goal_version:'goal',execution_id:target.execution_id,decision_collaboration:{protocol:'arcorbit-decision/v1'}};
+ store.automation.active_task=target;store.automation.stopped_executions=[];store.automation.acceptance_feedback_items[0].status='running';store.automation.acceptance_feedback_items[0].evidence=[];
+ const manager=fakeRunManager(store,starts),coordinator=unconfiguredCoordinator(manager);
+ try{await manager.emitEvent({type:'run.finished',runId:'RUN-OLD',status:'completed',result:{stop_reason:'completed',validation:{valid:true},auto_status:{valid:true,disposition:'completed'},auto_binding:target.auto_binding,closeout_result:closeoutResult(),ledger_write_result:{written:true,case_transition_result:{case_id:'CASE-20260809-001',case_resolution:{status:'resolved'}}}}});assert.equal(store.automation.active_task,null);assert.equal(store.automation.stopped_executions[0].execution_id,'EXEC-ORIGINAL');assert.equal(store.automation.acceptance_feedback_items[0].status,'resolved');}finally{coordinator.dispose();}
 });

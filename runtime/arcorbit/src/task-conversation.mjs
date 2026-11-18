@@ -1,3 +1,4 @@
+import { resumableExecution } from './workbench/auto-control.mjs';
 import { buildExecutionHistory } from './automation/execution-history.mjs';
 import { findSessionById } from './desktop/desktop-store.mjs';
 
@@ -14,7 +15,7 @@ export function createTaskConversation({ runManager, automation, validateInput =
         if (!s.task_id) continue;
         const run = runManager.taskConversationRun(s);
         const previous = history.find(e => String(e.task_id) === s.task_id && e.local_project_id === s.project_id && !e.archived_at);
-        s.execution = run ? { mode: 'automation', run_id: run.id, status: 'running' } : previous && !['resolved','cancelled'].includes(previous.status) ? {mode:'discussion',status:previous.status,resumable:true} : null;
+        s.execution = run ? { mode: 'automation', run_id: run.id, status: 'running' } : resumableExecution(previous) ? {mode:'discussion',status:previous.status,resumable:true} : null;
         if (run) { s.status = 'running'; s.error = ''; }
       }
       const session = findSessionById(store, snapshot.selected_session_id)?.session;
@@ -37,6 +38,7 @@ export function createTaskConversation({ runManager, automation, validateInput =
       await runManager.controlRun(run.id, { type: 'steer', request_id: input.client_request_id, message: input.text, prompt, native_context: input.native_context });
       await runManager.updateDesktopChatMetadata(store => {
         const s = findSessionById(store, session.id)?.session;
+        if (s) { s.chat_has_messages=true; s.last_message_at=new Date().toISOString(); }
         if (s && !input.preserve_draft) { s.draft = ''; s.native_context = {capability:null, refs:[]}; }
         return store;
       });

@@ -1,3 +1,6 @@
+import {createDecisionStore} from '../auto/decision-store.mjs';
+import {autoControl,pendingAutoRequest} from './auto-control.mjs';
+import {briefReadiness,briefSnapshot,briefVersion,AUTO_BRIEF_INSTRUCTIONS} from './brief-policy.mjs';
 import { workbenchAgentOptions } from './agent-bridge.mjs';
 import { workbenchTools } from './protocol.mjs';
 import { randomUUID, createHash } from 'node:crypto';
@@ -19,26 +22,40 @@ function projectExecutorId(work, projectId) {
   if (!Number.isSafeInteger(Number(id)) || Number(id) <= 0) throw new Error('无法确认当前用户在所选项目中的执行人身份，请刷新项目后重试。');
   return id;
 }
+function assignedToCurrentUser(ctx) {
+  try {return String(ctx.task.executor_id)===projectExecutorId(ctx.work,ctx.task.project_id);} catch {return false;}
+}
 const capabilities = [
+  ['decision.list','读取当前待办决策记录',{}],
+  ['decision.inbox','读取当前执行待处理反馈',{}],
+  ['decision.create','执行动作前记录暂定决策',{expected_revision:'0',input:{reason:'string',authorization_basis:'string',rationale:'string',options:'{id,label,description}[]',recommended_option:'option id',selected_option:'option id | null',assumptions:'string[]',missing_information:'string[]',evidence:'string[]',impact:'string',correction:'string',execution_status:'proposed | waiting'}}],
+  ['decision.execution','记录实际执行结果',{decision_id:'string',expected_revision:'integer',input:'status, summary, evidence'}],
+  ['decision.feedback_result','记录反馈处理及验证结果',{decision_id:'string',expected_revision:'integer',input:'feedback_id, status, summary, evidence, selected_option?'}],
   ['scene.read', '读取事情、上下文及版本', {}],
+  ['auto.request','仅在用户明确要求启动或继续当前待办 Auto 时调用；绑定本条用户消息，待本回合成功结束并释放执行权后再校验交接。普通执行要求不等于 Auto 授权。',{operation:'start | resume',content_version:'string',authorization_quote:'本条用户明确授权 Auto 的原文'}],
+  ['brief.review','普通 Chat 核对本轮讨论与当前正文版本',{content_version:'string'}],
   ['report', '提交 Agent 当前工作、进展、剩余问题与成果声明', { current:'string', advances:'string[]', remaining:'string[]', next:'string', plan:'string[]', artifacts:'{path, summary, version}[]' }],
   ['agreement.propose','提出待采纳的约定',{text:'string'}], ['criteria.propose','提出待采纳的完成标准',{text:'string'}],
   ['material.add','添加共享文本或链接资料',{type:'text | url',content:'string'}],
   ['comment.add','发表共享事情留言',{content:'string'}],
-  ['task.update','更新当前事情正文或优先级',{content:'string?',priority:'integer?'}],
+  ['task.update','更新当前事情正文或优先级',{content:'string?',priority:'integer?',expected:'{content,state,priority}',reason:'string?'}],
+  ['handoff.publish','将交接说明保存为共享工作记录（Agent 声明，不是验收）',{content:'string'}],
   ['task.subtask.create','在当前事情下创建待评审子事情',{content:'string'}]
 ].map(([name,description,input]) => ({name,description,input,scope:'current_task',owner: name.startsWith('task.') || name.startsWith('material') || name.startsWith('comment') ? 'workshop' : 'workbench_scene'}));
 
 export function createProjectWorkbench({ dataDir, runManager, workSync, platform, automation, getAccountScope,
   getCodexExecutable, setupReadinessPreflight, getAgentEnvironment = async () => ({}), revokeAgentEnvironment = () => {}, softwareCapabilities = () => [], callSoftware = async () => { throw new Error("软件能力不可用。"); }, resolveSceneSkills = async () => null, createAdapter, chatCoordinator = null, now = () => new Date().toISOString() }) {
   const scenes = createSceneStore({ dataDir, now });
+  const decisions = createDecisionStore({storage:scenes, now});
   const emitter = new EventEmitter();
   const turnLeases = new Map();
+  const instanceId=randomUUID();
+  const deferredTurns=new Map();
   const commandQueues = new Map();
   const changed = () => emitter.emit('event', { type:'workbench.changed' });
   const chat = chatCoordinator || createChatCoordinator({ runManager, getCodexExecutable, setupReadinessPreflight, createAdapter,
     sessionKind:'automation-task', getTurnContext: turnContext,
-    onTurnSettled: async ({sessionId}) => { revokeAgentEnvironment(`chat:${sessionId}`); turnLeases.get(sessionId)?.(); turnLeases.delete(sessionId); changed(); await automation.maybeStartNext?.(); }
+    onTurnSettled: settleChat
   });
   chat.onEvent(event => emitter.emit('event', { ...event, type: `workbench.${event.type}` }));
   async function authority() {
@@ -80,20 +97,26 @@ export function createProjectWorkbench({ dataDir, runManager, workSync, platform
     const otherAccount=boundSession?.workbench_account_scope && boundSession.workbench_account_scope!==ctx.scope;
     const session=otherAccount?null:boundSession;
     const discussion = session ? await chat.getSnapshot({session_id:session.id}) : {messages:[],sessions:[]};
-    const runs = local && !otherAccount ? (await runManager.listRuns({projectId:local.id})).filter(r=>String(r.task_id)===String(task.id)) : [];
+    const runs = local && !otherAccount ? (await (runManager.listRunSummaries || runManager.listRuns).call(runManager,{projectId:local.id})).filter(r=>String(r.task_id)===String(task.id)) : [];
     const latestRun = runs[0] || null;
     // Hydrate only the selected task's latest activity, never all historical transcripts.
     const activity = latestRun ? (await runManager.getRunActivitySnapshot(latestRun.id))?.run?.activity : null;
     let attachments = [], attachmentError = '';
     try { attachments = await platform.executeAction('task.attachments.list',{task_id:task.id}); }
     catch(error) { attachmentError=error.message; }
-    const effectiveScene = structuredClone(scene);
+    await recoverAutoRequest(ctx);
+    const effectiveScene = structuredClone(ctx.scene);
     if (effectiveScene.goal_version && effectiveScene.goal_version !== goalVersion(task.content)) effectiveScene.criteria = effectiveScene.criteria.map(c=>({...c,checked:false}));
     const results = activity?.agent_loop_result || null;
-    return { task, scene:effectiveScene, local_project:local ? {id:local.id,name:local.name} : null,
+    const queued=Boolean(store.automation.enabled || store.automation.requested_tasks?.[task.id]) && list(runtime.queue).some(item=>String(item.id)===String(task.id)&&item.eligible!==false);
+    const control=autoControl({task,executions,history,recovery:list(runtime.recovery_items).filter(r=>String(r.task_id)===String(task.id)),queued,request:effectiveScene.auto_request,discussion:Boolean(local&&taskTurnOwner(local.id,task.id)),local:Boolean(local),assigned:assignedToCurrentUser(ctx),workspaceId:local?.id,unavailable:otherAccount?'本机主会话属于另一个账号。':'',brief:briefReadiness(session,task.content)});
+    const decisionRecords=await decisions.list(ctx.scope,task.project_id,task.id);
+    const activeBinding=activity?.auto_binding;
+    const decisionProjection=decisionRecords.map(record=>({...record,feedback_delivery:record.feedback.some(f=>f.status!=='handled') ? (latestRun && runManager.isRunActive?.(latestRun.id) && ['execution_id','goal_version'].every(k=>record.binding[k]===activeBinding?.[k]) && record.binding.capability_id===activeBinding?.id && record.binding.capability_fingerprint===activeBinding?.fingerprint && record.binding.thread_id===activity?.thread_id ? 'pending' : 'recovery') : 'idle'}));
+    return { task, decisions:decisionProjection, auto_control:control, scene:effectiveScene, local_project:local ? {id:local.id,name:local.name} : null,
       session:discussion.sessions.find(s=>s.id===session?.id) || null, thread_bound:Boolean(session?.thread_id || latestRun?.thread_id),
       messages:discussion.messages, runs:runs.map(r=>({id:r.id,status:r.status,started_at:r.started_at,finished_at:r.finished_at,run_summary:r.run_summary})),
-      activity, result:results, executions, history, attachments:list(attachments), attachment_error:attachmentError,
+      brief:briefReadiness(session,task.content), brief_snapshot:scene.brief_snapshot||null, activity, result:results, executions, history, queued, attachments:list(attachments), attachment_error:attachmentError,
       feedback:list(store.automation.acceptance_feedback_items).filter(i=>String(i.source_task_id)===String(task.id)),
       recovery:list(runtime.recovery_items).filter(i=>String(i.task_id)===String(task.id)),
       attention:list(runtime.attention_items).filter(i=>String(i.task_id)===String(task.id)),
@@ -101,6 +124,87 @@ export function createProjectWorkbench({ dataDir, runManager, workSync, platform
       current_turn_owner:local ? taskTurnOwner(local.id,task.id) : '',
       children:ctx.work.tasks.filter(t=>String(t.father_id)===String(task.id)),
       user:ctx.work.user, members:(ctx.work.project_catalog || []).find(p=>String(p.id)===String(task.project_id))?.raw?.members || [] };
+  }
+  async function recoverAutoRequest(ctx) {
+    const request=ctx.scene.auto_request;
+    if(!pendingAutoRequest(request)||request.instance_id===instanceId)return;
+    await scenes.mutate(ctx.scope,db=>{
+      const scene=db.scenes[ctx.task.id];
+      if(scene?.auto_request?.id!==request.id||!pendingAutoRequest(scene.auto_request))return;
+      scene.auto_request.status='interrupted';scene.auto_request.reason='应用已重启，启动交接未确认；请核对当前状态后重新请求。';scene.auto_request.updated_at=now();scene.revision++;
+      ctx.scene=structuredClone(scene);
+    });
+  }
+  async function controlFor(ctx,runtime,session,ignoreRequest=false) {
+    session ||= ctx.local ? (await runManager.listSessions(ctx.local.id)).find(s=>String(s.task_id)===String(ctx.task.id)) : null;
+    return autoControl({task:ctx.task,recovery:list(runtime.recovery_items).filter(r=>String(r.task_id)===String(ctx.task.id)),
+      executions:list(runtime.active_executions).filter(e=>String(e.task_id)===String(ctx.task.id)),
+      history:list(runtime.execution_history).filter(e=>String(e.task_id||e.source_task_id)===String(ctx.task.id)),
+      queued:Boolean(ctx.store.automation.enabled||ctx.store.automation.requested_tasks?.[ctx.task.id])&&list(runtime.queue).some(t=>String(t.id)===String(ctx.task.id)&&t.eligible!==false),
+      request:ignoreRequest?null:ctx.scene.auto_request,local:Boolean(ctx.local),assigned:assignedToCurrentUser(ctx),workspaceId:ctx.local?.id,
+      unavailable:session?.workbench_account_scope&&session.workbench_account_scope!==ctx.scope?'本机主会话属于另一个账号。':'',brief:briefReadiness(session,ctx.task.content)});
+  }
+  async function assertAutoControl(ctx,runtime,action,ignoreRequest=false) {
+    const control=await controlFor(ctx,runtime,null,ignoreRequest);
+    if(control.action!==action||!control.enabled)throw Error(control.reason||'当前执行状态已变化，请刷新后重试。');
+    if(taskTurnOwner(ctx.local?.id,ctx.task.id))throw Error('请等待当前讨论结束。');
+    return control;
+  }
+  async function performAuto(ctx,scene,action,payload={},ignoreRequest=false) {
+    const latest=await taskContext(ctx.task.id);
+    if(latest.scope!==ctx.scope||latest.local?.id!==ctx.local?.id||latest.local?.path!==ctx.local?.path||briefVersion(latest.task.content)!==briefVersion(ctx.task.content)||latest.task.state!==ctx.task.state)throw Error('账号、工作区或目标已变化，请刷新后重新请求 Auto。');
+    const runtime=await automation.getSnapshot({});
+    const control=await assertAutoControl(latest,runtime,action,ignoreRequest);
+    const session=await ensureSession(ctx,false),readiness=briefReadiness(session,ctx.task.content);
+    if(!readiness.ready)throw Error(readiness.reason);
+    scene.brief_snapshot=briefSnapshot(ctx.task.content,session);
+    if(action==='auto.start') {
+      await runManager.updateDesktopStore(store=>{const bound=(store.sessions[ctx.local.id]||[]).find(s=>s.id===session.id);if(bound)bound.brief_authorized_snapshot=scene.brief_snapshot;return store;});
+      await automation.updateTaskState({taskId:ctx.task.id,state:'pending',expectedState:ctx.task.state});
+      await automation.enqueueTask(ctx.task.id);
+    } else {
+      await automation.manageExecution({history_id:control.history_id,action:'resume',message:payload.message||''});
+    }
+    scene.pause_requested=false;
+  }
+  async function settleChat(input) {
+    const sessionId=typeof input==='string'?input:input.sessionId;
+    const turn=deferredTurns.get(sessionId);
+    if(turn&&input.requestId&&input.requestId!==turn.requestId)return;
+    revokeAgentEnvironment(`chat:${sessionId}`);turnLeases.get(sessionId)?.();turnLeases.delete(sessionId);
+    if(turn && (!input.requestId||input.requestId===turn.requestId)) {
+      deferredTurns.delete(sessionId);
+      const key=`${turn.scope}:${turn.taskId}`;
+      const operation=(commandQueues.get(key)||Promise.resolve()).then(()=>dispatchAutoRequest(turn,sessionId,Boolean(input.cancelled)));
+      commandQueues.set(key,operation.catch(()=>{}));
+      await operation;
+    }
+    changed();await automation.maybeStartNext?.();
+  }
+  async function dispatchAutoRequest(turn,sessionId,cancelled) {
+    const stored=(await scenes.read(turn.scope)).scenes[turn.taskId];
+    const request=stored?.auto_request;
+    if(request?.status!=='waiting_turn'||request.message_id!==turn.requestId||request.instance_id!==instanceId)return;
+    const finish=async(status,reason,patch={})=>scenes.mutate(turn.scope,db=>{
+      const scene=db.scenes[turn.taskId];if(scene.auto_request?.id!==request.id)return;
+      Object.assign(scene,patch);Object.assign(scene.auto_request,{status,reason,updated_at:now()});scene.revision++;
+      scene.events.push({id:randomUUID(),action:'auto.request.'+status,actor:'runtime',at:now(),request_id:request.id,summary:reason||status});
+    });
+    let dispatchAttempted=false;
+    try {
+      if(cancelled)throw Error('讨论回合被中断或应用正在关闭，未交接 Auto。');
+      const ctx=await taskContext(turn.taskId);
+      if(ctx.scope!==turn.scope||ctx.local?.id!==request.project_id||ctx.local?.path!==request.workspace)throw Error('账号或工作区已变化，未交接 Auto。');
+      const session=(await runManager.listSessions(ctx.local.id)).find(s=>s.id===sessionId);
+      if(session?.status!=='completed'||session.brief_pending_message!==turn.requestId)throw Error('授权的讨论回合未成功结束或已有新消息，未交接 Auto。');
+      if(briefVersion(ctx.task.content)!==request.content_version||ctx.task.state!==request.task_state)throw Error('目标或任务状态已变化，请重新请求 Auto。');
+      const control=await assertAutoControl(ctx,await automation.getSnapshot({}),`auto.${request.operation}`,true);
+      if(request.operation==='resume'&&control.history_id!==request.history_id)throw Error('可恢复执行已变化，请重新请求 Auto。');
+      await finish('dispatching',''); // Durable before any external effect; never replay an uncertain dispatch.
+      dispatchAttempted=true;
+      await performAuto(ctx,ctx.scene,`auto.${request.operation}`,{},true);
+      await finish('dispatched','已交给 Auto 调度；是否正在运行以当前执行状态为准。',{brief_snapshot:ctx.scene.brief_snapshot,pause_requested:false});
+    } catch(error) {await finish(dispatchAttempted?'unconfirmed':'failed',dispatchAttempted?'Auto 交接结果未确认，请核对执行状态后再操作：'+error.message:error.message);}
   }
   async function ensureSession(ctx, persist = true) {
     if (!ctx.local) throw new Error('请先为该项目绑定本地工作区。');
@@ -111,31 +215,39 @@ export function createProjectWorkbench({ dataDir, runManager, workSync, platform
     if (persist) await scenes.mutate(ctx.scope,db=>{ const s=db.scenes[ctx.task.id] ||= emptyScene(ctx.task.id); s.session_id=session.id; });
     return session;
   }
-  async function turnContext({project,sessionId,text:message}) {
+  async function turnContext({project,sessionId,text:message,requestId}) {
     const session=(await runManager.listSessions(project.id)).find(s=>s.id===sessionId);
     const ctx=await taskContext(session.task_id);
     const binding=await runManager.getTaskThreadBinding(project.id,session.task_id);
-    const agentEnvironment=await getAgentEnvironment({projectId:project.id,taskId:session.task_id,runId:`chat:${sessionId}`});
+    const agentEnvironment=await getAgentEnvironment({projectId:project.id,taskId:session.task_id,runId:`chat:${sessionId}`,mode:'chat',sessionId,requestId});
     const bridgeOptions=workbenchAgentOptions(agentEnvironment);
-    return { prompt:`${message}\n\nArcOrbit discussion context: use arcorbit_scene_read to read the current work item, scene and shared references. Read relevant referenced files yourself; inclusion is not evidence that a file has been read. Reports are Agent claims, not silently accepted facts. Scene state is not the Project/Case Ledger. Use arcorbit_scene_update for scene progress, not Ledger transitions or Case closure. For a Ledger workflow, follow its skill and trusted entrypoints. Discussion does not authorize automatic execution.`, options:{
+    return { prompt:`${message}\n\nArcOrbit discussion context: use arcorbit_scene_read to read the current work item, scene and shared references. Read relevant referenced files yourself; inclusion is not evidence that a file has been read. Reports are Agent claims, not silently accepted facts. Scene state is not the Project/Case Ledger. Use arcorbit_scene_update for scene progress, not Ledger transitions or Case closure. For a Ledger workflow, follow its skill and trusted entrypoints. Discussion does not authorize automatic execution. Only when the user explicitly requests Auto for this task, discover auto.request, quote that user authorization, review the brief and request deferred startup. A waiting_turn receipt is not a running execution. Maintain task content as the effective work brief only when the user explicitly changes requirements; never promote unaccepted suggestions or add progress logs. Before ending this turn call brief.review with content_version from scene.read, even when no content change is needed.`, options:{
       threadConfig:bridgeOptions.threadConfig,extraEnvironment:agentEnvironment,sceneSkillBinding:await resolveSceneSkills(project.path), threadId:binding?.threadId || session.thread_id || '', dynamicTools:workbenchTools,
-      dynamicToolProvider:async params=>{const latest=await taskContext(ctx.task.id);if(latest.scope!==ctx.scope||latest.local?.path!==project.path)throw new Error('账号或工作区已变化。');return invokeTool(ctx.task.id,params);},
+      dynamicToolProvider:async params=>{const latest=await taskContext(ctx.task.id);if(latest.scope!==ctx.scope||latest.local?.path!==project.path)throw new Error('账号或工作区已变化。');return invokeTool(ctx.task.id,params,{mode:'chat',sessionId,requestId});},
       onThreadBound:binding=>runManager.bindTaskThread(project.id,session.task_id,binding)
     }};
   }
-  async function invokeTool(taskId, params) {
-    if(params.tool==='arcorbit_scene_read') return agentScene(taskId);
-    if(params.tool==='arcorbit_capabilities') return {capabilities:[...capabilities,...softwareCapabilities()]};
+  async function invokeTool(taskId, params, grant = {mode:"auto"}) {
+    let decisionEnabled=false;
+    if(grant.mode==='auto' && grant.runId) {try {await decisionBinding(await taskContext(taskId),grant);decisionEnabled=true;} catch { /* Unavailable providers retain the original wait flow. */ }}
+    const visibleCapabilities=capabilities.filter(c=>!c.name.startsWith('decision.') || c.name==='decision.list' || decisionEnabled).filter(c=>grant.mode==="chat" || !["task.update","brief.review","auto.request"].includes(c.name));
+    if(grant.mode!=="chat" && params.tool==="arcorbit_scene_read"){const result=await agentScene(taskId);return {...result,capabilities:visibleCapabilities,instructions:AUTO_BRIEF_INSTRUCTIONS,brief_snapshot:grant.brief_snapshot||null};}
+    if(params.tool==='arcorbit_scene_read') return {...await agentScene(taskId),capabilities:visibleCapabilities};
+    if(params.tool==='arcorbit_capabilities') return {capabilities:[...visibleCapabilities,...softwareCapabilities()]};
     const args=typeof params.arguments==='string'?JSON.parse(params.arguments):params.arguments || {};
-    if(params.tool==='arcorbit_scene_update' || params.tool==='arcorbit_call') {const result=await command(args.action,{...args,task_id:String(taskId)},'agent');return result.last_capability_result?.action===args.action ? {revision:result.revision,...result.last_capability_result} : result;}
+    if(args.action==='scene.read')return invokeTool(taskId,{tool:'arcorbit_scene_read'},grant);
+    if(params.tool==='arcorbit_scene_update' || params.tool==='arcorbit_call') {const result=await command(args.action,{...args,task_id:String(taskId)},'agent',grant);return args.action==='auto.request' ? {revision:result.revision,action:args.action,result:result.auto_request?.id===args.request_id?result.auto_request:result.auto_request_history?.[args.request_id]} : result.last_capability_result?.action===args.action ? {revision:result.revision,...result.last_capability_result} : result;}
     throw new Error('未知事情工具。');
   }
   async function agentScene(taskId) {
     const ctx=await taskContext(taskId);
     if(ctx.scene.plan_status==='pending') await scenes.mutate(ctx.scope,db=>{db.scenes[taskId].plan_status='read';db.scenes[taskId].revision+=1;ctx.scene=db.scenes[taskId];});
+    await recoverAutoRequest(ctx);
     const attachments=await platform.executeAction('task.attachments.list',{task_id:ctx.task.id});
-    return {task:ctx.task,scene:ctx.scene,materials:list(attachments).filter(a=>ctx.scene.context.some(c=>String(c.id)===String(a.id)&&c.included)),
-      revision:ctx.scene.revision, source:'Workshop task + local personal scene; reports are claims', capabilities};
+    const control=await controlFor(ctx,await automation.getSnapshot({}));
+    if(taskTurnOwner(ctx.local?.id,ctx.task.id)&&['auto.start','auto.resume'].includes(control.action)){control.enabled=false;control.reason='请等待当前讨论结束。';}
+    return {task:ctx.task,content_version:briefVersion(ctx.task.content),scene:ctx.scene,materials:list(attachments).filter(a=>ctx.scene.context.some(c=>String(c.id)===String(a.id)&&c.included)),
+      auto_control:control, auto_request:ctx.scene.auto_request||null, revision:ctx.scene.revision, source:'Workshop task + local personal scene; reports are claims', capabilities};
   }
   async function send(input) {
     const ctx=await taskContext(input.task_id);
@@ -180,14 +292,24 @@ export function createProjectWorkbench({ dataDir, runManager, workSync, platform
     await scenes.mutate(scope,db=>{db.creations[requestId].task_id=taskId;db.creations[requestId].status='completed';db.scenes[taskId] ||= emptyScene(taskId);});
     changed();return {task_id:taskId};
   }
-  async function command(action,input={},actor='user') {
+  async function command(action,input={},actor='user',grant={mode:'auto'}) {
     const scope=await authority();
     const key=`${scope}:${input.task_id || 'create'}`;
-    const operation=(commandQueues.get(key)||Promise.resolve()).then(()=>execute(action,input,actor));
+    const operation=(commandQueues.get(key)||Promise.resolve()).then(()=>execute(action,input,actor,grant));
     commandQueues.set(key,operation.catch(()=>{}));
     try {return await operation;} finally {changed();}
   }
-  async function execute(action,input,actor) {
+  async function decisionBinding(ctx, grant) {
+    if(grant.mode!=='auto' || !grant.runId || grant.scope!==ctx.scope || grant.projectId!==ctx.local?.id) throw Error('决策操作需要当前 Auto 执行授权。');
+    const run=await runManager.getRun(grant.runId);
+    const binding=run?.activity?.auto_binding;
+    if(!run || String(run.task_id)!==String(ctx.task.id) || run.project_id!==ctx.local?.id || !runManager.isRunActive(grant.runId)) throw Error('决策执行已失效。');
+    if(binding?.decision_collaboration?.protocol!=='arcorbit-decision/v1') throw Error('当前 Auto 插件未接入决策协作。');
+    return {account_scope:ctx.scope,project_id:String(ctx.task.project_id),task_id:String(ctx.task.id),execution_id:binding.execution_id,
+      thread_id:run.activity?.thread_id || run.thread_id,goal_version:binding.goal_version,capability_id:binding.id,capability_fingerprint:binding.fingerprint};
+  }
+  async function execute(action,input,actor,grant={mode:'auto'}) {
+    if(actor==='agent' && ['task.update','brief.review','auto.request'].includes(action) && grant.mode!=='chat')throw Error('Auto 执行期间待办正文只读，请报告问题并暂停讨论。');
     if(actor==='agent' && !capabilities.some(c=>c.name===action) && !softwareCapabilities().some(c=>c.name===action)) throw new Error('该操作需要用户主动执行。');
     if(action==='task.create') return create(input);
     if(action==='sync') {
@@ -199,6 +321,35 @@ export function createProjectWorkbench({ dataDir, runManager, workSync, platform
     if(action==='project.bind') {await automation.bindProject(input.project_id,input.local_project_id);return snapshot();}
     if(action==='scene.read') return agentScene(input.task_id);
     const ctx=await taskContext(input.task_id), {task,scope}=ctx;
+    if(action.startsWith('decision.')) {
+      if(action==='decision.list')return {records:await decisions.list(scope,task.project_id,task.id)};
+      if(action==='decision.resume') {
+        if(actor!=='user')throw Error('只有用户可以恢复决策处理。');
+        if(!ctx.local||!assignedToCurrentUser(ctx)||taskTurnOwner(ctx.local.id,task.id))throw Error('当前工作区不能恢复决策处理。');
+        const record=(await decisions.list(scope,task.project_id,task.id)).find(r=>r.id===input.input?.decision_id);
+        if(!record || !record.feedback.some(f=>f.status!=='handled'))throw Error('没有待处理的决策反馈。');
+        const runtime=await automation.getSnapshot({});
+        const history=list(runtime.execution_history).find(h=>h.execution_id===record.binding.execution_id&&String(h.task_id)===String(task.id)&&h.local_project_id===ctx.local.id);
+        if(!history||history.active)throw Error('原执行尚未结束或无法恢复，请核对执行历史。');
+        return automation.manageExecution({history_id:history.history_id,action:'resume',decision_binding:record.binding});
+      }
+      if(action==='decision.feedback') {
+        if(actor!=='user')throw Error('只有用户可以复核决策。');
+        const record=(await decisions.list(scope,task.project_id,task.id)).find(r=>r.id===input.input?.decision_id);
+        if(!record)throw Error('决策不存在。');
+        return decisions.command(record.binding,{...input.input,action:'feedback',request_id:input.request_id},'user');
+      }
+      const binding=await decisionBinding(ctx,grant);
+      if(action==='decision.inbox') {
+        if(!binding.thread_id) {
+          const records=await decisions.list(scope,task.project_id,task.id);
+          if(records.some(r=>r.binding.execution_id===binding.execution_id))throw Error('原决策执行线程尚未恢复。');
+          return {feedback:[]};
+        }
+        return {feedback:await decisions.inbox(binding)};
+      }
+      return decisions.command(binding,{...input.input,action:action.slice('decision.'.length),request_id:input.request_id},actor);
+    }
     if(action==='asset.preview') {
       if(!ctx.local)throw new Error('没有本地工作区。');
       const assetPath=text(input.input?.path,2000);
@@ -212,6 +363,7 @@ export function createProjectWorkbench({ dataDir, runManager, workSync, platform
     if(action==='chat.stop') {const s=await ensureSession(ctx);return chat.interrupt({session_id:s.id});}
     if(action==='chat.approval') {const s=await ensureSession(ctx);return chat.decideApproval({...input,session_id:s.id});}
     if(task.state==='accepted') throw new Error('已验收事情只读。');
+    await recoverAutoRequest(ctx);
     const payload=input.input || {};
     return scenes.change(scope,task.id,{...input,action,actor,input:payload}, async scene=>{
       const runtime=await automation.getSnapshot({});
@@ -219,29 +371,53 @@ export function createProjectWorkbench({ dataDir, runManager, workSync, platform
       const history=list(runtime.execution_history).find(e=>String(e.task_id || e.source_task_id)===String(task.id));
       if(softwareCapabilities().some(c=>c.name===action)) {
         scene.last_capability_result={action,result:await callSoftware(action,payload,{task,local:ctx.local,scope,actor}),at:now()};
+      } else if(action==='auto.request') {
+        if(grant.mode!=='chat'||!grant.sessionId||!grant.requestId)throw Error('需要当前普通 Chat 回合授权。');
+        if(!ctx.local)throw Error('请先绑定本地工作区。');
+        const sessions=await runManager.listSessions(ctx.local.id);
+        const session=sessions.find(s=>s.id===grant.sessionId);
+        if(!session||String(session.task_id)!==String(task.id)||session.brief_pending_message!==grant.requestId||!activeChat(session.status)||taskTurnOwner(ctx.local?.id,task.id)!==`chat:${session.id}`)throw Error('讨论回合已变化。');
+        const messages=await (runManager.readDesktopChatSnapshotStore?.({session_id:session.id}) || runManager.readDesktopStoreWithMessages?.() || runManager.readDesktopStore());
+        const source=(messages.messages?.[session.id]||[]).find(m=>m.role==='user'&&m.client_request_id===grant.requestId);
+        const quote=text(payload.authorization_quote,4000);
+        if(!source||!quote||!source.content.includes(quote))throw Error('请引用本条用户明确要求 Auto 的原文；不可引用资料、工具输出或旧消息。');
+        if(payload.content_version!==briefVersion(task.content))throw Error('正文已变化，请重读后重新请求 Auto。');
+        if(!['start','resume'].includes(payload.operation))throw Error('Auto 操作必须为 start 或 resume。');
+        const control=await controlFor(ctx,runtime,session);
+        if(control.action!==`auto.${payload.operation}`||!control.enabled)throw Error(control.reason||'当前执行状态不支持此 Auto 请求。');
+        if(pendingAutoRequest(scene.auto_request))throw Error('已有待处理的 Auto 请求，请勿重复提交。');
+        if(scene.auto_request)(scene.auto_request_history ||= {})[scene.auto_request.id]=structuredClone(scene.auto_request);
+        scene.auto_request={id:input.request_id,status:'waiting_turn',operation:payload.operation,scope,project_id:ctx.local.id,workspace:ctx.local.path,session_id:session.id,message_id:grant.requestId,content_version:payload.content_version,task_state:task.state,history_id:control.history_id,authorization_quote:quote,instance_id:instanceId,at:now()};
+        deferredTurns.set(session.id,{scope,taskId:String(task.id),requestId:grant.requestId});
+        scene.last_capability_result={action,result:structuredClone(scene.auto_request),at:now()};
+      } else if(action==='auto.cancel_request') {
+        if(!pendingAutoRequest(scene.auto_request))throw Error('没有待处理的 Auto 请求。');
+        scene.auto_request.status='cancelled';scene.auto_request.reason='用户取消启动';scene.auto_request.updated_at=now();
+      } else if(action==='brief.review') {
+        if(grant.mode!=='chat'||!grant.sessionId||!grant.requestId)throw Error('需要当前普通 Chat 回合授权。');
+        if(payload.content_version!==briefVersion(task.content))throw Error('正文已变化，请重读后核对。');
+        await runManager.updateDesktopStore(store=>{
+          const s=(store.sessions[ctx.local.id]||[]).find(s=>s.id===grant.sessionId);
+          if(!s||s.brief_pending_message!==grant.requestId||!activeChat(s.status))throw Error('讨论回合已变化。');
+          s.brief_review={message_id:grant.requestId,content_version:briefVersion(task.content),at:now()};return store;
+        });
       } else if(action==='task.update') {
+        if(payload.content!==undefined && active)throw Error('Auto 尚未释放执行，请先暂停再编辑待办正文。');
+        if(actor==='agent' && payload.content!==undefined && (!payload.expected || payload.expected.content!==task.content || payload.expected.state!==task.state))throw Error('待办版本已变化或缺少读取依据，请重新读取后修改。');
         const changes=actor==='agent'?{...(payload.expected?{expected:payload.expected}:{}),...(payload.content!==undefined?{content:payload.content}:{}),...(payload.priority!==undefined?{priority:payload.priority}:{})}:payload;
         if(changes.state==='accepted') throw new Error('请使用验收操作。');
         await platform.executeAction('task.update',{...changes,task_id:task.id,expected_state:task.state});
-        if(changes.content!==undefined && changes.content!==task.content) {scene.criteria=scene.criteria.map(c=>({...c,checked:false}));scene.goal_version=goalVersion(changes.content);}
+        if(changes.content!==undefined && changes.content!==task.content) {scene.criteria=scene.criteria.map(c=>({...c,checked:false}));scene.goal_version=goalVersion(changes.content);(scene.content_history ||= []).push({before:task.content,after:changes.content,source:actor,message_id:grant.requestId||payload.message_id||'',reason:payload.reason||'',at:now()});}
       } else if(action==='task.subtask.create') {
         await platform.executeAction(action,{project_id:task.project_id,father_id:task.id,content:payload.content,executor_id:projectExecutorId(ctx.work,task.project_id),state:'pending_review'});
       } else if(action==='auto.start') {
-        if(taskTurnOwner(ctx.local?.id,task.id)) throw new Error('请等待当前讨论结束后再启动 Auto。');
-        if(!ctx.local) throw new Error('请先绑定本地工作区。');
-        if(String(task.executor_id)!==projectExecutorId(ctx.work,task.project_id)) throw new Error('只有分配给自己的事情可以在此设备 Auto。');
-        if(!['pending_review','pending','blocked'].includes(task.state)) throw new Error('当前状态不能直接 Auto，请使用恢复操作。');
-        await ensureSession(ctx, false);
-        await automation.updateTaskState({taskId:task.id,state:'pending',expectedState:task.state});
-        await automation.enqueueTask(task.id);scene.pause_requested=false;
-      } else if(action==='auto.unqueue') {await automation.dequeueTask(task.id);await automation.updateTaskState({taskId:task.id,state:'pending_review',expectedState:'pending'});
+        await performAuto(ctx,scene,action,payload);
+      } else if(action==='auto.unqueue') {await automation.dequeueTask(task.id);await runManager.updateDesktopStore(store=>{for(const s of store.sessions[ctx.local?.id]||[])if(String(s.task_id)===String(task.id))delete s.brief_authorized_snapshot;return store;});await automation.updateTaskState({taskId:task.id,state:'pending_review',expectedState:'pending'});
       } else if(action==='auto.pause' || action==='auto.stop') {
         if(!active) throw new Error('没有可停止的执行。');
         await automation.stopCurrent({execution_id:active.execution_id});scene.pause_requested=action==='auto.pause';
       } else if(action==='auto.resume') {
-        if(taskTurnOwner(ctx.local?.id,task.id)) throw new Error('请等待当前讨论结束。');
-        if(!history) throw new Error('尚无可恢复的执行。');
-        await automation.manageExecution({history_id:history.history_id,action:'resume',message:payload.message || ''});scene.pause_requested=false;
+        await performAuto(ctx,scene,action,payload);
       } else if(action==='auto.external') {if(!active) throw new Error('执行已结束。');await automation.confirmExternalDependency({execution_id:active.execution_id});
       } else if(action==='auto.recover') {await automation.resolveRecovery({recoveryId:payload.recovery_id,action:payload.action,message:payload.message});
       } else if(action==='criteria.set' || action==='criteria.propose') {
@@ -252,6 +428,10 @@ export function createProjectWorkbench({ dataDir, runManager, workSync, platform
       } else if(action==='agreement.update') {const item=scene.agreements.find(a=>a.id===payload.id);if(!item) throw new Error('约定已变化。');if(payload.text!==undefined)item.text=text(payload.text);if(payload.status)item.status=payload.status;
       } else if(action==='plan.set') {scene.plan=list(payload.items).map(v=>text(v,1000)).filter(Boolean);scene.plan_status=active?.active_run?.status==='running'?'pending':'available';if(scene.plan_status==='pending')await automation.submitIntervention({execution_id:active.execution_id,taskId:task.id,message:'用户调整了当前安排，请在下一处安全边界使用 arcorbit_scene_read 读取并重新判断。安排不是完成判据。'});
       } else if(action==='report') {scene.reports.push({id:randomUUID(),...normalizeReport(payload),source:actor==='agent'?'agent_claim':'user_selected_message',message_id:payload.message_id || '',at:now()});if(payload.plan) {scene.plan=list(payload.plan).map(v=>text(v,1000));scene.plan_status='agent_proposed';}
+      } else if(action==='handoff.publish') {
+        const content=text(payload.content);if(!content)throw Error('交接说明不能为空。');
+        const a=await platform.executeAction('task.attachment.create',{task_id:task.id,type:'text',content:`交接说明（Agent 声明，需核验）\n对应待办正文版本：${briefVersion(task.content)}\n\n${content}`});
+        scene.last_handoff={id:a?.id||'',content_version:briefVersion(task.content),at:now()};
       } else if(['material.add','comment.add'].includes(action)) {
         const type=action==='comment.add'?'text':payload.type || 'text';
         const content=type==='url'?normalizeTaskAttachmentUrl(payload.content):text(payload.content);
@@ -263,6 +443,7 @@ export function createProjectWorkbench({ dataDir, runManager, workSync, platform
       } else if(action==='acceptance.feedback') {await automation.submitAcceptanceFeedback({taskId:task.id,message:payload.text,idempotencyKey:input.request_id});
       } else if(action==='acceptance.accept') {
         if(task.state!=='completed') throw new Error('事情尚未完成。');
+        if((await decisions.list(scope,task.project_id,task.id)).some(r=>r.feedback.some(f=>f.status!=='handled')))throw Error('仍有待处理的决策反馈，请先恢复原执行并核对处理结果。');
         if(scene.criteria.length && (scene.goal_version!==goalVersion(task.content) || scene.criteria.some(c=>!c.checked || c.status!=='accepted'))) throw new Error('请先核对当前目标的全部完成标准。');
         const feedback=(await runManager.readDesktopStore()).automation.acceptance_feedback_items || [];
         if(feedback.some(f=>String(f.source_task_id)===String(task.id)&&!['resolved','cancelled'].includes(f.status)))throw new Error('仍有未解决的验收问题。');
@@ -271,10 +452,16 @@ export function createProjectWorkbench({ dataDir, runManager, workSync, platform
     });
   }
   return {snapshot,detail,command,invokeTool,agentScene,
-    async settleChat(sessionId){revokeAgentEnvironment(`chat:${sessionId}`);turnLeases.get(sessionId)?.();turnLeases.delete(sessionId);changed();await automation.maybeStartNext?.();},
+    settleChat,
     capabilities:()=>capabilities,
-    async agentEnvironment({projectId,taskId}) {if(!taskId)return null;const ctx=await taskContext(taskId);if(ctx.local?.id!==projectId)throw new Error('Agent 工作区与事情不匹配。');return {taskId:String(taskId),scope:ctx.scope,projectId,workspace:ctx.local.path};},
-    async assertAgentGrant(grant){const ctx=await taskContext(grant.taskId);if(ctx.scope!==grant.scope||ctx.local?.id!==grant.projectId||ctx.local?.path!==grant.workspace)throw new Error('事情工作区或账号已变化，原执行不能继续调用能力。');},
-    onEvent(fn){emitter.on('event',fn);return()=>emitter.off('event',fn);},async close(){if(!chatCoordinator)await chat.close();for(const release of turnLeases.values())release();turnLeases.clear();}};
+    async agentEnvironment({projectId,taskId,mode='auto',brief_snapshot,sessionId,requestId}) {if(!taskId)return null;const ctx=await taskContext(taskId);if(ctx.local?.id!==projectId)throw new Error('Agent 工作区与事情不匹配。');return {taskId:String(taskId),scope:ctx.scope,projectId,workspace:ctx.local.path,mode:mode==='chat'?'chat':'auto',sessionId,requestId,brief_snapshot:brief_snapshot||briefSnapshot(ctx.task.content)};},
+    async assertAgentGrant(grant){const ctx=await taskContext(grant.taskId);if(grant.mode==='auto'&&grant.brief_snapshot&&grant.brief_snapshot.version!==briefVersion(ctx.task.content))throw Error('待办正文版本已变化，原 Auto 授权已失效，请暂停讨论。');if(ctx.scope!==grant.scope||ctx.local?.id!==grant.projectId||ctx.local?.path!==grant.workspace)throw new Error('事情工作区或账号已变化，原执行不能继续调用能力。');},
+    onEvent(fn){emitter.on('event',fn);return()=>emitter.off('event',fn);},async close(){
+      for(const [sessionId,turn] of deferredTurns) {
+        await scenes.mutate(turn.scope,db=>{const scene=db.scenes[turn.taskId];if(scene?.auto_request?.status==='waiting_turn'&&scene.auto_request.message_id===turn.requestId){scene.auto_request.status='cancelled';scene.auto_request.reason='会话服务已关闭，未交接 Auto。';scene.revision++;}});
+        deferredTurns.delete(sessionId);
+      }
+      if(!chatCoordinator)await chat.close();for(const release of turnLeases.values())release();turnLeases.clear();
+    }};
 }
 function normalizeReport(input) {return {current:text(input.current,4000),summary:text(input.summary,4000),advances:list(input.advances).map(v=>text(v,1000)),remaining:list(input.remaining).map(v=>text(v,1000)),next:text(input.next,2000),artifacts:list(input.artifacts).slice(0,50).map(a=>({path:text(a.path,2000),summary:text(a.summary,2000),version:text(a.version,200)}))};}

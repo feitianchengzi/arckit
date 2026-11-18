@@ -69,6 +69,24 @@ function applyRunEvent(run, { parsed }) {
   activity.last_event_at = now;
 
   switch (event.type) {
+    case 'runtime.auto.binding':
+      activity.auto_binding = event.binding;
+      break;
+    case 'runtime.auto.observed': {
+      const status = event.status;
+      activity.auto_status = status;
+      activity.current_step = status.reason;
+      if (status.domain) {
+        activity.case_id = status.domain.case_id;
+        activity.gap_rounds = status.domain.rounds.map(r => ({
+          round_id: `${r.case_id}:${r.round}`, round_index: r.round, case_id: r.case_id, selected_gap_id: r.selected_gap?.id || '',
+          goal: r.goal, selection_summary: r.gap_selection?.comparison_summary || '',
+          outcome: r.outcome, status: 'completed', finished_at: r.occurred_at,
+          project_revision: r.project_state_delta?.project_revision || null
+        }));
+      }
+      break;
+    }
     case 'runtime.execution_checkpoint':
       if (isExecutionCheckpoint(event.checkpoint)) {
         activity.execution_checkpoint = structuredClone(event.checkpoint);

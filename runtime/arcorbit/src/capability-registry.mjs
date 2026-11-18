@@ -197,6 +197,7 @@ function normalizeCapabilities(capabilities = []) {
       schema_version: "arckit-capability/v1",
       id: String(capability.id),
       protocol_revision: String(capability.protocol_revision || ""),
+      auto_host_reference: String(capability.auto_host_reference || ""),
       canonical_protocol: normalizeRuntimeEntrypoints(capability.canonical_protocol),
       agent_contracts: normalizeAgentContracts(capability.agent_contracts),
       kind: String(capability.kind || ""),

@@ -12,9 +12,12 @@ process.env.ARCORBIT_CHAT_STREAM_PERFORMANCE_FIXTURE='1';
 app.setPath('userData',profile);app.disableHardwareAcceleration();app.on('window-all-closed',()=>{});
 app.whenReady().then(async()=>{
  let preload=await readFile(join(here,'organization-center-preload.cjs'),'utf8');
+ preload=preload.replace('name: "ArcOrbit", organization_id:', 'name: "ArcOrbit", local_project_id:"local-11", organization_id:');
+ preload=preload.replace('const value={project_id:input.project_id,','const value={project_id:input.project_id,remote_project_id:"11",');
  preload=preload.replace('const calls = [];','const calls = []; let createFails=false, refreshFails=false, createDelay=0, testAccount="7";');
  preload=preload.replace('identity: "glare@example.test"','identity: `account-${testAccount}@example.test`');
  preload=preload.replace('contextBridge.exposeInMainWorld("arckitDesktop", {',`contextBridge.exposeInMainWorld("arckitDesktop", {
+  chatFiles:async action=>action==='context'?{workspace:'/repo/arcorbit',root:'/repo/arcorbit'}:{},onChatFilesEvent:()=>{},
   releaseSnapshot:async()=>({projects:[],records:[]}),releaseDetail:async id=>({project:{id,name:'Fixture',path:'',status:'unbound'},tasks:[],records:[],scripts:{},capabilities:{}}),syncWork:async()=>({}),
   setCreateScenario:async value=>{createFails=!!value.fail;refreshFails=!!value.refreshFail;createDelay=value.delay||0;},
   creationCalls:async()=>calls.filter(c=>c[0]==='task.create'),
@@ -46,7 +49,17 @@ app.whenReady().then(async()=>{
  const assertRestored=async()=>{assert.equal(await get('content'),'');assert.equal(await get('project_id'),'11');assert.equal(await get('state'),'pending');assert.equal(await get('executor_id'),'7');assert.equal(await get('father_id'),'W-11');assert.equal(await get('priority'),'0');assert.deepEqual(await js(`Array.from(document.querySelectorAll('[name=tag_ids]:checked')).map(el=>el.value)`),['201','202']);};
  try{
   await win.loadFile(join(here,'../../desktop/renderer/index.html'));await pause();await pause();
-  if(phase==='restart'){
+  if(phase==='chat'){
+   await scope('all');await open();await fill('保存其他默认值');await toggle();await submit();
+   await page('chat');await js("document.querySelector('[data-mode=tasks]').click()");await pause();
+   await js("document.querySelector('[data-create]').click()");await pause();
+   assert.equal(await visible(),true);assert.equal(await get('project_id'),'11');assert.equal(await get('executor_id'),'7');assert.equal(await get('state'),'pending_review');assert.equal(await get('content'),'');assert.equal(await get('father_id'),'');
+   await close();assert.equal((await js('arckitDesktop.creationCalls()')).length,1);checks.push('Chat 加号复用现有表单，预填项目/本人/待评审，取消不执行');
+   await page('chat');await js("document.querySelector('[data-create]').click()");await pause();await set('content','Chat 创建待办');await submit();
+   const created=await js("arckitDesktop.creationCalls()");
+   assert.equal(created.at(-1)[1].project_id,'11');assert.equal(created.at(-1)[1].executor_id,'7');assert.equal(created.at(-1)[1].state,'pending_review');
+   checks.push('Chat 默认值覆盖沿用设置并通过现有表单提交');
+  }else if(phase==='restart'){
    await open();assert.equal(await enabled(),true);await assertRestored();checks.push('新的 Electron 进程使用同一 profile 恢复开关与全部成功选项，正文为空');
   }else{
    await scope('all');await open();assert.equal(await enabled(),false);assert.equal(await get('state'),'pending_review');assert.equal(await get('executor_id'),'');assert.equal(await get('content'),'');assert.equal(await js('document.activeElement.name'),'content');

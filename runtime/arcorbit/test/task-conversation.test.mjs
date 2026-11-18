@@ -71,3 +71,11 @@ test('a supplement retry after Auto finishes never becomes a second Chat turn', 
   await assert.rejects(service.send({session_id:'S',client_request_id:'accepted',text:'different'}),/不同内容/);
   assert.equal(await service.send({session_id:'S',client_request_id:'new',text:'discussion'}),false);
 });
+
+test('cancelled execution remains resumable conversation history after restart, without projecting it as live',async()=>{
+ const session={id:'S',project_id:'P',task_id:'T',status:'completed'};
+ const store={sessions:{P:[session]},automation:{active_executions:{},stopped_executions:[{execution_id:'E',task_id:'T',local_project_id:'P',phase:'cancelled',stopped_at:'2026-11-17T08:00:00Z'}]}};
+ const service=createTaskConversation({runManager:{readDesktopChatMetadata:async()=>store,taskConversationRun:()=>null,taskConversationHistory:async()=>[]}});
+ const s=await service.snapshot({sessions:[{...session}],selected_session_id:'S',messages:[]});
+ assert.equal(s.sessions[0].status,'completed');assert.equal(s.sessions[0].execution.resumable,true);assert.equal(s.sessions[0].execution.status,'cancelled');
+});

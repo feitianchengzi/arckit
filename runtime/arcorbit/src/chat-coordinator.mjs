@@ -93,7 +93,7 @@ export function createChatCoordinator({
     const store = await (runManager.readDesktopChatSnapshotStore?.(input) || readChatStore());
     const sessions = Object.values(store.sessions || {}).flat()
       .filter((session) => accepts(session) && (!session.chat_hidden || (includeHidden && session.id === input.session_id)))
-      .sort((left, right) => String(right.created_at || "").localeCompare(String(left.created_at || "")) || String(left.id).localeCompare(String(right.id)));
+      .sort((left, right) => String(right.last_message_at || right.created_at || "").localeCompare(String(left.last_message_at || left.created_at || "")) || String(left.id).localeCompare(String(right.id)));
     const accessContext={store};
     const allowed = await Promise.all(sessions.map(session => authorizeSession(session,accessContext)));
     for(let i=sessions.length-1;i>=0;i--)if(!allowed[i])sessions.splice(i,1);
@@ -304,6 +304,9 @@ export function createChatCoordinator({
         });
         acceptedMessage = true;
       }
+      located.session.brief_pending_message = requestId;
+      located.session.chat_has_messages = true;
+      located.session.last_message_at = now();
       located.session.status = "starting";
       located.session.error = "";
       if(!input.preserve_draft){located.session.draft = "";located.session.native_context=normalizeChatContext();}
@@ -348,6 +351,7 @@ export function createChatCoordinator({
         normalizeCodexSettings(settings.codex).chat
       );
       const context = await getTurnContext({ project, sessionId, text, nativeContext, requestId, yoloMode: configuration.yoloMode });
+      if (owner.cancelled) return;
       const skillFingerprint = context.options?.sceneSkillBinding?.fingerprint || '';
       if (owner.skillFingerprint && owner.skillFingerprint !== skillFingerprint) {
         await owner.adapter.close();
@@ -386,6 +390,9 @@ export function createChatCoordinator({
         await projectEvent(sessionId, event);
       }
     } catch (error) {
+      if (!owner.adapterStarted) await mutateChatSession(sessionId, session => {
+        if (!session.draft) { session.draft = text; session.native_context = nativeContext; }
+      });
       await failSession(sessionId, error);
     } finally {
       owner.adapterStarted = false;
@@ -396,7 +403,7 @@ export function createChatCoordinator({
           await owner.adapter.close();
           owners.delete(sessionId);
         }
-        await onTurnSettled({ sessionId });
+        await onTurnSettled({ sessionId, requestId, cancelled: owner.cancelled });
       } catch (error) {
         await failSession(sessionId, error); // Keep the lease when release is unconfirmed.
       } finally { owner.completion = null; }

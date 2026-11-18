@@ -9,6 +9,8 @@ import { createSceneSkillManager } from '../../src/scene-skill-manager.mjs';
 
 const fixtureRoot=path.dirname(fileURLToPath(import.meta.url)),runtimeRoot=path.resolve(fixtureRoot,'../..');
 const root=await mkdtemp(path.join(tmpdir(),'scene-engineering-electron-'));
+const outputRoot=process.env.ARCORBIT_TEST_OUTPUT || tmpdir();
+await mkdir(outputRoot,{recursive:true});
 app.setPath('userData',path.join(root,'electron'));app.disableHardwareAcceleration();
 app.whenReady().then(async () => {
 let window, exitCode=0;
@@ -25,6 +27,8 @@ try {
  await window.loadFile(html);
  const waitFor=async expression=>{for(let i=0;i<100;i++){if(await window.webContents.executeJavaScript(expression))return;await new Promise(resolve=>setTimeout(resolve,40));}throw new Error('UI did not settle: '+expression);};
  await waitFor('window.ready===true');
+ assert.equal(await window.webContents.executeJavaScript(`document.querySelector('[data-role="auto-capability"]').value`),'arckit');
+ assert.equal(await window.webContents.executeJavaScript(`document.querySelector('[data-mode="builtin:arckit-development-ledger"]').disabled`),true);
  assert.equal(await window.webContents.executeJavaScript(`document.querySelector('[data-mode="builtin:using-arckit"]').disabled`),true);
  assert.equal(await window.webContents.executeJavaScript(`document.body.textContent.includes('my-private-skill')`),false);
  assert.equal(await window.webContents.executeJavaScript(`Boolean(document.querySelector('[data-action="import"], [data-replace], [data-role="source"]'))`),false);
@@ -38,8 +42,11 @@ try {
  assert.equal(await window.webContents.executeJavaScript(`document.getElementById('draft').value`),'保持草稿');
  const snapshot=await manager.snapshot();assert.ok(snapshot.skills.every(x=>x.source==='builtin'&&x.id.startsWith('builtin:')));
  const reopened=createSceneSkillManager({dataRoot:root,catalog});assert.equal((await reopened.snapshot()).skills.find(x=>x.name==='using-arckit').enabled.chat,true);
- await writeFile('/private/tmp/arcorbit-engineering.png',(await window.webContents.capturePage()).toPNG());
+ await window.webContents.executeJavaScript(`document.querySelector('[data-scene="automation"]').click()`);
+ await waitFor(`document.querySelector('[data-role="auto-label"]').hidden===false`);
+ await writeFile(path.join(outputRoot,'arcorbit-engineering.png'),(await window.webContents.capturePage()).toPNG());
  window.setSize(800,700);await new Promise(resolve=>setTimeout(resolve,80));assert.equal(await window.webContents.executeJavaScript('document.documentElement.scrollWidth<=window.innerWidth'),true);
- console.log(JSON.stringify({status:'passed',skills:snapshot.skills.length,builtin_only:true,core_protected:true,user_skill_hidden:true,chat_loop_self_contained:true,draft_preserved:true,narrow_layout:true,screenshot:'/private/tmp/arcorbit-engineering.png'}));
+ await writeFile(path.join(outputRoot,'arcorbit-engineering-result.json'),JSON.stringify({status:'passed',auto_capability:'arckit',required_skills_locked:true,narrow_layout:true}));
+ console.log(JSON.stringify({status:'passed',skills:snapshot.skills.length,builtin_only:true,core_protected:true,user_skill_hidden:true,chat_loop_self_contained:true,draft_preserved:true,narrow_layout:true,screenshot:path.join(outputRoot,'arcorbit-engineering.png')}));
 } catch(error){console.error(error);exitCode=1;} finally{window?.destroy();await rm(root,{recursive:true,force:true});app.exit(exitCode);}
 });

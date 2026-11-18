@@ -13,6 +13,8 @@ description: "维护 Arckit Project/Iteration/Case canonical state、协议兼�
 
 Ledger manifest 的 `agent_contracts` 是 Host 组装语义载荷 schema 和定位接口说明的唯一来源；Host 只维护结果封装与授权绑定。语义提交前读取 [references/semantic-command-handoff.md](references/semantic-command-handoff.md)。Agent 决定事实、关系与验收结论；Ledger 校验合法性并物化身份、版本和派生关系，Runtime 不复制这些判断。
 
+直接脚本调用优先使用 manifest 的 `case_command`；准备或提交前读取 [references/case-command-cli.md](references/case-command-cli.md)。通过明确 Case ID 查询上下文、明确结论选择生成新草稿，再填写语义并 validate/apply；先检查退出码和结构化回执，不从旧轮复制 bookkeeping 或在失败后解析成功结果。
+
 可信软件场景契约位于 [templates/software-state-definition.json](templates/software-state-definition.json)，snapshot 携带定义和摘要，selection token 绑定该摘要。通用 Loop 消费定义；替换场景须同时替换 State 模型、初始化与验证适配器。首次使用软件场景或需要区分取证、正式结论与排障边界时，读取 [references/software-gap-examples.md](references/software-gap-examples.md)。
 
 所有当前提交必须带 planned_transition.selection_assessment，结构见 [schema/selection-assessment.schema.json](schema/selection-assessment.schema.json)。声明维护对象、实现载体、生效与验证、局部范围、结论性质、前置证据和合并边界。校验显式冲突及同一 Gap 历次声明的合并边界；正式预期或兑现声明必须关联不变量。不从文本或路径猜测语义，历史 Round 不补造声明。
@@ -79,7 +81,14 @@ Ledger manifest 的 `agent_contracts` 是 Host 组装语义载荷 schema 和定�
 - `loop_snapshot`: `scripts/loop-snapshot.mjs`
 - `case_control`: `scripts/runtime-case-control.mjs`
 - `case_transition`: `scripts/case-transition.mjs`
+- `case_command`: `scripts/case-command.mjs`
 - `writeback`: `scripts/runtime-writeback.mjs`
+
+## Auto 接入
+
+Host 配置 Auto 时，通过 manifest 的 `auto_state` 入口读取执行状态；绑定与交接位于 `arckit/cases/auto/`，与 canonical Case 分离。读取持有 Project lock，包含已关闭 Case，完成需要当前 Review 与绑定目标匹配。状态脚本只校验主张与可信记录，不解释任务覆盖的语义。执行说明见 using-arckit 的 Auto Host reference；普通 Ledger 调用保持独立。
+
+Auto `delivery` 提交必须包含完整的 `arckit-task-closeout-result/v2`：`schema_version`、`status`、`outcome`、`summary`、`evidence` 字符串数组、`commit_hash`、`error`（成功也填写空字符串）。完成必须有说明与检查证据，committed 必须使用完整提交哈希。脚本拒绝不完整回执且不推进 revision。历史回执格式损坏时，在原线程核验已有提交并通过同一入口修正，不手改状态、不重复提交；Git 历史真实性由 Host 再验证。
 
 ## CLI
 

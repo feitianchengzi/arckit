@@ -9,7 +9,7 @@ const scene = (id, managedCount, enabledCount, onDemandCount, disabledCount) => 
 test('Engineering renders a dense built-in inventory and never projects user skills', async () => {
   const {document,window}=parseHTML('<body><textarea id="draft">保留草稿</textarea><button id="chat">Skills</button><section id="root"></section></body>');
   const root=document.getElementById('root'),requests=[],navigation=[];
-  const data={revision:1,catalogVersion:'catalog-v1',errors:[],scenes:[scene('chat',2,1,1,0),scene('automation',2,2,0,0)],skills:[
+  const data={autoCapability:'arckit',autoCapabilities:[{id:'arckit',label:'Arckit Auto'}],revision:1,catalogVersion:'catalog-v1',errors:[],scenes:[scene('chat',2,1,1,0),scene('automation',2,2,0,0)],skills:[
     {id:'builtin:using-arckit',name:'using-arckit',description:'Loop',source:'builtin',path:'/official/entry',qualifiedName:'using-arckit',available:true,protected:true,modes:{chat:'on-demand',automation:'direct'},enabled:{chat:false,automation:true}},
     {id:'builtin:arckit-spec',name:'arckit-spec',description:'Specifications',source:'builtin',path:'/official/spec',qualifiedName:'arckit-spec',available:true,protected:false,modes:{chat:'direct',automation:'direct'},enabled:{chat:true,automation:true}},
     {id:'user:private',name:'private-user-skill',description:'Must stay outside ArcOrbit',source:'user',path:'/user/private',available:true,protected:false,modes:{chat:'direct',automation:'direct'},enabled:{chat:true,automation:true}}
@@ -19,6 +19,8 @@ test('Engineering renders a dense built-in inventory and never projects user ski
   }}});
   await surface.refresh();
   assert.match(root.textContent,/内置 Skills/);
+  assert.equal(root.querySelector('[data-role="auto-label"]').hidden,false);
+  assert.equal(root.querySelector('[data-role="auto-capability"] option').textContent,'Arckit Auto');
   assert.equal(root.querySelectorAll('.engineering-summary article').length,4);
   assert.equal(root.querySelectorAll('[data-skill]').length,2);
   assert.equal(root.textContent.includes('private-user-skill'),false);
@@ -33,6 +35,7 @@ test('Engineering renders a dense built-in inventory and never projects user ski
   assert.match(root.textContent,/下一次 Automation 运行/);
 
   document.getElementById('chat').click();await tick();
+  assert.equal(root.querySelector('[data-role="auto-label"]').hidden,true);
   assert.equal(surface.getScene(),'chat');assert.equal(navigation.at(-1),'engineering');
   root.querySelector('[data-action="back"]').click();
   assert.equal(navigation.at(-1),'chat');assert.equal(document.getElementById('draft').value,'保留草稿');

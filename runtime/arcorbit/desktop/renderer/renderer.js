@@ -1,3 +1,4 @@
+import { createChatWorkSurface } from './chat-work-surface.mjs';
 import { createNetworkSettingsForm } from './network-settings-form.mjs';
 import { createStallDiagnostics } from './stall-diagnostics.mjs';
 import { createChatGitSurface, gitSummaryButton, gitSummary, gitSummaryMarkup } from './chat-git-surface.mjs';
@@ -9,6 +10,7 @@ import { defaultWorkFilters } from './task-filter-defaults.mjs';
 import { createChatFilesSurface } from './chat-files-surface.mjs';
 import { createChatNativeSurface } from './chat-native-surface.mjs';
 let chatNativeSurface=null;
+let chatWorkSurface=null;
 import { initializeGlobalTopbarMenus } from './global-topbar-menus.mjs';
 import { productScope, includesProject, scopedChatProjects, syncSummary, createChatScopeController } from './global-context.mjs';
 import { applyWorkSyncHealth } from './work-sync-health.mjs';
@@ -396,6 +398,7 @@ const engineeringSurface = createEngineeringSurface({root: document.getElementBy
 
 document.getElementById('chatSidebarTask').addEventListener('click', () => setChatTaskPanel('detail'));
 chatNativeSurface=createChatNativeSurface({api,coordinator:chatStateCoordinator,getProject:selectedChatProject,getSession:selectedChatSession,render:renderChat,performAction:runAction,closeList:()=>setChatSessionsOpen(false),onTaskOpened:()=>setChatTaskPanel("detail")});
+chatWorkSurface=createChatWorkSurface({api,coordinator:chatStateCoordinator,getProjects:chatProjectsInScope,getSession:selectedChatSession,render:renderChat,onCreateTask:async(projectId,trigger)=>{const catalog=await api.chatNativeCatalog({project_id:projectId,tasks_only:true});if(catalog.error)throw new Error(catalog.error);if(!catalog.remote_project_id)throw new Error('请先绑定项目');await createTask(trigger,{project_id:catalog.remote_project_id});},onTaskOpened:()=>{globalThis.arcorbitChatFiles.showChat();setChatTaskPanel('detail');}});
 let chatWorkspaceProjectSwitch = null;
 async function selectChatWorkspaceProject(projectId) {
   if (chatWorkspaceProjectSwitch) return chatWorkspaceProjectSwitch;
@@ -525,7 +528,7 @@ async function boot() {
   });
   api.onAutomationEvent(() => {
     scheduleAutomationRefresh();
-    if (state.page === "chat" && selectedChatSession()?.task_id) scheduleChatRefresh();
+    if (state.page === "chat") { scheduleChatRefresh(); chatWorkSurface?.refresh(); }
   });
   api.onWorkSyncEvent((event) => {
     if (event?.type === "work.error" && event.remote_committed === true) {
@@ -552,7 +555,7 @@ async function boot() {
       const actor = event?.actor?.username ? `${event.actor.username} ` : "";
       showToast(`${actor}在${label}有新消息`);
     }
-    if (state.page === "chat") void chatNativeSurface?.refresh(false);
+    if (state.page === "chat") { void chatNativeSurface?.refresh(false); chatWorkSurface?.refresh(); }
     scheduleRefresh();
   });
   api.onChatEvent((event) => {
@@ -567,7 +570,7 @@ async function boot() {
       if (chatStateCoordinator.applyStreamEvent(event)) renderChat();
       return;
     }
-    if (state.page === "chat" && event.type !== "chat.conversation.updated") void chatNativeSurface?.refresh(false);
+    if (state.page === "chat" && event.type !== "chat.conversation.updated") { void chatNativeSurface?.refresh(false); chatWorkSurface?.refresh(); }
     scheduleChatRefresh();
   });
   api.onEvent((event) => {
@@ -1824,7 +1827,7 @@ function renderChatSession(item, selectedSessionId) {
 }
 
 function renderChatSessionGroups(chat) {
-  const groups = groupChatSessions({ sessions: chat.snapshot.sessions.filter(s=>chatProjectsInScope().some(p=>p.id===s.project_id)), projects: chatProjectsInScope() });
+  const groups = groupChatSessions({ sessions: chat.snapshot.sessions.filter(s=>s.has_messages!==false).filter(s=>chatProjectsInScope().some(p=>p.id===s.project_id)), projects: chatProjectsInScope() });
   return groups.map(group => {
     const visibility = chatSessionVisibility(group, {
       collapsed: collapsedChatProjectIds.has(group.project_id),
@@ -1833,7 +1836,7 @@ function renderChatSessionGroups(chat) {
     const id = escapeHtml(group.project_id);
     const history = !visibility.collapsed && visibility.hidden_count
       ? `<button class="chat-history-toggle" data-chat-history-project-id="${id}" type="button">查看更多（剩余 ${visibility.hidden_count} 个）</button>` : "";
-    return `<section class="chat-project-group" data-chat-project-group="${id}"><div class="chat-project-heading"><button type="button" class="chat-project-group-head" data-chat-project-toggle="${id}" aria-expanded="${!visibility.collapsed}"><span aria-hidden="true">${visibility.collapsed ? "▸" : "▾"}</span><strong>${escapeHtml(group.project_name)}</strong><span>${group.sessions.length}</span></button>${gitSummaryButton(group.project_id,group.project_name)}</div><div class="chat-project-sessions" ${visibility.collapsed ? "hidden" : ""}>${group.sessions.length ? visibility.sessions.map(item => renderChatSession(item, chat.owner.session_id)).join("") : `<button class="chat-session" data-chat-new-project-id="${id}" type="button" aria-label="在 ${escapeHtml(group.project_name)} 新建对话"><strong>＋ 新建对话</strong></button>`}</div>${history}</section>`;
+    return `<section class="chat-project-group" data-chat-project-group="${id}"><div class="chat-project-heading"><button type="button" class="chat-project-group-head" data-chat-project-toggle="${id}" aria-expanded="${!visibility.collapsed}"><span aria-hidden="true">${visibility.collapsed ? "▸" : "▾"}</span><strong>${escapeHtml(group.project_name)}</strong><span>${group.sessions.length}</span></button>${gitSummaryButton(group.project_id,group.project_name)}<button class="chat-project-add" type="button" data-chat-new-project-id="${id}" aria-label="在 ${escapeHtml(group.project_name)} 新建对话">＋</button></div><div class="chat-project-sessions" ${visibility.collapsed ? "hidden" : ""}>${group.sessions.length ? visibility.sessions.map(item => renderChatSession(item, chat.owner.session_id)).join("") : `<button class="chat-session" data-chat-new-project-id="${id}" type="button" aria-label="在 ${escapeHtml(group.project_name)} 新建对话"><strong>＋ 新建对话</strong></button>`}</div>${history}</section>`;
   }).join("");
 }
 
@@ -1983,7 +1986,7 @@ function renderChatComposer({ inputOnly = false } = {}) {
   chatComposer?.render({draft:chat.draft,hasContext:Boolean(chat.native_context?.capability || chat.native_context?.refs?.length),available:Boolean(project),active,allowSupplement:session?.execution?.mode === "automation",sending:chat.sending,
     stopping:session?.status === "interrupting",waiting:session?.status === "waiting_approval",
     placeholder:project ? "向 Codex 提问或说明希望它在当前项目中完成什么…" : "先配置本地 Product Workspace…"});
-  if (!inputOnly) chatNativeSurface?.render();
+  if (!inputOnly) { chatNativeSurface?.render(); chatWorkSurface?.render(); }
 }
 
 function setDatalistOptions(list, values) {
@@ -4211,7 +4214,7 @@ function currentTaskCreationSettingsKey() {
   return taskCreationSettingsKey({ authentication: state.authentication, platform: state.platform, taskSource: state.settings.task_source });
 }
 
-async function createTask(trigger = document.activeElement) {
+async function createTask(trigger = document.activeElement, chatDefaults = null) {
   if (!state.authentication.authenticated) throw new Error("请在设置中登录 Workshop 后创建待办。");
   const projects = workspaceOptions().filter(project=>includesProject(globalScope(),project.value));
   if (!projects.length) throw new Error("当前范围没有可创建待办的产品，请在顶部管理产品集。");
@@ -4224,6 +4227,13 @@ async function createTask(trigger = document.activeElement) {
     candidatesForProject: projectId => ({ executor_id: memberSelectOptions(projectId), father_id: taskSelectOptions(projectId), tag_ids: projectTags(projectId).map(tag => tag.id) })
   });
   const defaults = restored.values;
+  if (chatDefaults) {
+    const projectId=String(chatDefaults.project_id);
+    if (!projects.some(p=>String(p.value)===projectId)) throw new Error("当前项目不可创建待办，请刷新后重试。");
+    const executorId=projectCurrentUserExecutorId(projectId);
+    if (!executorId) throw new Error("无法确认当前项目的执行人身份，请刷新后重试。");
+    Object.assign(defaults,{project_id:projectId,executor_id:executorId,state:"pending_review",father_id:"",tag_ids:[],priority:""});
+  }
   const defaultProjectId = defaults.project_id;
   const action = openPlatformAction({
     title: "创建待办",
@@ -4259,6 +4269,7 @@ async function createTask(trigger = document.activeElement) {
         // Refresh shared facts without rebuilding unrelated editors beneath the Sheet.
         await refreshSnapshot({ quiet: true, surface: "work", afterMutation: true, renderCurrentPage: false });
         if (state.page === "work") await refreshWorkQuery({ quiet: true });
+        if (state.page === "chat") chatWorkSurface?.refresh(true);
       } catch (error) {
         warnings.push(`刷新失败，请使用顶部同步恢复显示：${error?.message || String(error)}`);
       }
@@ -4287,6 +4298,7 @@ async function createTask(trigger = document.activeElement) {
 }
 
 async function editTask(taskId, { focusField = "" } = {}) {
+  if((state.snapshot.active_executions||[]).some(e=>String(e.task_id)===String(taskId)))throw new Error("Auto 尚未释放执行，请先暂停再编辑待办。");
   const task = findPlatformTask(taskId);
   const projects = workspaceOptions();
   const action = openPlatformAction({
@@ -5897,6 +5909,7 @@ function showPage(page) {
     renderChat();
     void refreshChatTaskDetail();
     void chatNativeSurface?.refresh(false);
+    chatWorkSurface?.refresh();
     refreshChat().catch((error) => showToast(error.message));
     return;
   }

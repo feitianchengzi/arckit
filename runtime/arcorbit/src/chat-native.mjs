@@ -45,7 +45,7 @@ export function createChatNative({runManager,workSync,workbench,automation,chat,
  function taskIn(ctx,id){const t=(ctx.work.tasks||[]).find(t=>String(t.id)===String(id)&&String(t.project_id)===String(ctx.project.id));if(!t)throw Error('待办不存在、不可访问或不属于当前项目。');return t}
  async function sync(ctx){const result=await workSync.reconcile({reason:'chat-native',allProjects:false,projectIds:[String(ctx.project.id)]});const errors=(result?.errors||[]).filter(e=>!e.project_id||String(e.project_id)===String(ctx.project.id));if(errors.length)throw Error('待办同步失败：'+errors.map(e=>e.message).join('；'));return projectContext(ctx.local.id,ctx.session?.id)}
  function sourceKey(ctx,id){return JSON.stringify([ctx.scope,String(id)])}
- function publicTask(ctx,t){const s=Object.values(ctx.store.sessions||{}).flat().find(s=>String(s.task_id)===String(t.id)&&s.project_id===ctx.local.id&&(!s.workbench_account_scope||s.workbench_account_scope===ctx.scope));return {id:String(t.id),project_id:ctx.local.id,remote_project_id:String(t.project_id),content:t.content,title:String(t.content||'待办').split('\n')[0].replace(/^#+\s*/, '').slice(0,100),state:t.state,version:version(t),session_id:s?.id||'',source_session_id:ctx.store.chat?.task_sources?.[sourceKey(ctx,t.id)]||''}}
+ function publicTask(ctx,t){const s=Object.values(ctx.store.sessions||{}).flat().find(s=>String(s.task_id)===String(t.id)&&s.project_id===ctx.local.id&&(!s.workbench_account_scope||s.workbench_account_scope===ctx.scope));return {id:String(t.id),project_id:ctx.local.id,remote_project_id:String(t.project_id),content:t.content,title:String(t.content||'待办').split('\n')[0].replace(/^#+\s*/, '').slice(0,100),state:t.state,is_mine:String(t.executor_id)===String(ctx.project.current_user_id),version:version(t),session_id:s?.id||'',source_session_id:ctx.store.chat?.task_sources?.[sourceKey(ctx,t.id)]||''}}
  async function ensureMainTask(projectId,sessionId,content){
   return serial('main:'+sessionId,async()=>{
    let ctx=await projectContext(projectId,sessionId);
@@ -71,10 +71,17 @@ export function createChatNative({runManager,workSync,workbench,automation,chat,
    chat.notifyNative?.(sessionId);return projectContext(projectId,sessionId);
   });
  }
+ async function createTask(input){
+  let ctx=await projectContext(input.project_id);
+  if(!String(input.content||'').trim()||!input.request_id)throw Error('请输入目标与创建标识。');
+  const result=await workbench.command('task.create',{project_id:String(ctx.project.id),content:input.content,request_id:input.request_id,...(input.executor_id?{executor_id:input.executor_id}:{})});
+  ctx=await sync(ctx);return {task:publicTask(ctx,taskIn(ctx,result.task_id))};
+ }
  async function catalog(input){
   const store=await readStore(),session=input.session_id?findSessionById(store,input.session_id)?.session:null;
   const projectId=session?.project_id||input.project_id;const local=store.projects.find(p=>p.id===projectId);if(!local)throw Error('请选择工作区。');
   let ctx=null,error='';try{ctx=await projectContext(projectId,input.session_id);if(input.refresh)ctx=await sync(ctx)}catch(e){error=e.message}
+  if(input.tasks_only)return {project_id:projectId,remote_project_id:ctx?String(ctx.project.id):"",error,tasks:ctx?ctx.work.tasks.map(t=>publicTask(ctx,t)):[]};
   const binding=await resolveSceneSkills(local.path);
   const skills=(binding?.skills||[]).filter(s=>!s.disabled).map(s=>({id:s.name,kind:'skill',label:s.name,path:s.skillPath,project_id:projectId}));
   // The composer offers root files, not directory browsing; Chat's file tree owns navigation.
@@ -109,7 +116,7 @@ export function createChatNative({runManager,workSync,workbench,automation,chat,
   if(params.tool!=='arcorbit_todo'){
    if(args.action==='task.update')throw Error('Chat 待办写入请使用 arcorbit_todo read/update，并携带读取版本。');
    if(!ctx.session.task_id)throw Error('先创建或选择待办，再使用事情上下文能力。');
-   return workbench.invokeTool(ctx.session.task_id,params);
+   return workbench.invokeTool(ctx.session.task_id,params,{mode:'chat',sessionId,requestId:turn.requestId});
   }
   return serial('tool:'+ctx.scope+':'+ctx.project.id,async()=>{
    ctx=await sync(ctx);
@@ -142,7 +149,7 @@ export function createChatNative({runManager,workSync,workbench,automation,chat,
     const owner=taskTurnOwner(ctx.local.id,task.id);if(owner&&owner!==`chat:${sessionId}`)throw Error('待办由其他执行占用。');
     const runtime=await automation.getSnapshot({});if((runtime.active_executions||[]).some(x=>String(x.task_id)===String(task.id)))throw Error('待办有活动执行，不能覆盖。');
     const scene=await workbench.agentScene(task.id);
-    await workbench.command('task.update',{task_id:String(task.id),expected_revision:scene.revision,request_id:args.request_id||randomUUID(),input:{expected:{content:task.content,state:task.state,priority:task.priority??null},...(args.content!==undefined?{content:args.content}:{}),...(args.priority!==undefined?{priority:args.priority}:{})}},'agent');
+    await workbench.command('task.update',{task_id:String(task.id),expected_revision:scene.revision,request_id:args.request_id||randomUUID(),input:{expected:{content:task.content,state:task.state,priority:task.priority??null},reason:String(args.reason||''),...(args.content!==undefined?{content:args.content}:{}),...(args.priority!==undefined?{priority:args.priority}:{})}},'agent',{mode:'chat',sessionId,requestId:turn.requestId});
     ctx=await sync(ctx);const result={action:'update',task:publicTask(ctx,taskIn(ctx,task.id))};await receipt(ctx,result);return result;
    }
    throw Error('未知待办能力。');
@@ -180,8 +187,8 @@ export function createChatNative({runManager,workSync,workbench,automation,chat,
   const binding=await resolveSceneSkills(ctx.local.path);
   for(const ref of context.refs){if(ref.project_id!==ctx.local.id)throw Error('引用属于其他项目。');if(ref.kind==='task')taskIn(ctx,ref.id);else if(ref.kind!=='git')await workspacePath(ctx.local.path,ref.path||ref.id)}
   if(context.capability?.kind==='skill'&&!binding.skills.some(s=>s.name===context.capability.id&&!s.disabled))throw Error('该 Skill 已不可用。');
-  return `${input.text}\n用户补充消息 ${input.client_request_id}；显式能力与引用：${JSON.stringify(context)}${context.capability?.kind==='skill'?`\n用户显式调用 $${context.capability.id}`:''}`;
+  return `${input.text}\n${AUTO_BRIEF_INSTRUCTIONS}\n用户补充消息 ${input.client_request_id}；显式能力与引用：${JSON.stringify(context)}${context.capability?.kind==='skill'?`\n用户显式调用 $${context.capability.id}`:''}`;
  }
  async function settled(sessionId){turns.delete(sessionId);bridge.revoke(sessionId);leases.get(sessionId)?.();leases.delete(sessionId)}
- return {catalog,openTask,turnContext,supplement,settled,authorizeSession,invokeTool,async close(){for(const id of turns.keys())await settled(id);bridge.close()}};
+ return {catalog,openTask,createTask,ensureMainTask,turnContext,supplement,settled,authorizeSession,invokeTool,async close(){for(const id of turns.keys())await settled(id);bridge.close()}};
 }

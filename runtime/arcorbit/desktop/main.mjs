@@ -225,7 +225,7 @@ app.whenReady().then(async () => {
     acceptedSessionKinds:['chat','automation-task'],
     authorizeSession:(session,context)=>chatNative?.authorizeSession(session,context) ?? true,
     getTurnContext: input => chatNative.turnContext(input),
-    onTurnSettled:async ({sessionId})=>{await chatNative?.settled(sessionId);await projectWorkbench?.settleChat(sessionId);},
+    onTurnSettled:async ({sessionId,requestId,cancelled})=>{await chatNative?.settled(sessionId);await projectWorkbench?.settleChat({sessionId,requestId,cancelled});},
     getCodexExecutable: () => codexExecutableResolver.getResolved(),
     setupReadinessPreflight: async (projectRoot) => {
       await codexSetupManager.assertReady();
@@ -704,6 +704,7 @@ function registerIpc() {
   handle('arckit:chat-git', (event, action, input) => {
     assertMainRenderer(event); return chatGit.command(action, input || {});
   });
+  handle("arckit:chat-native-create", async (event,input) => {assertMainRenderer(event);return chatNative.createTask(input || {});});
   handle("arckit:chat-native-open", async (event,input) => {assertMainRenderer(event);return chatNative.openTask(input || {});});
   handle("arckit:chat-snapshot", async (event, input) => {
     assertMainRenderer(event);
@@ -830,7 +831,15 @@ function registerIpc() {
   handle("arckit:platform-work-inspector-width", async (_event, widthPx) => (
     platformCoordinator.setWorkInspectorWidth(widthPx)
   ));
-  handle("arckit:platform-action", async (_event, command, input) => platformCoordinator.executeAction(command, input));
+  handle("arckit:platform-action", async (event, command, input) => {
+    assertMainRenderer(event);
+    if((command==='task.update' && input?.content!==undefined)||command==='task.replace_project'){
+      const id=String(input.task_id||input.source_task_id||'');
+      const runtime=await automationCoordinator.getSnapshot({});
+      if((runtime.active_executions||[]).some(e=>String(e.task_id)===id))throw Error('Auto 尚未释放执行，请先暂停再编辑待办正文。');
+    }
+    return platformCoordinator.executeAction(command,input);
+  });
   handle("arckit:feedback-v2-messages", async (event, input) => {
     assertMainRenderer(event);
     return settleFeedbackV2Ipc(() => platformCoordinator.getFeedbackV2Messages(input));

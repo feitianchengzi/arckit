@@ -5,7 +5,7 @@ import { PROXY_ENV_KEYS } from './network-settings.mjs';
 import { spawn } from "node:child_process";
 import { taskDisplayTitle } from "./task-display-title.mjs";
 
-export function buildCodexCliHandoffPrompt({ caseId = "", taskTitle = "", taskIntent = "", sceneSkillBinding = null } = {}) {
+export function buildCodexCliHandoffPrompt({ caseId = "", taskTitle = "", taskIntent = "", sceneSkillBinding = null, auto = null } = {}) {
   if (!/^CASE-\d{8}-\d{3}$/.test(String(caseId))) {
     throw new Error("Codex CLI handoff requires an authoritative Case id.");
   }
@@ -15,6 +15,7 @@ export function buildCodexCliHandoffPrompt({ caseId = "", taskTitle = "", taskIn
     "你正在从 ArcOrbit 接管一个进行中的待办。",
     `当前已绑定 Case：${caseId}。先读取该 Case 的 fresh canonical state，再继续推进。`,
     taskTitle ? `待办：${taskDisplayTitle(taskTitle)}` : "",
+    ...(auto ? [`Auto 执行上下文：${JSON.stringify(auto)}`, "读取 auto.instructions；仍通过 auto.state_script 维护当前执行的进度和交接。结束前 fresh-read 并记录 handoff，final 正常汇报。CLI 接管不新增 Git 交付授权。"] : []),
     "自动执行 state-driven loop 直到 Case 完成，仅在确实需要人工介入时暂停。",
     "继续使用当前对话上下文，并以 fresh Project/Case State 和稳定事实源覆盖冲突的旧事实。",
     ...(sceneSkillBinding ? [

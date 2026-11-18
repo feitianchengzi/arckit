@@ -10,7 +10,7 @@ Agent 从 trusted snapshot 恢复 Project revision、state_definition 与当前 
 
 ## 执行边界
 
-同一 Agent 在一个 turn 中从 fresh state 独立判断当前满足场景前置的最重要有界验收主张，并只完成该 Gap。Gap 聚焦当前最关键、最值得独立解决的问题。新事实支持当前缺口时继续使用；暴露独立缺口时记录必要候选，提交后重新选择。当前缺口完成后不继续解决下一缺口。尚未完成时允许保留同一个 Gap 跨轮推进。Agent 可以选择现有 `candidate`，也可以提出并当轮完成一个 `fresh` Gap；已知义务与真实依赖应保留，但上一轮不预测未知后续 gaps 或 impacts。Runtime 不依据 decision/invariant 文本生成 skill、路径、权限或执行角色。真实权限只来自用户授权、sandbox、approval policy 和 destructive-action 规则。
+同一 Agent 在语义 Loop 开始时从 fresh state 判断当前最重要的有界验收主张，围绕该 Gap 连续执行；Loop 与 Chat turn 的关系按 round-boundary-contract。Gap 聚焦当前最关键、最值得独立解决的问题。新事实支持当前缺口时继续使用；暴露独立缺口时记录必要候选，提交后重新选择。当前缺口完成后提交并 fresh-read，可在同一 turn 独立选择下一缺口；同一缺口未完成时可跨 turn 恢复继续，不因 turn 边界强制 partial。Agent 可以选择现有 `candidate`，也可以提出并当轮完成一个 `fresh` Gap；已知义务与真实依赖应保留，但上一轮不预测未知后续 gaps 或 impacts。Runtime 不依据 decision/invariant 文本生成 skill、路径、权限或执行角色。真实权限只来自用户授权、sandbox、approval policy 和 destructive-action 规则。
 
 ## 停止与责任
 

@@ -60,7 +60,7 @@ export function createChatNativeSurface({api,coordinator,getProject,getSession,r
  document.getElementById('chatView').addEventListener('click',e=>{const b=e.target.closest('[data-native-task]');if(b)performAction(()=>openTask(b.dataset.nativeTask))});
  function paint(){
   association.hidden=Boolean(getSession());associationInput.checked=state().auto_associate_task!==false;associationInput.disabled=state().sending;
-  const s=getSession(),t=catalog?.tasks?.find(t=>t.id===s?.task_id);identity.hidden=!s?.task_id;identity.innerHTML=s?.task_id?`本会话对应待办 #${esc(s.task_id)} · ${esc(t?.state||'待读取')} <button type="button" data-read>查看最新内容</button>${s.execution?.resumable?` <button type="button" data-resume>继续 Auto</button>`:""}${s.source_session_id?` <button data-source="${esc(s.source_session_id)}">创建来源</button>`:''}`:'';
+  const s=getSession(),t=catalog?.tasks?.find(t=>t.id===s?.task_id);identity.hidden=!s?.task_id;identity.innerHTML=s?.task_id?`本会话对应待办 #${esc(s.task_id)} · ${esc(t?.state||'待读取')} <button type="button" data-read>查看最新内容</button>${s.execution?.resumable&&!document.getElementById('chatAutoControls')?` <button type="button" data-resume>继续 Auto</button>`:""}${s.source_session_id?` <button data-source="${esc(s.source_session_id)}">创建来源</button>`:''}`:'';
   for(const button of identity.querySelectorAll('[data-read],[data-resume]'))button.disabled=active(s)||state().sending;
   identity.querySelector('[data-read]')?.addEventListener('click',()=>performAction(async()=>{await coordinator.send({text:'读取本会话对应待办的最新内容。',preserve_draft:true});render()}));
   identity.querySelector('[data-resume]')?.addEventListener('click',()=>performAction(async()=>{
@@ -76,7 +76,6 @@ export function createChatNativeSurface({api,coordinator,getProject,getSession,r
   const key=JSON.stringify(owner()),ownerChanged=key!==currentKey;if(ownerChanged){request++;currentKey=key;catalog=null}
   const c=context();chips.innerHTML=[c.capability,...c.refs].filter(Boolean).map(x=>`<span title="${esc(x.kind==='git'?`${x.path} · ${x.mode} · ${x.commit||x.revision}`:x.path||x.label)}">${esc(x.label)} <button type="button" aria-label="移除 ${esc(x.label)}" data-remove="${esc(x.kind+':'+x.id)}">×</button></span>`).join('');chips.querySelectorAll('[data-remove]').forEach(b=>b.onclick=()=>{const next=structuredClone(context());if(next.capability?.kind+':'+next.capability?.id===b.dataset.remove)next.capability=null;next.refs=next.refs.filter(x=>x.kind+':'+x.id!==b.dataset.remove);coordinator.setNativeContext(next);render();input.focus()});
   model.textContent='模型能力 · '+(state().configuration.reasoning_effort||'默认');model.title=state().configuration.model;invoke.disabled=model.disabled=!owner().project_id;
-  association.hidden=Boolean(getSession());associationInput.checked=state().auto_associate_task!==false;associationInput.disabled=state().sending;
   const s=getSession();if((c.capability||c.refs.length)&&owner().project_id&&!active(s)&&!state().sending)document.getElementById('chatSendButton').disabled=false;
   paint();if(ownerChanged)void load();
  }

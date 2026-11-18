@@ -853,7 +853,7 @@ export function createDesktopRunManager({
       args.push("--model", run.model, "--reasoning-effort", run.reasoning_effort);
     }
 
-    const taskAgentEnv = await getTaskAgentEnvironment({ projectId: project.id, taskId: run.task_id, runId: run.id });
+    const taskAgentEnv = await getTaskAgentEnvironment({ projectId: project.id, taskId: run.task_id, runId: run.id, mode:'auto', brief_snapshot:run.runtime_context?.brief_snapshot });
     const child = host.spawn(runtimeBin, args, {
       cwd: runtimeCwd,
       stdio: ["pipe", "pipe", "pipe"],
@@ -871,6 +871,7 @@ export function createDesktopRunManager({
       run,
       lifecycleRunSpan,
       stdout: "",
+      stderrDiagnostic: "",
       aborting: false,
       eventWrite: Promise.resolve(),
       persistedMessageRevisions: new Map([[run.activity.messages[0].id, run.activity.messages[0].revision]]),
@@ -900,6 +901,7 @@ export function createDesktopRunManager({
       stderrLineBuffer = lines.pop() || "";
       for (const line of lines.filter(Boolean)) {
         const parsed = parseEventLine(line);
+        if(!parsed?.event) activeRun.stderrDiagnostic=(activeRun.stderrDiagnostic+line+'\n').slice(-16000);
         recordChildLifecycleEvent(run, parsed?.event);
         applyRunEvent(run, { line, parsed });
         const event = parsed?.event;
@@ -939,6 +941,7 @@ export function createDesktopRunManager({
         const line = stderrLineBuffer;
         stderrLineBuffer = "";
         const parsed = parseEventLine(line);
+        if(!parsed?.event) activeRun.stderrDiagnostic=(activeRun.stderrDiagnostic+line+'\n').slice(-16000);
         recordChildLifecycleEvent(run, parsed?.event);
         applyRunEvent(run, { line, parsed });
         const event = parsed?.event;
@@ -980,6 +983,10 @@ export function createDesktopRunManager({
       active.activityEmitTimer = null;
     }
     const { run } = active;
+    if (active.stderrDiagnostic) {
+      await appendText(run.error_file, active.stderrDiagnostic);
+      if (status === "failed" && !errorMessage) errorMessage = active.stderrDiagnostic.trim();
+    }
     if (stdout.trim() && status !== "aborted") {
       await writeFile(run.result_file, stdout, "utf8");
     }
@@ -999,7 +1006,7 @@ export function createDesktopRunManager({
         errorMessage = semanticFailure;
       }
     }
-    if (errorMessage) {
+    if (errorMessage && errorMessage !== active.stderrDiagnostic.trim()) {
       await appendText(run.error_file, `${errorMessage}\n`);
     }
     if (active.aborting) {
