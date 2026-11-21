@@ -304,3 +304,27 @@ test('Idea Chat respects explicit direct skill selection without sending a skill
  assert.match(calls[0].prompt,/直接可发现的 \$arckit-product-assets/);
  assert.doesNotMatch(calls[0].prompt,/\$arcforge-on-demand/);
 });
+
+test('GitHub source survives coordinator restart and clones only after directory confirmation',async t=>{
+ let clones=0;let remote;
+ const f=await fixture(t,{runCommand:async(bin,args,options)=>{
+  if(bin==='git'&&args[0]==='clone'){
+   clones++;assert.equal(args[2],url);
+   await runProductCommand('git',['clone','--',remote,args.at(-1)],options);
+   await runProductCommand('git',['-C',args.at(-1),'remote','set-url','origin',url]);return '';
+  }
+  return runProductCommand(bin,args,options);
+ }});
+ remote=join(f.root,'remote.git');await runProductCommand('git',['init','--bare',remote]);
+ const p=await f.coordinator.command('create',{git_url:url});
+ assert.equal(clones,0);assert.equal(f.creates(),0);await f.coordinator.close();
+ const c=createProductCoordinator(f.options);t.after(()=>c.close());
+ const restored=await c.detail(p.id);assert.equal(restored.source_git_url,url);assert.equal(restored.plan.git_url,url);
+ const context=await c.tool(p.id,{tool:'product_context',arguments:{}});
+ assert.equal(context.interaction.locations.repository_source,url);assert.match(context.interaction.material_action,/GitHub/);
+ const target=join(f.root,'chosen');await mkdir(target);await c.chooseWorkspace(p.id,target);
+ const a=await approve(c,p.id,{...restored.plan,workspace_path:target});assert.equal(clones,0);
+ const done=await c.command('execute',{id:p.id,approved_digest:a.approved_digest});
+ assert.equal(clones,1);assert.equal(done.kind,'formal');assert.equal(done.material_path,target);
+ assert.equal((await protocol.readRecord(target)).idea.id,p.id);assert.equal(f.creates(),1);
+});

@@ -86,7 +86,7 @@
   - default.html 统一顶部与范围内对象的可操作入口：范围切换、草稿恢复及本地模拟。✅
   - page-states.html Idea 列表状态与恢复。辅助状态说明 (62行)
   - interaction.md Idea 列表状态与恢复。✅ (27行)
-- idea-add/ 添加 Idea：从空白或材料建立可恢复 Idea，在可编辑资料区与对话区协作完成接入。✅
+- idea-add/ 添加 Idea：从空白、材料或 GitHub 地址建立可恢复 Idea，在可编辑资料区与对话区协作完成接入。✅
   - default.html 统一顶部与范围内对象的可操作入口：范围切换、草稿恢复及本地模拟。✅
   - page-states.html 添加 Idea状态与恢复。辅助状态说明 (160行)
   - interaction.md 添加 Idea状态与恢复。✅ (46行)

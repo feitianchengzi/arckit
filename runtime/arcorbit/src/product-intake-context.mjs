@@ -10,7 +10,7 @@ export function intakeInteraction(p, candidates={}, plan=p.plan) {
   const source=p.source_path || p.material_path || '';
   const target=p.kind==='formal'?p.material_path:directory==='material'?p.material_path || '':v.directory==='managed'?'':v.workspace_path || '';
   const selected=DIRECTORY_OPTIONS.find(x=>x.value===directory);
-  const transfer=source?(source===target?'原地保留材料，不复制。':'复制材料到正式目录，保留来源；不复制原 .git、依赖缓存、凭据与符号链接，不覆盖不同内容。'):'空白 Idea，仅准备仓库和产品管理记录。';
+  const transfer=source?(source===target?'原地保留材料，不复制。':'复制材料到正式目录，保留来源；不复制原 .git、依赖缓存、凭据与符号链接，不覆盖不同内容。'):p.source_git_url?'GitHub 仓库来源；确认接入后在所选正式目录准备仓库和产品管理记录。':'空白 Idea，仅准备仓库和产品管理记录。';
   const field=(label,value,meaning,options)=>({label,value,meaning,...options?{options}: {}});
   return {page:'idea-add',revision:p.record.revision,plan_source:plan?'saved_or_explicit_plan':'not_prepared',
     fields:{
@@ -32,7 +32,7 @@ export function intakeInteraction(p, candidates={}, plan=p.plan) {
       'plan.directory':{...field('正式工作目录',directory,selected?.effect,DIRECTORY_OPTIONS),selected_label:selected?.label || '',actual_path:target,material_action:transfer},
       'plan.workspace_path':field('正式目录位置',target,'本机路径；其他目录需原生选择或明确使用已有项目绑定。Agent 不能凭提案授权任意路径。')
     },
-    locations:{material_source:source,formal_workspace:target,agent_workspace:p.workspace,agent_workspace_purpose:'应用内部会话工作区，不是正式源码目录'},
+    locations:{material_source:source,repository_source:p.source_git_url || '',formal_workspace:target,agent_workspace:p.workspace,agent_workspace_purpose:'应用内部会话工作区，不是正式源码目录'},
     material_action:transfer,source_control_effect:'接入不自动提交或推送源码；共享只推送产品管理记录，正文需另外通过 Git 同步。',
     existing_project_workspace:project?.local_project_path || '',authorized_workspaces:p.workspace_grants || [],
     proposal:p.proposal?{id:p.proposal.id,revision:p.proposal.revision,adoption:'待用户采纳；不能当作已保存或已确认方案'}:null,

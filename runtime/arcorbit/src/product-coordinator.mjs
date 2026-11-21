@@ -113,9 +113,12 @@ export function createProductCoordinator({ dataDir, privateRoot = dataDir, proto
   }
   async function create(input={}) {
     await init(); const scope=await account();
+    const sourceUrl=input.git_url===undefined?'':githubUrl(input.git_url);
+    if(sourceUrl && input.material_path)throw new Error('请选择一种 Idea 来源。');
     let material=''; if(input.material_path) {material=await realpath(input.material_path);if(!(await lstat(material)).isDirectory())throw new Error('请选择材料目录。');}
     const id=randomUUID(); const workspace=join(dataDir,'product-workspaces',id);
-    const p={id,scope,conversation_key:id,kind:input.kind==='product'?'product':'temporary',name:String(input.name || (material?basename(material):'新的 Idea')).slice(0,160),record:protocol.emptyRecord(id),material_path:material,source_path:material,workspace,remote_project_id:'',plan:null,proposal:null,approved_digest:'',receipts:{},sync:{status:'local',base_sha:'',base_digest:'',url:''},created_at:stamp(),updated_at:stamp()};
+    const p={id,scope,conversation_key:id,kind:input.kind==='product'?'product':'temporary',name:String(input.name || (material?basename(material):sourceUrl?sourceUrl.replace(/\/$/,'').split('/').at(-1).replace(/\.git$/,''):'新的 Idea')).slice(0,160),record:protocol.emptyRecord(id),material_path:material,source_path:material,source_git_url:sourceUrl,workspace,remote_project_id:'',plan:null,proposal:null,approved_digest:'',receipts:{},sync:{status:'local',base_sha:'',base_digest:'',url:''},created_at:stamp(),updated_at:stamp()};
+    if(sourceUrl)p.plan=normalizePlan({mode:'create',name:p.name,repository:'existing',git_url:sourceUrl,directory:'selected'} ,true);
     await store.update(s=>{s.ideas.push(p);});
     try{await mkdir(workspace,{recursive:true,mode:0o700});}catch(e){return update(id,d=>{d.workspace_error=e.message;});}
     emit(id);return p;

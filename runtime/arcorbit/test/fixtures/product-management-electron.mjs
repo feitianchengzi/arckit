@@ -7,6 +7,7 @@ import * as protocol from '../../../../definition/skills/arckit-product-assets/s
 import { runProductCommand } from '../../src/product-git.mjs';
 import { createProductCoordinator } from '../../src/product-coordinator.mjs';
 const here=dirname(fileURLToPath(import.meta.url));
+const evidenceDir=process.env.ARCORBIT_EVIDENCE_DIR || await mkdtemp(join(tmpdir(),'arcorbit-product-evidence-'));await mkdir(evidenceDir,{recursive:true});
 const root=await mkdtemp(join(tmpdir(),'arcorbit-product-ui-'));app.setPath('userData',join(root,'electron'));process.env.ARCORBIT_PRODUCT_FIXTURE='1';
 await app.whenReady();const errors=[];let product;
 try {
@@ -22,6 +23,8 @@ try {
  product.onEvent(event=>window.webContents.send('fixture:product-event',event));
  window.webContents.on('console-message',(_e,level,message)=>{if(level>=2)errors.push(message);});
  await window.loadFile(join(here,'../../desktop/renderer/index.html'));
+ await window.webContents.executeJavaScript(`(async()=>{await new Promise(r=>setTimeout(r,500));document.querySelector('[data-page=idea]').click();await new Promise(r=>setTimeout(r,300));document.querySelector('#ideaListHost [data-product-action=new]').click();await new Promise(r=>setTimeout(r,100));})()`);
+ await window.capturePage().then(image=>writeFile(join(evidenceDir,'idea-start.png'),image.toPNG()));
  const result=await window.webContents.executeJavaScript(`(async()=>{
   const wait=async(fn,label)=>{for(let i=0;i<150;i++){if(fn())return;await new Promise(r=>setTimeout(r,30));}throw new Error('Timeout: '+label);};
   const click=s=>{const e=document.querySelector(s);if(!e)throw new Error('Missing '+s);e.click();};
@@ -47,6 +50,6 @@ try {
  })()`);
  const records=await product.refresh();const files=await protocol.readRecord(material);
  await window.webContents.executeJavaScript(`document.querySelector('[data-page="idea"]').click()`);
- await window.capturePage().then(image=>writeFile('/private/tmp/arcorbit-idea-production.png',image.toPNG()));
+ await window.capturePage().then(image=>writeFile(join(evidenceDir,'idea-production.png'),image.toPNG()));
  process.stdout.write(JSON.stringify({result,formal_count:records.ideas.filter(p=>p.kind==='formal').length,stored_idea:Boolean(files?.idea),errors}));window.destroy();
 } catch(e){process.stderr.write(e.stack+'\n');process.exitCode=1;}finally{await product?.close();await rm(root,{recursive:true,force:true});app.quit();}

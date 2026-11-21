@@ -150,3 +150,31 @@ test('Product list and detail follow shared scope while preserving product-speci
  assert.match(f.$('#productListHost').textContent,/Design review/);assert.match(f.$('#productListHost').textContent,/Second product/);
  assert.equal((await f.c.detail(a.id)).remote_project_id,'p1');assert.equal((await f.c.detail(b.id)).remote_project_id,'p2');
 });
+
+test('GitHub source creates a recoverable local Idea with an existing repository plan',async t=>{
+ const {c,$,input,surface,turns}=await fixture(t);
+ input('#ideaGithubUrl',' https://github.com/example/source.git ');
+ $('#ideaGithubForm').dispatchEvent(new window.Event('submit',{bubbles:true,cancelable:true}));
+ await wait(()=>$('#ideaTitle').textContent==='source','repository Idea created');
+ const p=(await c.snapshot()).ideas.find(p=>p.name==='source');
+ assert.equal(p.source_git_url,'https://github.com/example/source.git');
+ assert.equal(p.plan.git_url,p.source_git_url);assert.equal(p.plan.repository,'existing');
+ assert.equal(p.plan.directory,'selected');assert.equal(p.material_path,'');
+ assert.equal(p.remote_project_id,'');assert.equal(p.approved_digest,'');assert.equal(turns.length,0);
+ assert.match($('#ideaEditor').textContent,/GitHub 仓库/);
+ await surface.show('idea');
+ const recovered=await c.detail(p.id);assert.equal(recovered.source_git_url,p.source_git_url);
+ assert.equal(recovered.plan.git_url,p.source_git_url);
+});
+
+test('GitHub source rejects invalid and credential-bearing addresses without creating records',async t=>{
+ const {c,$,input}=await fixture(t);const before=(await c.snapshot()).ideas.length;
+ for(const git_url of ['', 'https://example.com/owner/repo','https://token@github.com/owner/repo','https://github.com/owner/repo/tree/main']){
+  await assert.rejects(c.command('create',{git_url}),/GitHub/);
+ }
+ input('#ideaGithubUrl','https://example.com/owner/repo');
+ $('#ideaGithubForm').dispatchEvent(new window.Event('submit',{bubbles:true,cancelable:true}));
+ await wait(()=>$('#ideaGithubError').textContent.includes('GitHub'),'inline error');
+ assert.equal($('#ideaGithubUrl').value,'https://example.com/owner/repo');
+ assert.equal($('#ideaGithub').disabled,false);assert.equal((await c.snapshot()).ideas.length,before);
+});

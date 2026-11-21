@@ -210,7 +210,7 @@
           <section id="ideaAddView" class="app-view" data-page-view="idea-add">
             <div class="product-intake-page">
               <header class="product-heading"><div><p class="eyebrow">IDEA</p><h1 id="ideaTitle">添加 Idea</h1><p id="ideaStatus">选择文件夹，或从空白开始。</p></div><button id="ideaBack" class="secondary-button" type="button">返回 Idea</button></header>
-              <div id="ideaStart" class="product-empty"><h2>把想法放进 ArcOrbit</h2><p>选择材料后，Agent 会开始阅读并准备接入方案；不会自动创建远端资源。</p><button id="ideaFolder" class="primary-button" type="button">选择文件夹</button><button id="ideaBlank" class="secondary-button" type="button">创建空白 Idea</button></div>
+              <div id="ideaStart" class="product-empty"><h2>把想法放进 ArcOrbit</h2><p>选择材料后，Agent 会开始阅读并准备接入方案；不会自动创建远端资源。</p><button id="ideaFolder" class="primary-button" type="button">选择文件夹</button><button id="ideaBlank" class="secondary-button" type="button">创建空白 Idea</button><form id="ideaGithubForm"><label class="product-field"><span>GitHub 仓库地址</span><input id="ideaGithubUrl" type="text" required placeholder="https://github.com/owner/repository" autocomplete="off" spellcheck="false"></label><p>先创建本机 Idea；选择正式目录并确认接入后下载仓库。</p><button id="ideaGithub" class="secondary-button" type="submit">从 GitHub 仓库创建</button><p id="ideaGithubError" role="alert"></p></form></div>
               <div id="ideaBody" class="product-intake-body hidden">
                 <section id="ideaEditor" class="product-editor" aria-label="Idea 内容与接入方案"></section>
                 <section class="product-conversation" aria-label="Idea Agent 协作">

@@ -93,6 +93,8 @@ export function createProductSurface({api,normalizeChatSnapshot,formatTime,perfo
   }
   el('ideaChatRetry').onclick=()=>action(loadChat);
   el('ideaBack').onclick=()=>action(()=>navigate('idea'));
+  let creatingGithub=false;
+  el('ideaGithubForm').onsubmit=e=>{e.preventDefault();if(creatingGithub)return;const input=el('ideaGithubUrl');const git_url=input.value;const o=owner();creatingGithub=true;el('ideaGithub').disabled=true;el('ideaGithubError').textContent='';return action(async()=>{try{const p=await api.productCommand('create',{git_url});await load();if(isOwner(o)){input.value='';await open(p.id);}}catch(e){if(isOwner(o))el('ideaGithubError').textContent=e.message;throw e;}finally{creatingGithub=false;el('ideaGithub').disabled=false;}});};
   el('ideaBlank').onclick=()=>action(async()=>{const p=await api.productCommand('create',{});await load();await open(p.id);});
   el('ideaFolder').onclick=()=>action(async()=>{const p=await api.pickProductMaterial({});if(p){await load();await open(p.id);if(current?.id===p.id&&page==='idea-add')await prepare(true);}});
   function header(title,subtitle){return `<header class="product-heading"><div><p class="eyebrow">PRODUCT</p><h1>${title}</h1><p>${subtitle}</p></div><div>${button('refresh','刷新')}${button('new','添加 Idea')}</div></header>`;}
@@ -118,7 +120,7 @@ export function createProductSurface({api,normalizeChatSnapshot,formatTime,perfo
   }
   function renderIntake() {
     el('ideaStart').classList.toggle('hidden',Boolean(current));el('ideaBody').classList.toggle('hidden',!current);
-    el('ideaTitle').textContent=current?.name||'添加 Idea';el('ideaStatus').textContent=current?label(current):'选择文件夹，或从空白开始。';
+    el('ideaTitle').textContent=current?.name||'添加 Idea';el('ideaStatus').textContent=current?label(current):'选择文件夹、输入 GitHub 仓库地址，或从空白开始。';
     if(!current)return;
     const host=el('ideaEditor'),scroll=host.scrollTop,focus=document.activeElement;
     const focused=host.contains(focus)?{field:focus.dataset.field,asset:focus.dataset.asset,key:focus.dataset.key,start:focus.selectionStart,end:focus.selectionEnd}:null;
