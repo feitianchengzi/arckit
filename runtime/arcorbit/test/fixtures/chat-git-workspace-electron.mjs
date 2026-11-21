@@ -24,7 +24,7 @@ try {
  await writeFile(join(base,'ui.html'),`<!doctype html><html data-theme="light"><head><base href="${pathToFileURL(renderer+'/').href}">${css}</head><body class="chat-active chat-details-open" style="display:block;height:100vh;overflow:hidden">${chat}</body></html>`);
  win=new BrowserWindow({show:false,width:1440,height:900,webPreferences:{preload:fileURLToPath(new URL('../../desktop/preload.cjs',import.meta.url)),contextIsolation:true,sandbox:false}});
  const errors=[];win.webContents.on('console-message',(_e,level,message)=>{if(level>=3&&!message.includes('Content Security Policy'))errors.push(message);});
- const run=s=>win.webContents.executeJavaScript(s,true),wait=async s=>{for(let i=0;i<150;i++){if(await run(s))return;await new Promise(r=>setTimeout(r,100));}throw Error('timeout '+s);};
+ const run=s=>win.webContents.executeJavaScript(s,true),wait=async s=>{for(let i=0;i<150;i++){if(await run(s))return;await new Promise(r=>setTimeout(r,100));}await writeFile(join(output,'timeout-dom.html'),await run('document.getElementById("chatGitPanel").outerHTML'));throw Error('timeout '+s);};
  const click=async selector=>{await run(`document.querySelector(${JSON.stringify(selector)}).click()`);};
  await win.loadFile(join(base,'ui.html'));
  await run(`(async()=>{
@@ -47,6 +47,32 @@ try {
  for(let i=0;i<150&&workspaceReads===settledReads;i++)await new Promise(r=>setTimeout(r,100));
  assert.ok(workspaceReads>settledReads,'external edit must still refresh the panel');
  await wait(`!document.querySelector('#chatGitPanel [role="status"]')`);
+ // Exercise the production list with real staged and unstaged files.
+ const longPath='alpha/parent/very-long-deep-directory/another-directory/component-name.js';
+ await mkdir(join(root,dirname(longPath)),{recursive:true});await writeFile(join(root,longPath),'one\n');git('add',longPath);await writeFile(join(root,longPath),'two\n');await writeFile(join(root,'z-last.txt'),'new\n');
+ await click('[data-git-action="refresh"]');await wait(`document.querySelectorAll('[data-git-row]').length===3&&!document.querySelector('#chatGitPanel [role="status"]')`);
+ assert.deepEqual(await run(`[...document.querySelectorAll('[data-git-row]')].map(r=>r.dataset.path)`),[longPath,'app.js','z-last.txt']);
+ assert.equal(await run(`document.querySelector('[data-git-stage]').indeterminate`),true);
+ assert.equal(await run(`document.querySelectorAll('[data-git-row] button').length`),3,'only the file opener remains in each row');
+ await run(`document.querySelector('[data-git-row]').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}))`);
+ assert.equal(await run(`document.activeElement.textContent`),'查看差异');
+ await run(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}))`);
+ assert.equal(await run(`document.activeElement.textContent`),'查看已暂存差异');
+ await run(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`);
+ assert.equal(await run(`!!document.activeElement.closest('[data-git-row]')`),true);
+ await wait(`(()=>{const input=document.querySelector('[data-git-stage]');if(!input||input.disabled)return false;input.click();return true;})()`);
+ await wait(`!document.querySelector('#chatGitPanel [role="status"]')&&!document.querySelector('[data-git-stage]').indeterminate`);
+ assert.equal(git('diff','--',longPath),'');assert.match(git('diff','--cached','--',longPath),/two/);
+ await wait(`(()=>{const input=document.querySelector('[data-git-stage]');if(!input||input.disabled)return false;input.click();return true;})()`);
+ await wait(`!document.querySelector('#chatGitPanel [role="status"]')&&!document.querySelector('[data-git-stage]').checked`);
+ assert.equal(git('diff','--cached','--',longPath),'');
+ await run(`document.getElementById('chatGitPanel').style.width='260px'`);
+ await new Promise(r=>setTimeout(r,200));
+ const label=await run(`document.querySelector('[data-full-path]').textContent`);
+ assert.ok(label.endsWith('component-name.js'));assert.ok(label.includes('…'));assert.ok(label.startsWith('alpha/'));
+ await writeFile(join(output,'git-panel-narrow.png'),(await win.webContents.capturePage()).toPNG());
+ await run(`document.getElementById('chatGitPanel').style.width=''`);
+ await rm(join(root,'alpha'),{recursive:true});await rm(join(root,'z-last.txt'));await click('[data-git-action="refresh"]');await wait(`document.querySelectorAll('[data-git-row]').length===1&&!document.querySelector('#chatGitPanel [role="status"]')`);
  await click('[data-git-action="file"]');await wait(`!!document.querySelector('.git-code-line.addition')`);
  assert.equal(await run(`document.querySelector('.chat-main').classList.contains('has-chat-file')`),true);
  await click('[data-git-doc="layout"]');await wait(`!!document.querySelector('.git-split-row')`);
