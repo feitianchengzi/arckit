@@ -33,7 +33,7 @@
   - product-continuity.html 产品续接：添加 Idea、独立新消息和本机草稿。✅ (5行)
 - chat-workspace/ 新会话底部可选关联待办，默认关联；说明与正式原型已同步。正式一体式工作空间：采纳 A 三栏及窄图标导航、页内对话/待办 Tab、五入口（Chat/项目/团队/工程/设置）与项目分组，Chat/Work 同一身份，Auto 就地接力，项目页容纳 Idea 至反馈的生命周期及产品集维护，团队治理、内置工程能力和分类设置及局部保存。✅（交互原型，不代表生产兑现）
   - default.html 产品入口：中央标题与对话、全高待办/文件/Git 综合栏。（33 行）
-  - git-workspace/default.html Git 工作区与顶部临时／保留页；右栏操作、中央 Diff、自由 Chat 和引用目标规则（已采纳 V8，本地模拟）。
+  - git-workspace/default.html Git 工作区、快进／分叉自动合并与顶部临时／保留页；右栏操作、中央 Diff、自由 Chat 和引用目标规则（已采纳 V8，本地模拟）。
   - scenarios.html 独立场景目录：空态、离线、失败、外部等待、他人占用、冲突、权限、验收及长内容。（142 行）
   - interaction.md 正式交互策略、连续性和模拟边界。（120 行）
   - coverage.md 场景操作、恢复与实际验证口径。（65 行）

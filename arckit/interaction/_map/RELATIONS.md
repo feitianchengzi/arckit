@@ -143,6 +143,6 @@ Chat Git：项目名称与紧凑 Git 符号计数组保持单行，空间不足�
 
 - 网络与代理：chat-workspace/interaction.md 与 unified/suite-settings.js 定义应用和 Codex 独立三态配置、草稿保留、保存/刷新/测试及 PAC 失败反馈；规格见 spec/arcorbit-distribution.md，技术边界见 tech/arcorbit/installer-supply-chain.md。
 
-- Chat Git 工作区：`chat-workspace/git-workspace/default.html` → `chat-workspace/interaction.md`；采纳 Git 右栏、中央 Diff 与临时／保留 Tab，已有 Chat 从左栏选择。
+- Chat Git 工作区：`chat-workspace/git-workspace/default.html` → `chat-workspace/interaction.md`；采纳 Git 右栏分支下拉（本地／远端、创建／切换／刷新）、单行历史 → 提交文件列表 → 中央 Diff 与临时／保留 Tab，已有 Chat 从左栏选择。Chat 拉取快进或自动 merge，冲突复用现有处理；Release 保持原策略。
 
 - engineering-profile 的 Auto 选择依赖 arcorbit-scene-skills 规格；运行绑定和续跑状态由 automation-workspace 展示。

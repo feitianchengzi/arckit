@@ -26,6 +26,6 @@ test('real workspace stages one hunk, rejects stale changes, unstages, commits o
  const remote=await mkdtemp(join(tmpdir(),'git-ui-remote-'));t.after(()=>rm(remote,{recursive:true,force:true}));execFileSync('git',['init','--bare',remote]);git('remote','add','origin',remote);
  let state=await call('workspace');const push={revision:state.revision,remote:'origin',ref:'feature/git-ui',setUpstream:true};
  const prep=await call('prepare-change',{operation:'push',args:push});result=await call('change',{operation:'push',args:{...push,token:prep.token}});assert.equal(result.ok,true,result.error);assert.equal(result.snapshot.tracking,'origin/feature/git-ui');
- result=await call('change',{operation:'pull',args:{revision:result.snapshot.revision}});assert.equal(result.ok,true,result.error);
+ result=await call('change',{operation:'pull',args:{revision:result.snapshot.revision}});assert.equal(result.ok,false);assert.match(result.error,/本地修改/);
  account='b';await assert.rejects(call('change',{operation:'stage',args:{revision:result.snapshot.revision,paths:['a.txt']}}),/变化/);
 });

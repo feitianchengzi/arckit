@@ -48,8 +48,8 @@ export function createChatGitDetails({ repository = createRepositoryService() } 
         const id = commitId(input.commit);
         const description = await git(repo.root, ['show', '-s', '--format=%H%n%an%n%aI%n%B', id, '--']);
         // First-parent comparison also covers merge commits; --root covers the initial commit.
-        const files = await git(repo.root, ['diff-tree', '--root', '--no-commit-id', '--name-only', '-r', '-z', `${id}^`, id, '--'])
-          .catch(() => git(repo.root, ['diff-tree', '--root', '--no-commit-id', '--name-only', '-r', '-z', id, '--']));
+        const files = await git(repo.root, ['diff-tree', '--no-renames', '--root', '--no-commit-id', '--name-only', '-r', '-z', `${id}^`, id, '--'])
+          .catch(() => git(repo.root, ['diff-tree', '--no-renames', '--root', '--no-commit-id', '--name-only', '-r', '-z', id, '--']));
         return { id, description, files: files.split('\0').filter(Boolean) };
       }
       if (action !== 'diff') throw Error('不支持的 Git 查看操作。');

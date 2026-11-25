@@ -58,3 +58,22 @@
 .git-file-status[data-status="D"]{color:var(--colors-danger-base)}
 .git-file-status[data-status="R"],.git-file-status[data-status="C"]{color:var(--colors-info-base)}
 .git-file-status[data-status="U"]{color:var(--colors-warning-strong)}
+
+/* The branch entry opens the same themed, keyboard-operable menu surface. */
+.git-branch-menu{display:block;overflow:auto;overscroll-behavior:contain}
+#chatView .git-branch-menu button{display:flex;align-items:center;gap:8px;width:100%;min-height:36px;border:0;background:transparent;text-align:left;padding:6px 10px;color:var(--semantic-text);font-size:13px}
+#chatView .git-branch-menu button:hover,#chatView .git-branch-menu button:focus-visible{background:var(--semantic-nav-selected)}
+.git-branch-check{flex:0 0 16px}.git-branch-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.git-menu-label{display:block;padding:6px 10px;color:var(--semantic-muted);font-size:12px}.git-menu-separator{border-top:1px solid var(--semantic-divider);margin:4px 0}
+
+#chatView .chat-git-panel .git-history-row{display:flex;align-items:center;gap:10px;height:40px;min-height:40px;min-width:0;white-space:nowrap;text-align:left}
+.git-history-subject{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.git-history-row small{flex:none;font-size:12px;color:var(--semantic-muted)}
+.git-history-row:hover,.git-commit-file:hover,.git-commit-file[aria-pressed="true"]{background:var(--semantic-nav-selected)}
+.git-commit-detail-head{position:sticky;top:0;z-index:1;background:var(--semantic-elevated);display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px}
+.git-commit-detail-head strong{font:12px var(--typography-family-mono,monospace);color:var(--semantic-muted)}
+.git-commit-description{margin:0 12px 8px;font-size:13px}.git-commit-description summary{cursor:pointer;min-height:32px;display:list-item;padding:6px 0}
+.git-commit-description pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.6 var(--typography-family-mono,monospace);color:var(--semantic-muted)}
+#chatView .chat-git-panel .git-commit-file{display:flex;width:100%;min-width:0;min-height:36px;padding:8px 12px;border:0;border-radius:0;background:transparent;text-align:left;font-size:13px}
+.git-commit-file .git-change-name{flex:1;white-space:nowrap}
+#chatView .chat-git-panel .git-commit-file:hover,#chatView .chat-git-panel .git-commit-file[aria-pressed="true"]{background:var(--semantic-nav-selected)}

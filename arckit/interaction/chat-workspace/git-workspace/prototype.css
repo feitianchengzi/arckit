@@ -11,3 +11,7 @@
 
 /* Retained pages use a filled bookmark; preview pages use an outline. */
 .center-tab [data-action=ai-pin]{width:32px;min-height:32px;display:inline-flex;align-items:center;justify-content:center;padding:6px;flex-shrink:0}
+
+.branch-menu{position:fixed;z-index:1000;width:240px;max-height:60vh;overflow:auto;display:grid;padding:6px;background:var(--semantic-elevated);border:1px solid var(--semantic-divider);border-radius:6px;box-shadow:0 4px 16px #0002}.branch-menu button{text-align:left;border:0;background:transparent;min-height:36px}.branch-menu small{padding:6px;color:var(--semantic-muted)}
+
+.history [data-action="history-commit"]{display:flex;align-items:center;gap:10px;height:40px;min-height:40px;white-space:nowrap}.history-subject{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}.history [data-action="history-commit"] small{flex:none;display:inline}

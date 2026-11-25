@@ -5,7 +5,7 @@ import { createRepositoryService } from './release/repository-service.mjs';
 import { createChatGitObserver } from './chat-git-observer.mjs';
 
 export function createChatGit({ runManager, getAccountScope, authorizeSession,
-  observer = createChatGitObserver(), details = createChatGitDetails(), repository = createRepositoryService() }) {
+  observer = createChatGitObserver(), details = createChatGitDetails(), repository = createRepositoryService({ pullStrategy: 'merge', allowAllCommitPaths: true }) }) {
   const bindings = new Map(), events = new EventEmitter();
   let epoch = 0;
   async function owner(projectId) {

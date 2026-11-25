@@ -11,7 +11,8 @@ const queues = new Map();
 export function serial(key, fn) { const previous=queues.get(key)||Promise.resolve();const next=previous.catch(()=>{}).then(fn);queues.set(key,next);next.finally(()=>{if(queues.get(key)===next)queues.delete(key);}).catch(()=>{});return next; }
 const ref = value => { if(typeof value!=='string'||!value||value.startsWith('-')||/[\s\x00-\x1f]/.test(value)||value.length>250)throw new Error('Git 引用无效。');return value; };
 const pathArg = value => { validRelative(value); if(!value || value.startsWith('-'))throw new Error('请选择文件。');return value; };
-export function createRepositoryService() {
+export function createRepositoryService({ pullStrategy = 'ff-only', allowAllCommitPaths = false } = {}) {
+  if (!['ff-only', 'merge'].includes(pullStrategy)) throw Error('Git 拉取策略无效。');
   const confirmations = new Map();
   const client = root => {
     // These clients only read repository state; terminal editor/pager commands
@@ -61,13 +62,29 @@ export function createRepositoryService() {
     const [branches,tags,log,remotes,stashes,rawStatus,index]=await Promise.all([
       git.branchLocal(),git.tags(),git.log({maxCount:60}).catch(()=>({all:[]})),git.getRemotes(true),git.stashList().catch(()=>({all:[]})),raw(repo.root,['status','--porcelain=v2','-z']),raw(repo.root,['ls-files','--stage','-z'])
     ]);
+    const branchRefs=await raw(repo.root,['for-each-ref','--format=%(refname)%00%(symref)','refs/heads','refs/remotes']);
+    const branchEntries=branchRefs.trimEnd().split('\n').filter(Boolean).map(line=>line.split('\0')).filter(([,symref])=>!symref).map(([ref])=>({ref,name:ref.replace(/^refs\/(heads|remotes)\//,''),remote:ref.startsWith('refs/remotes/')}));
     const diff=await raw(repo.root,['diff','--no-ext-diff','--no-textconv','--raw','--no-abbrev','-z','HEAD']).catch(()=>raw(repo.root,['diff','--no-ext-diff','--no-textconv','--raw','--no-abbrev','-z']));
     const fileVersions=await Promise.all(status.files.map(async f=>{try{const info=await lstat(join(repo.root,f.path));return [f.path,info.size,info.mtimeMs,info.ctimeMs];}catch{return [f.path,'missing'];}}));
     const state=[];for(const marker of ['MERGE_HEAD','CHERRY_PICK_HEAD','REVERT_HEAD','rebase-merge','rebase-apply']){const location=(await raw(repo.root,['rev-parse','--git-path',marker])).trim();try { await stat(location.startsWith('/')?location:join(repo.root,location));state.push(marker); } catch {} }
-    return {...repo,branch:status.current||'',head:log.all[0]?.hash||'',ahead:status.ahead,behind:status.behind,tracking:status.tracking,files:status.files,conflicted:status.conflicted,branches:branches.all,tags:tags.all.slice(-200),log:log.all,remotes,stashes:stashes.all,state,revision:digest((log.all[0]?.hash||'')+(status.current||'')+rawStatus+index+diff+JSON.stringify(fileVersions)),dirty:!status.isClean()};
+    return {...repo,branch:status.current||'',head:log.all[0]?.hash||'',ahead:status.ahead,behind:status.behind,tracking:status.tracking,files:status.files,conflicted:status.conflicted,branches:branches.all,branch_entries:branchEntries,tags:tags.all.slice(-200),log:log.all,remotes,stashes:stashes.all,state,revision:digest((log.all[0]?.hash||'')+(status.current||'')+rawStatus+index+diff+JSON.stringify(fileVersions)),dirty:!status.isClean()};
   }
   async function readDiff(root,input={}) {
-    const repo=await identity(root);if(input.ref&&input.path){const revision=ref(input.ref),name=pathArg(input.path);const patch=await raw(repo.root,['show','--format=','--no-ext-diff','--no-textconv',revision,'--',name]);const base=await raw(repo.root,['show',`${revision}^:${name}`]).catch(()=>'');const modified=await raw(repo.root,['show',`${revision}:${name}`]).catch(()=>'');return {patch,base,modified};}const args=['diff','--no-ext-diff','--no-textconv', ...(input.staged?['--cached']:[]), ...(input.ref?[ref(input.ref)]:[]),'--',...(input.path?[pathArg(input.path)]:[])];
+    const repo=await identity(root);
+    if(input.ref&&input.path){
+      const revision=ref(input.ref),name=input.path;
+      if(allowAllCommitPaths){
+        if(typeof name!=='string'||!name||name.includes('\0')||isAbsolute(name)||name.split(/[\\/]/).some(part=>part==='..'||part==='.git'))throw new Error('需要工作区内的相对路径。');
+      }else pathArg(name);
+      const parent=await raw(repo.root,['rev-parse','--verify',`${revision}^`]).catch(()=>'');
+      const options=['--no-ext-diff','--no-textconv','--no-color','--no-renames'];
+      const patch=await raw(repo.root,['--literal-pathspecs',...(parent?['diff',...options,parent.trim(),revision]:['show','--format=',...options,revision]),'--',name]);
+      const base=parent?await raw(repo.root,['show',`${parent.trim()}:${name}`]).catch(()=>''):'';
+      const modified=await raw(repo.root,['show',`${revision}:${name}`]).catch(()=>'');
+      if(base.includes('\0')||modified.includes('\0'))return {patch,base:'',modified:'',binary:true};
+      return {patch,base,modified};
+    }
+    const args=['diff','--no-ext-diff','--no-textconv', ...(input.staged?['--cached']:[]), ...(input.ref?[ref(input.ref)]:[]),'--',...(input.path?[pathArg(input.path)]:[])];
     let patch=await raw(repo.root,args);
     const name=input.path;if(!name)return {patch};
     let base='';try {base=await raw(repo.root,['show',input.staged?`HEAD:${name}`:`:${name}`]);}catch{}
@@ -83,9 +100,11 @@ export function createRepositoryService() {
       case 'unstage':return ['reset','--',...paths()];
       case 'commit':if(typeof input.message!=='string'||!input.message.trim()||input.message.length>20000)throw new Error('请填写提交说明。');return ['commit',...(input.amend?['--amend']:[]),'-m',input.message];
       case 'fetch':return ['fetch',ref(input.remote||'origin')];
-      case 'pull':return ['pull','--ff-only'];
+      case 'pull':return pullStrategy === 'merge'
+        ? ['-c','merge.autoStash=false','pull','--no-rebase','--no-edit','--ff']
+        : ['pull','--ff-only'];
       case 'push':return ['push',...(input.setUpstream?['--set-upstream']:[]),...(input.force?['--force-with-lease']:[]),...(input.remote?[ref(input.remote)]:[]),...(input.ref?[ref(input.ref)]:[])];
-      case 'switch':return ['switch',ref(input.ref)];
+      case 'switch':return input.ref?.startsWith('refs/remotes/')?['switch','--track',ref(input.ref)]:['switch',ref(input.ref)];
       case 'branch':return ['switch','-c',ref(input.ref)];
       case 'delete-branch':return ['branch','-d',ref(input.ref)];
       case 'tag':return ['tag',ref(input.ref)];
@@ -117,6 +136,7 @@ export function createRepositoryService() {
       await assertCurrent();
       let output;
       try {
+        if(action==='pull'&&pullStrategy==='merge'&&(current.dirty||current.state.length))throw new Error('请先提交或整理本地修改，并完成当前整合操作后再拉取。');
         if(action==='patch'){
           if(!input.revision||typeof input.patch!=='string'||Buffer.byteLength(input.patch)>MAX)throw new Error('需要当前基线和有效补丁。');
           const {execFile}=await import('node:child_process');
