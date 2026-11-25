@@ -8,31 +8,28 @@ function fixture(){
  const {document,window}=parseHTML(readFileSync(new URL('../desktop/renderer/index.html',import.meta.url),'utf8'));
  globalThis.document=document;globalThis.window=window;
  Object.defineProperty(window.HTMLSelectElement.prototype,'value',{configurable:true,get(){return this.querySelector('option[selected]')?.value||''},set(v){for(const o of this.querySelectorAll('option'))o.toggleAttribute('selected',o.value===v)}});
- let session={id:'S',task_id:'T',status:'completed'},projects=[{id:'P',name:'Project'}],detail={task:{id:'T',state:'pending_review'},scene:{revision:3},executions:[],history:[]};
- const calls=[],selected=[];let pending;
- const coordinator={flushDraft:async()=>calls.push('flush'),selectSession:async id=>selected.push(id),refresh:async()=>{},getState:()=>({draft:'keep'})};
- const api={chatNativeCatalog:async q=>({tasks:[{id:'T',title:'Task',content:'Task goal',is_mine:true,state:'pending_review'},{id:'D',title:'Without messages',content:'direct',state:'completed'}]}),projectWorkbenchDetail:async()=>structuredClone(detail),chatNativeOpen:async()=>pending?await pending:{session_id:'S'},projectWorkbenchCommand:async(action,input)=>calls.push({action,input})};
- const surface=createChatWorkSurface({api,coordinator,getProjects:()=>projects,getSession:()=>session,onCreateTask:async(project,trigger)=>calls.push({create:project,trigger}),render(){}});
- surface.render();return {document,window,surface,calls,selected,api,setSession:s=>{session=s;surface.render()},setDetail:d=>detail=d,setPending:p=>pending=p};
+ let session={id:'S',task_id:'T',status:'completed'},detail={task:{id:'T',state:'pending_review'},scene:{revision:3},executions:[],history:[]};
+ const calls=[],selected=[];
+ const coordinator={send:async input=>calls.push({sent:input}),flushDraft:async()=>calls.push('flush'),selectSession:async id=>selected.push(id),refresh:async()=>{},getState:()=>({draft:'keep'})};
+ const api={chatNativeCatalog:async()=>{calls.push('catalog');return {tasks:[]}},projectWorkbenchDetail:async()=>structuredClone(detail),projectWorkbenchCommand:async(action,input)=>calls.push({action,input})};
+ const surface=createChatWorkSurface({api,coordinator,getSession:()=>session,render(){}});
+ surface.render();return {document,window,surface,calls,selected,api,setSession:s=>{session=s;surface.render()},setDetail:d=>detail=d};
 }
-test('list tabs and filters do not change the conversation or grant Auto',async()=>{
- const h=fixture();await tick();h.document.querySelector('[data-mode=tasks]').click();await tick();
- assert.equal(h.document.getElementById('chatSessionList').hidden,true);
- assert.equal(h.document.querySelectorAll('[data-task]').length,2);
- assert.equal(h.document.querySelector('.chat-work-filters'),null);
- assert.equal(h.document.querySelector('.chat-work-create'),null);
+test('Chat sidebar keeps conversations visible without task tabs or catalog reads',async()=>{
+ const h=fixture();await tick();let catalogReads=0;
+ h.api.chatNativeCatalog=async()=>{catalogReads++;return {tasks:[]}};
+ h.surface.render();h.surface.refresh(true);await tick();
+ assert.equal(h.document.getElementById('chatSessionList').hidden,false);
+ assert.equal(h.document.querySelector('.chat-work-tabs'),null);
+ assert.equal(h.document.querySelector('.chat-work-list'),null);
+ assert.equal(catalogReads,0);
  assert.equal(h.selected.length,0);assert.equal(h.calls.length,0);
- h.document.querySelector('[data-mode=chat]').click();assert.equal(h.document.getElementById('chatSessionList').hidden,false);
 });
 test('explicit Auto start uses current task revision and one command despite double click',async()=>{
  const h=fixture();await tick();let finish;h.api.projectWorkbenchCommand=(action,input)=>{h.calls.push({action,input});return new Promise(r=>finish=r)};
  const button=h.document.querySelector('[data-auto]');assert.equal(button.textContent,'交给 Auto');button.click();button.click();await tick();
  assert.equal(h.calls.filter(c=>c.action).length,1);const command=h.calls.find(c=>c.action);assert.equal(command.action,'auto.start');assert.equal(command.input.task_id,'T');assert.equal(command.input.expected_revision,3);
  finish();await tick();
-});
-test('late task opening never overrides a newer conversation selection',async()=>{
- const h=fixture();let finish;h.setPending(new Promise(r=>finish=r));h.document.querySelector('[data-mode=tasks]').click();await tick();
- h.document.querySelector('[data-task]').click();await tick();h.setSession({id:'other',status:'completed'});finish({session_id:'old'});await tick();assert.equal(h.selected.length,0);
 });
 test('pending is not inferred to mean queued; active Auto exposes pause',async()=>{
  const h=fixture();h.setDetail({task:{state:'pending'},scene:{revision:1},executions:[],history:[],queued:false});h.surface.refresh();await tick();assert.equal(h.document.querySelector('[data-auto]').dataset.auto,'auto.start');
@@ -43,19 +40,9 @@ test('completed task does not offer resume from an older failed execution',async
  h.setDetail({task:{state:'pending'},scene:{revision:5},executions:[],history:[{status:'completed'},{status:'failed'}]});h.surface.refresh();await tick();assert.equal(h.document.querySelector('[data-auto]').dataset.auto,'auto.start');
 });
 
-test('task projects use five-row preview and shared creation without executing',async()=>{
- const h=fixture();h.api.chatNativeCatalog=async()=>({tasks:Array.from({length:12},(_,i)=>({id:String(i),title:'Task '+i,content:'goal',state:'pending_review'}))});
- h.document.querySelector('[data-mode=tasks]').click();await tick();
- assert.equal(h.document.querySelectorAll('[data-task]').length,5);
- assert.equal(h.document.querySelector('[data-task] small'),null);
- h.document.querySelector('[data-task-history]').click();assert.equal(h.document.querySelectorAll('[data-task]').length,10);
- h.document.querySelector('[data-task-project-toggle]').click();assert.equal(h.document.querySelectorAll('[data-task]').length,0);
- h.document.querySelector('[data-task-project-toggle]').click();assert.equal(h.document.querySelectorAll('[data-task]').length,10);
- h.document.querySelector('[data-create]').click();await tick();assert.equal(h.calls.find(c=>c.create)?.create,'P');assert.equal(h.selected.length,0);assert.equal(h.calls.filter(c=>c.action).length,0);
-});
-test('unreviewed discussion blocks Auto and offers an ordinary Chat reconciliation',async()=>{
+test('Auto click reconciles unreviewed discussion in the same Chat before dispatch',async()=>{
  const h=fixture();h.setDetail({task:{state:'pending_review'},scene:{revision:2},executions:[],history:[],brief:{ready:false,reason:'最新讨论未核对'}});
- h.surface.refresh();await tick();assert.equal(h.document.querySelector('[data-auto]').disabled,true);assert.ok(h.document.querySelector('[data-brief-review]'));
+ h.surface.refresh();await tick();assert.equal(h.document.querySelector('[data-auto]').disabled,false);assert.equal(h.document.querySelector('[data-brief-review]'),null);h.document.querySelector('[data-auto]').click();await tick();assert.match(h.calls.find(c=>c.sent)?.sent.text,/交给 Auto/);assert.equal(h.calls.some(c=>c.action==='auto.start'),false);
 });
 
 

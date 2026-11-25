@@ -706,6 +706,7 @@ function registerIpc() {
     assertMainRenderer(event); return chatGit.command(action, input || {});
   });
   handle("arckit:chat-native-create", async (event,input) => {assertMainRenderer(event);return chatNative.createTask(input || {});});
+  handle("arckit:chat-native-bind", async (event,input) => {assertMainRenderer(event);return chatNative.bindTask(input || {});});
   handle("arckit:chat-native-open", async (event,input) => {assertMainRenderer(event);return chatNative.openTask(input || {});});
   handle("arckit:chat-snapshot", async (event, input) => {
     assertMainRenderer(event);

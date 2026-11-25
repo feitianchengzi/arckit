@@ -2532,3 +2532,12 @@ test('Empty Chat projects render a new-conversation row rather than a persisted 
   context.collapsedChatProjectIds.add('EMPTY');
   assert.match(vm.runInNewContext(source.slice(start, end) + '\nrenderChatSessionGroups(chat)', context), /class="chat-project-sessions" hidden/);
 });
+
+test('routine todo receipts are collapsed and do not repeat the brief', () => {
+  for (const action of ['read', 'update', 'review']) {
+    const html = renderConversationSurfaceMessage({id:'receipt', role:'tool', kind:'tool', status:'completed', native_result:{action,task:{id:'1475',title:'Long task title',content:'Full brief should not render',state:'pending_review'}}});
+    assert.match(html, /<details/);
+    assert.doesNotMatch(html, /<details[^>]*\bopen\b|Full brief should not render|Long task title/);
+    assert.match(html, /data-native-task="1475"/);
+  }
+});

@@ -21,13 +21,13 @@ async function fixture(t,{autoAssociate=false}={}){
  const platform={executeAction:async(action,input)=>{calls.push({action,input});if(action==='task.attachments.list')return [];if(action==='task.create'){const task={...input,id:String(2+work.tasks.length)};work.tasks.push(task);return task}if(action==='task.update'){const task=work.tasks.find(t=>t.id===input.task_id);if(input.expected)assert.equal(input.expected.content,task.content);Object.assign(task,input);return task}}};
  const automation={getSnapshot:async()=>runtime,maybeStartNext:async()=>{}};
  const scene=async()=>({skills:[],fingerprint:'same'});let native,workbench;
- const chat=createChatCoordinator({runManager,getCodexExecutable:()=>({command:'test',pathEntries:[]}),acceptedSessionKinds:['chat','automation-task'],authorizeSession:s=>native.authorizeSession(s),getTurnContext:i=>native.turnContext(i),onTurnSettled:async({sessionId,requestId,cancelled})=>{await native.settled(sessionId);await workbench.settleChat({sessionId,requestId,cancelled})},createAdapter:()=>({async *runTurn({options}){latestOptions=options;await options.onThreadBound({threadId:options.threadId||'THREAD-'+(++counter)});yield {type:'codex.turn.started',turn_id:'TURN-'+counter};try{result=await operation(options)}catch(e){turnError=e;throw e}yield {type:'codex.turn.completed'}},async close(){},async interrupt(){}})});
+ const chat=createChatCoordinator({runManager,getCodexExecutable:()=>({command:'test',pathEntries:[]}),acceptedSessionKinds:['chat','automation-task'],authorizeSession:s=>native.authorizeSession(s),getTurnContext:i=>native.turnContext(i),onTurnSettled:async({sessionId,requestId,cancelled})=>{await native.settled(sessionId);await workbench.settleChat({sessionId,requestId,cancelled})},createAdapter:()=>({async *runTurn({options,prompt}){latestOptions=options;latestOptions.testPrompt=prompt;await options.onThreadBound({threadId:options.threadId||'THREAD-'+(++counter)});yield {type:'codex.turn.started',turn_id:'TURN-'+counter};try{result=await operation(options)}catch(e){turnError=e;throw e}yield {type:'codex.turn.completed'}},async close(){},async interrupt(){}})});
  workbench=createProjectWorkbench({dataDir:join(root,'scenes'),runManager,workSync,platform,automation,getAccountScope:async()=>account,chatCoordinator:chat,getCodexExecutable:()=>({command:'test'}),resolveSceneSkills:scene});
  native=createChatNative({autoAssociate,runManager,workSync,workbench,automation,chat,getAccountScope:async()=>account,resolveSceneSkills:scene});
  t.after(async()=>{await chat.close();await native.close();await workbench.close()});
  async function send(session_id,fn,extra={}){operation=fn;result=turnError=undefined;const snapshot=await chat.send({session_id,project_id:'local',text:'request',client_request_id:'request-'+(++counter),...extra});const id=snapshot.selected_session_id;for(let i=0;i<100;i++){await new Promise(r=>setTimeout(r,10));const s=(await chat.getSnapshot({session_id:id})).sessions.find(s=>s.id===id);if(!['starting','running'].includes(s?.status))return {id,result,error:turnError,snapshot:await chat.getSnapshot({session_id:id})}}throw Error('turn timeout')}
  const call=(options,args)=>options.dynamicToolProvider({tool:'arcorbit_todo',arguments:args});
- return {chat,native,workbench,db,work,runtime,automation,bindings,calls,send,call,setAccount:v=>account=v,getOptions:()=>latestOptions};
+ return {chat,native,workbench,runManager,db,work,runtime,automation,bindings,calls,send,call,setAccount:v=>account=v,getOptions:()=>latestOptions};
 }
 test('real bridge creates related todo without rebinding, associates whole thread and restores hidden identity',async t=>{
  const f=await fixture(t);
@@ -123,8 +123,8 @@ test('Work opening is idempotent and preserves the task thread for versioned Age
   const {task}=await f.call(options,{action:'read'});
   return f.call(options,{action:'update',version:task.version,content:'Updated from Work-bound Chat',request_id:'work-chat-update'});
  });
- assert.equal(turn.error,undefined);assert.equal(turn.result.task.content,'Updated from Work-bound Chat');
- assert.equal(f.work.tasks[0].content,turn.result.task.content);
+ assert.equal(turn.error,undefined);assert.equal(turn.result.task.content,undefined);
+ assert.equal(f.work.tasks[0].content,'Updated from Work-bound Chat');
  assert.equal((await f.native.openTask({project_id:'local',task_id:'1'})).session_id,id);
  await assert.rejects(f.native.openTask({project_id:'local',task_id:'foreign'}),/项目/);
 });
@@ -213,7 +213,7 @@ test('composer opt-out survives consecutive turns and saved draft; fresh opt-in 
  let a=await f.send('',async()=>{executions++});
  assert.equal(a.error,undefined);assert.equal(executions,1);
  assert.equal(a.snapshot.sessions.find(s=>s.id===a.id).auto_associate_task,false);
- assert.equal(a.snapshot.sessions.find(s=>s.id===a.id).task_id,'');
+ assert.equal(a.snapshot.sessions.find(s=>s.id===a.id).task_id||'','');
  a=await f.send(a.id,async()=>{executions++});
  assert.equal(a.error,undefined);assert.equal(executions,2);
  assert.equal(f.calls.filter(x=>x.action==='task.create').length,0);
@@ -221,4 +221,128 @@ test('composer opt-out survives consecutive turns and saved draft; fresh opt-in 
  assert.equal(b.error,undefined);assert.equal(executions,3);
  assert.ok(b.snapshot.sessions.find(s=>s.id===b.id).task_id);
  assert.equal(f.calls.filter(x=>x.action==='task.create').length,1);
+});
+
+test('new Chat Auto mode creates clean todo and hands off explicit authorization exactly once',async t=>{
+ const {AUTO_START_AUTHORIZATION}=await import('../src/chat-auto-mode.mjs');
+ const f=await fixture(t);
+ f.automation.updateTaskState=async({taskId,state})=>{f.work.tasks.find(t=>t.id===taskId).state=state};
+ f.automation.enqueueTask=async id=>f.calls.push({action:'enqueue',id});
+ const draft=await f.chat.createDraft({project_id:'local',text:'Implement feature',start_auto:true,auto_associate_task:false});
+ assert.equal(draft.draft.start_auto,true);assert.equal(draft.draft.auto_associate_task,true);
+ const result=await f.send('',async options=>{
+  assert.match(options.testPrompt,/本轮只核对待办说明/);
+  const read=await f.call(options,{action:'read'});assert.equal(read.task.content,'Implement feature');
+  await f.call(options,{action:'review',task_id:read.task.id,version:read.task.version});
+  const scene=await options.dynamicToolProvider({tool:'arcorbit_scene_read'});
+  return options.dynamicToolProvider({tool:'arcorbit_call',arguments:{action:'auto.request',request_id:'composer-auto',expected_revision:scene.revision,input:{operation:'start',content_version:scene.content_version,authorization_quote:AUTO_START_AUTHORIZATION}}});
+ },{text:'Implement feature',start_auto:true,auto_associate_task:false,client_request_id:'composer-send'});
+ assert.equal(result.error,undefined);assert.equal(result.result.result.status,'waiting_turn');
+ const session=result.snapshot.sessions.find(s=>s.id===result.id);
+ let detail;for(let i=0;i<100;i++){detail=await f.workbench.detail(session.task_id);if(detail.scene.auto_request?.status==='dispatched')break;await new Promise(r=>setTimeout(r,10))}
+ assert.equal(detail.scene.auto_request.status,'dispatched');
+ const message=result.snapshot.messages.find(m=>m.role==='user');assert.equal(message.task_text,'Implement feature');assert.match(message.content,/本条消息已开启 Auto/);
+ await f.chat.send({project_id:'local',text:'Implement feature',start_auto:true,client_request_id:'composer-send'});
+ assert.equal(f.calls.filter(c=>c.action==='enqueue').length,1);assert.equal(f.calls.filter(c=>c.action==='task.create').length,1);
+ assert.equal((await f.chat.getSnapshot({session_id:result.id})).draft.start_auto,false);
+ await f.send(result.id,async()=>{}, {text:'ordinary follow-up',start_auto:true});
+ assert.equal(f.calls.filter(c=>c.action==='enqueue').length,1);
+});
+
+test('Auto startup failure retries the original authorization without duplicating todo or text',async t=>{
+ const f=await fixture(t);let first=true;
+ const result=await f.send('',async()=>{if(first){first=false;throw Error('startup failed')}},{text:'retry goal',start_auto:true,client_request_id:'auto-retry'});
+ assert.match(result.error.message,/startup failed/);
+ const retry=await f.send(result.id,async options=>{assert.match(options.testPrompt,/本条消息已开启 Auto/);return f.call(options,{action:'read'})},{text:'retry goal',client_request_id:'auto-retry'});
+ assert.equal(retry.error,undefined);assert.equal(retry.result.task.content,'retry goal');
+ assert.equal(retry.snapshot.messages.filter(m=>m.role==='user').length,1);
+ assert.equal(retry.snapshot.messages.find(m=>m.role==='user').content.match(/本条消息已开启 Auto/g).length,1);
+ assert.equal(f.calls.filter(c=>c.action==='task.create').length,1);
+});
+
+test('ordinary discussion needs no receipt; seed evolves into conclusions without granting Auto', async t=>{
+ const f=await fixture(t,{autoAssociate:true});
+ const first=await f.send('',async()=> 'Analysis delivered',{text:'分析用户流失的原因'});
+ assert.equal(first.error,undefined);
+ let session=(await f.db.readStore()).sessions.local.find(s=>s.id===first.id);
+ assert.equal(session.status,'completed');assert.equal(session.brief_review,undefined);
+ const revised=await f.send(first.id,async o=>{
+  const read=await f.call(o,{action:'read'});
+  assert.equal(read.task.brief_origin,'seed');
+  const updated=await f.call(o,{action:'update',version:read.task.version,content:'当前关注：理解流失原因；实施目标尚未确定。\n已知：注册失败集中于旧账号（日志证据）。\n待讨论：是否优先调整注册流程。',reason:'保留分析事实与未决方向',request_id:'conclusions'});
+  assert.equal(updated.task.brief_origin,'curated');assert.equal(updated.task.content,undefined);
+  const again=await f.call(o,{action:'read'});
+  assert.match(again.task.content,/实施目标尚未确定/);
+  return 'Continue analysis after saving';
+ });
+ assert.equal(revised.error,undefined);assert.equal(revised.result,'Continue analysis after saving');
+ session=(await f.db.readStore()).sessions.local.find(s=>s.id===first.id);
+ assert.equal(session.brief_review,undefined);
+ assert.equal((await f.workbench.detail(session.task_id)).brief.ready,false,'Auto still requires explicit handoff reconciliation');
+ f.work.tasks.find(t=>t.id===session.task_id).content='Externally changed scope';
+ await f.send(first.id,async o=>assert.equal((await f.call(o,{action:'read'})).task.brief_origin,'unknown'));
+ assert.equal(f.calls.some(c=>c.action==='enqueue'),false);
+});
+
+
+test('bind adopts an existing empty todo in the same Agent thread and is idempotent',async t=>{
+ const f=await fixture(t);
+ const a=await f.send('',o=>f.call(o,{action:'bind',task_id:'1',expected_task_id:'',request_id:'bind-1'}));
+ assert.equal(a.error,undefined);assert.equal(a.result.task.id,'1');
+ assert.equal(f.calls.filter(c=>c.action==='task.create').length,0);
+ const session=(await f.db.readStore()).sessions.local.find(s=>s.id===a.id);
+ assert.equal(session.task_id,'1');assert.equal(f.bindings.get('1').threadId,session.thread_id);
+ assert.equal(session.pending_task_binding,undefined);
+ const again=await f.send(a.id,o=>f.call(o,{action:'bind',task_id:'1',expected_task_id:'',request_id:'bind-1'}));
+ assert.equal(again.result.already_associated,true);
+});
+test('Desktop rebinds only before threads and execution, keeping old todo and messages',async t=>{
+ const f=await fixture(t),opened=await f.native.openTask({project_id:'local',task_id:'1'});
+ f.work.tasks.push({id:'2',project_id:'p',content:'target',state:'pending_review'});
+ await f.db.updateStore(s=>{const session=s.sessions.local[0];session.brief_review={old:true};s.messages[session.id]=[{id:'M',role:'user',content:'context'}];return s});
+ const result=await f.native.bindTask({project_id:'local',session_id:opened.session_id,task_id:'2',expected_task_id:'1',request_id:'rebind'});
+ assert.equal(result.associated,true);assert.equal(f.work.tasks[0].content,'existing');
+ const store=await f.db.readStore();assert.equal(store.sessions.local[0].task_id,'2');assert.equal(store.sessions.local[0].brief_review,undefined);assert.equal(store.messages[opened.session_id][0].content,'context');assert.equal(f.bindings.size,0);
+});
+test('binding conflicts leave association and target thread unchanged',async t=>{
+ for(const kind of ['session','thread','history','queue','lease','foreign','stale','source-thread','source-history','active'])await t.test(kind,async t=>{
+  const f=await fixture(t),opened=await f.native.openTask({project_id:'local',task_id:'1'});
+  f.work.tasks.push({id:'2',project_id:'p',content:'target',state:'pending_review'});
+  if(kind==='session')await f.native.openTask({project_id:'local',task_id:'2'});
+  if(kind==='thread')f.bindings.set('2',{threadId:'OTHER'});
+  if(kind==='source-thread')f.bindings.set('1',{threadId:'SOURCE'});
+  if(kind==='history')f.runtime.execution_history.push({task_id:'2'});
+  if(kind==='source-history')f.runtime.execution_history.push({task_id:'1'});
+  if(kind==='queue')f.runtime.queue.push({task_id:'2'});
+  if(kind==='lease')t.after(acquireTaskTurn('local','2','other'));
+  if(kind==='active')await f.db.updateStore(s=>{s.sessions.local[0].status='running';return s});
+  await assert.rejects(f.native.bindTask({project_id:'local',session_id:opened.session_id,task_id:kind==='foreign'?'foreign':'2',expected_task_id:kind==='stale'?'wrong':'1',request_id:'bind'}));
+  const session=(await f.db.readStore()).sessions.local.find(s=>s.id===opened.session_id);assert.equal(session.task_id,'1');assert.equal(session.pending_task_binding,undefined);assert.equal(f.bindings.get('2')?.threadId,kind==='thread'?'OTHER':undefined);
+ });
+});
+test('two sessions racing for one empty todo cannot both bind',async t=>{
+ const f=await fixture(t);const a=await f.send('',()=>{}),b=await f.send('',()=>{});
+ const results=await Promise.allSettled([a,b].map(x=>f.native.bindTask({project_id:'local',session_id:x.id,task_id:'1',expected_task_id:'',request_id:x.id})));
+ assert.equal(results.filter(x=>x.status==='fulfilled').length,1);
+ assert.equal((await f.db.readStore()).sessions.local.filter(s=>s.task_id==='1').length,1);
+});
+test('interrupted thread persistence is recovered by the same request without creating a todo',async t=>{
+ const f=await fixture(t),a=await f.send('',()=>{}),original=f.runManager.bindTaskThread;
+ f.runManager.bindTaskThread=async()=>{throw Error('disk unavailable')};
+ const input={project_id:'local',session_id:a.id,task_id:'1',expected_task_id:'',request_id:'recover'};
+ await assert.rejects(f.native.bindTask(input),/disk/);
+ assert.equal((await f.db.readStore()).sessions.local.find(s=>s.id===a.id).task_id||'','');
+ await assert.rejects(f.native.openTask({project_id:'local',task_id:'1'}),/未完成/);
+ f.runManager.bindTaskThread=original;
+ assert.equal((await f.native.bindTask(input)).associated,true);
+ assert.equal(f.calls.filter(c=>c.action==='task.create').length,0);
+});
+
+test('next turn finishes a binding interrupted after thread write and rejects account changes',async t=>{
+ const f=await fixture(t),a=await f.send('',()=>{}),original=f.runManager.updateDesktopStore;let writes=0;
+ f.runManager.updateDesktopStore=async fn=>{if(++writes===2)throw Error('final store unavailable');return original(fn)};
+ await assert.rejects(f.native.bindTask({project_id:'local',session_id:a.id,task_id:'1',expected_task_id:'',request_id:'recover-final'}),/final store/);
+ assert.ok(f.bindings.get('1'));f.runManager.updateDesktopStore=original;
+ f.setAccount('account:8');await assert.rejects(f.native.bindTask({project_id:'local',session_id:a.id,task_id:'1',expected_task_id:'',request_id:'recover-final'}),/账号/);f.setAccount('account:7');
+ const continued=await f.send(a.id,o=>f.call(o,{action:'read'}));assert.equal(continued.error,undefined);assert.equal(continued.result.task.id,'1');assert.equal(f.calls.filter(c=>c.action==='task.create').length,0);
 });

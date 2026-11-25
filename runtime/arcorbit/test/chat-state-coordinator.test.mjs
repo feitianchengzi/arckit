@@ -90,3 +90,20 @@ test('association opt-out survives refresh and failed send, while new draft rese
  await assert.rejects(c.send(),/offline/);assert.equal(sent.auto_associate_task,false);assert.equal(c.getState().auto_associate_task,false);
  await c.newDraft('P');assert.equal(c.getState().auto_associate_task,true);assert.equal(saved.auto_associate_task,true);
 });
+
+test('Auto draft persists across workspace changes and failures and resets for a new conversation', async()=>{
+ const sends=[],creates=[];
+ const snapshot=p=>({projects:[{id:'P1'},{id:'P2'}],sessions:[],selected_session_id:'',draft:{project_id:'P1',...p}});
+ let saved=snapshot({}),fail=true;
+ const api={createChat:async p=>{creates.push(p);return saved=snapshot(p)},sendChatMessage:async p=>{sends.push(p);if(fail)throw Error('offline');return snapshot(p)},chatSnapshot:async()=>saved};
+ for(const key of ['selectChat','deleteChat','renameChat','interruptChat','decideChatApproval'])api[key]=async()=>saved;
+ const c=createChatStateCoordinator({api,createRequestId:()=> 'auto-send',setTimer:()=>1,clearTimer(){}});
+ await c.initialize(saved);c.setAutoAssociateTask(false);c.setStartAuto(true);c.setAutoAssociateTask(false);
+ assert.equal(c.getState().auto_associate_task,true);c.setDraft('goal');await c.changeDraftWorkspace('P2');
+ assert.equal(c.getState().start_auto,true);assert.equal(creates.at(-1).start_auto,true);
+ await assert.rejects(c.send(),/offline/);assert.equal(c.getState().start_auto,true);assert.equal(c.getState().draft,'goal');
+ fail=false;await c.send();assert.equal(sends.at(-1).start_auto,true);assert.equal(sends.at(-1).auto_associate_task,true);
+ c.setStartAuto(false);await c.flushDraft();assert.equal(creates.at(-1).start_auto,undefined);
+ await c.newDraft('P1');assert.equal(c.getState().start_auto,false);assert.equal(c.getState().auto_associate_task,true);
+ await c.initialize(snapshot({start_auto:true,auto_associate_task:false}));assert.equal(c.getState().auto_associate_task,true);assert.equal(c.getState().start_auto,true);
+});

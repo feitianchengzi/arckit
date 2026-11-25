@@ -13,25 +13,23 @@ app.whenReady().then(async()=>{let win;let code=0;try{
  await win.webContents.executeJavaScript(`(async()=>{
   const {createChatWorkSurface}=await import('${pathToFileURL(join(renderer,'chat-work-surface.mjs')).href}');
   document.querySelectorAll('#authBootScreen,#setupReadiness').forEach(e=>e.remove());document.querySelectorAll('[data-page-view]').forEach(e=>e.classList.toggle('is-active',e.id==='chatView'));document.body.className='chat-active';document.querySelectorAll('details[open]').forEach(e=>e.open=false);
-  document.getElementById('chatTitle').textContent='Chat 与待办保持同一工作';document.getElementById('chatInput').value='切换列表不会丢失这段草稿';
+  document.getElementById('chatTitle').textContent='Chat 与待办保持同一工作';document.getElementById('chatInput').value='当前对话保留这段草稿';
   window.fixtureCalls=[];let session={id:'CHAT-1',task_id:'1',status:'completed'};
   let detail={task:{id:'1',state:'pending_review'},scene:{revision:1},executions:[],history:[],queued:false};
-  const tasks=[{id:'1',title:'Chat 与待办保持同一工作',content:'当前工作',state:'pending_review',is_mine:true},{id:'2',title:'尚未开始讨论的直接待办',content:'直接待办',state:'completed'}];
-  const api={chatNativeCatalog:async()=>({tasks}),chatNativeOpen:async i=>{fixtureCalls.push(['open',i]);return {session_id:'CHAT-'+i.task_id}},chatNativeCreate:async i=>{fixtureCalls.push(['create',i]);tasks.push({id:'3',title:i.content,content:i.content,state:'pending_review'})},projectWorkbenchDetail:async()=>structuredClone(detail),projectWorkbenchCommand:async(action,input)=>{fixtureCalls.push([action,input]);detail.scene.revision++;if(action==='auto.pause'){detail.executions=[];detail.history=[{status:'stopped'}];detail.scene.pause_requested=true;session.execution={resumable:true};}else{detail.executions=[{phase:'running'}];detail.scene.pause_requested=false;} }};
+  const api={projectWorkbenchDetail:async()=>structuredClone(detail),projectWorkbenchCommand:async(action,input)=>{fixtureCalls.push([action,input]);detail.scene.revision++;detail.task.state='in_progress';if(action==='auto.pause'){detail.executions=[];detail.history=[{status:'stopped'}];detail.scene.pause_requested=true;session.execution={resumable:true};}else{detail.executions=[{phase:'running'}];detail.scene.pause_requested=false;} }};
   const coordinator={send:async input=>fixtureCalls.push(['chat-review',input]),flushDraft:async()=>{},selectSession:async id=>{session={id,task_id:id.split('-').at(-1),status:'completed'};},refresh:async()=>{}};
   window.pendingBrief=()=>{detail.executions=[];detail.history=[];session.execution=null;detail.task.state='pending_review';detail.brief={ready:false};detail.scene.content_history=[{source:'agent',before:'原目标',after:'已确认的新目标',reason:'用户补充要求',at:'2026-11-17'}];surface.refresh();};
-  window.surface=createChatWorkSurface({api,coordinator,getProjects:()=>[{id:'local',name:'Arc研发平台'}],getSession:()=>session,onCreateTask:async project=>fixtureCalls.push(['create-page',{project_id:project}]),render:()=>surface.render()});surface.render();
+  window.surface=createChatWorkSurface({api,coordinator,getSession:()=>session,render:()=>surface.render()});surface.render();
  })()`);
  const waitFor=async exp=>{for(let i=0;i<80;i++){if(await win.webContents.executeJavaScript(exp))return;await new Promise(r=>setTimeout(r,25));}throw Error('UI did not settle: '+exp)};
  await waitFor("document.querySelector('[data-auto]')?.textContent==='交给 Auto'");
- await win.webContents.executeJavaScript("document.querySelector('[data-mode=tasks]').click()");await waitFor("document.querySelectorAll('[data-task]').length===2");
+ assert.equal(await win.webContents.executeJavaScript("!document.querySelector('.chat-work-tabs,.chat-work-list')&&!document.getElementById('chatSessionList').hidden"),true);
  assert.equal(await win.webContents.executeJavaScript('fixtureCalls.length'),0);
  await win.webContents.executeJavaScript("document.querySelector('[data-auto]').click()");await waitFor("document.querySelector('[data-auto]')?.textContent==='暂停并讨论'");
  await win.webContents.executeJavaScript("document.querySelector('[data-auto]').click()");await waitFor("document.querySelector('[data-auto]')?.textContent==='继续 Auto'&&!document.querySelector('[data-auto]').disabled");
  await win.webContents.executeJavaScript("document.querySelector('[data-auto]').click()");await waitFor("document.querySelector('[data-auto]')?.textContent==='暂停并讨论'");
- await win.webContents.executeJavaScript("document.querySelector('[data-create]').click()");await waitFor("fixtureCalls.some(c=>c[0]==='create-page')");
- assert.equal(await win.webContents.executeJavaScript("document.getElementById('chatInput').value"),'切换列表不会丢失这段草稿');
- const calls=await win.webContents.executeJavaScript('fixtureCalls');assert.deepEqual(calls.map(c=>c[0]),['auto.start','auto.pause','auto.resume','create-page']);assert.ok(calls.slice(0,3).every(c=>c[1].task_id==='1'));
+ assert.equal(await win.webContents.executeJavaScript("document.getElementById('chatInput').value"),'当前对话保留这段草稿');
+ const calls=await win.webContents.executeJavaScript('fixtureCalls');assert.deepEqual(calls.map(c=>c[0]),['auto.start','auto.pause','auto.resume']);assert.ok(calls.slice(0,3).every(c=>c[1].task_id==='1'));
  await win.webContents.executeJavaScript("pendingBrief()");await waitFor("document.querySelector('[data-brief-review]')");
  assert.equal(await win.webContents.executeJavaScript("document.querySelector('[data-auto]').disabled"),true);
  await win.webContents.executeJavaScript("document.querySelector('[data-brief-review]').click()");await waitFor("fixtureCalls.some(c=>c[0]==='chat-review')");
@@ -39,6 +37,6 @@ app.whenReady().then(async()=>{let win;let code=0;try{
  assert.equal(await win.webContents.executeJavaScript("document.querySelector('.chat-brief-revisions').open"),true);
  assert.match(await win.webContents.executeJavaScript("document.querySelector('.chat-brief-revisions').textContent"),/已确认的新目标/);
  await win.webContents.executeJavaScript("document.querySelector('.chat-brief-revisions').close()");
- for(const width of [1400,800,390]){win.setSize(width,900);await new Promise(r=>setTimeout(r,80));const result=await win.webContents.executeJavaScript(`(()=>{document.body.classList.toggle('chat-sessions-open',innerWidth<=760);const p=document.getElementById('chatSessionsPanel');return {width:innerWidth,scroll:document.documentElement.scrollWidth,panel:p.getBoundingClientRect().width,rows:document.querySelector('.chat-work-list').clientHeight};})()`);assert.ok(result.scroll<=result.width+1,JSON.stringify(result));assert.ok(result.rows>100,JSON.stringify(result));await writeFile(join(output,`chat-work-${width}.png`),(await win.webContents.capturePage()).toPNG());}
- await writeFile(join(output,'chat-work-ui.json'),JSON.stringify({status:'passed',calls,checks:['tabs_do_not_execute','start_pause_resume','same_task_identity','shared_create_page_callback','draft_preserved','narrow_layout']},null,2));
+ for(const width of [1400,800,390]){win.setSize(width,900);await new Promise(r=>setTimeout(r,80));const result=await win.webContents.executeJavaScript(`(()=>{document.body.classList.toggle('chat-sessions-open',innerWidth<=760);const p=document.getElementById('chatSessionsPanel');return {width:innerWidth,scroll:document.documentElement.scrollWidth,panel:p.getBoundingClientRect().width,rows:document.getElementById('chatSessionList').clientHeight};})()`);assert.ok(result.scroll<=result.width+1,JSON.stringify(result));assert.ok(result.rows>100,JSON.stringify(result));await writeFile(join(output,`chat-work-${width}.png`),(await win.webContents.capturePage()).toPNG());}
+ await writeFile(join(output,'chat-work-ui.json'),JSON.stringify({status:'passed',calls,checks:['conversation_list_only','start_pause_resume','same_task_identity','draft_preserved','narrow_layout']},null,2));
  }catch(error){code=1;await writeFile(join(output,'chat-work-ui-error.txt'),error.stack);console.error(error);}finally{win?.destroy();await rm(root,{recursive:true,force:true});app.exit(code);}});

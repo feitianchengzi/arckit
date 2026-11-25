@@ -82,9 +82,10 @@ export function createChatGitSurface({api,states,host,getProjects,getPanel,setPa
     const staged=!!f.index&&f.index!==' '&&f.index!=='?'&&f.index!=='U'&&!(snapshot?.conflicted||[]).includes(f.path),dirty=!!f.working_dir&&f.working_dir!==' ';
     const mode=f.index==='?'?'untracked':dirty?'worktree':'staged';
     const conflicted=(snapshot?.conflicted||[]).includes(f.path)||f.index==='U'||f.working_dir==='U'||['AA','DD'].includes(f.index+f.working_dir);
-    const status=conflicted?'U':f.index==='?'?'A':dirty?f.working_dir:f.index;
+    const status=conflicted?'U':f.index==='?'?'?':dirty?f.working_dir:f.index;
     const meaning=({A:'新增',M:'修改',D:'删除',R:'重命名',C:'复制',U:'冲突','?':'未跟踪'})[status]||status;
-    return `<div class="git-change-row" data-git-row data-path="${esc(f.path)}" data-mode="${mode}" data-staged="${staged}"><input type="checkbox" data-git-stage data-path="${esc(f.path)}" ${staged?'checked':''} data-mixed="${staged&&dirty}" aria-label="暂存 ${esc(f.path)}" ${busy?'disabled':''}>${b('file',`<span class="git-change-name" data-full-path="${esc(f.path)}">${esc(f.path)}</span>`,`data-path="${esc(f.path)}" data-mode="${mode}" class="git-change-open" title="${esc(f.path)}" aria-label="查看 ${esc(f.path)} 差异"`)}<span class="git-file-status" title="${esc(meaning)}" aria-label="${esc(meaning)}">${esc(({A:'+',M:'●',D:'−',R:'→',C:'⧉',U:'!'})[status]||status)}</span></div>`;
+    const description=meaning+' · '+(staged?(dirty?'部分暂存':'已暂存'):'未暂存');
+    return `<div class="git-change-row" data-git-row data-path="${esc(f.path)}" data-mode="${mode}" data-staged="${staged}"><input type="checkbox" data-git-stage data-path="${esc(f.path)}" ${staged?'checked':''} data-mixed="${staged&&dirty}" aria-label="暂存 ${esc(f.path)}" ${busy?'disabled':''}>${b('file',`<span class="git-change-name" data-full-path="${esc(f.path)}">${esc(f.path)}</span>`,`data-path="${esc(f.path)}" data-mode="${mode}" class="git-change-open" title="${esc(f.path)}" aria-label="查看 ${esc(f.path)} 差异"`)}<span class="git-file-status" data-status="${esc(status)}" title="${esc(description)}" aria-label="${esc(description)}">${esc(status==='U'?'!':status)}</span></div>`;
   }).join('');}
   const measureContext=document.createElement('canvas').getContext('2d');
   function fitPaths(){for(const label of host.querySelectorAll('[data-full-path]')){if(!label.clientWidth)continue;measureContext.font=getComputedStyle(label).font;label.textContent=fitGitPath(label.dataset.fullPath,label.clientWidth,text=>measureContext.measureText(text).width);}}

@@ -460,8 +460,14 @@ Auto 控制复用 Workbench command 和 scene 乐观版本、请求去重、任�
 
 ### Chat 正文核对与 Auto 只读授权
 
-brief-policy 统一正文摘要、讨论覆盖与冻结快照。Chat session 保存 brief_pending_message 和 brief_review（消息、正文版本、时间）。arcorbit_todo review 不改正文；兼容 Workbench 讨论通过 brief.review 提交同类回执。版本不匹配要求重读。Agent 正文更新记录来源消息、原因及前后内容。
+普通 Chat 优先完成本轮请求，仅在产生对后续工作有用的结论时维护待办；正文融合双方讨论中的目标、事实、授权决定与明确标注的未决建议，不要求例行 read/review。工具描述承载读写、版本、依据和授权规则，每轮上下文只保留方向、主待办身份与显式引用。
+
+自动创建保留初始输入，通过 main_task_creation 与当前正文比较暴露 brief_origin=seed；正文更新在主会话保存 brief_curated_version，哈希匹配时为 curated，否则未知来源为 unknown。来源状态不代表目标已明确、用户已批准或可执行；外部正文变化不沿用旧 curated 标记。update/review 返回无正文的简短回执，read 返回全文；例行工具记录默认折叠。
+
+brief-policy 统一正文摘要、Auto 交接讨论覆盖与冻结快照。Chat session 保存 brief_pending_message 和 brief_review（消息、正文版本、时间）。arcorbit_todo review 不改正文；兼容 Workbench 讨论通过 brief.review 提交同类回执。版本不匹配要求重读。Agent 正文更新记录来源消息、原因及前后内容。
 
 Workbench bridge 的宿主 grant 绑定 chat/auto 模式、当前回合和执行正文快照；MCP 与 dynamic tool 路径均把 grant 传到命令入口，忽略模型自行声明的 mode。Auto 隐藏且拒绝 task.update/brief.review，正文外部变化使旧 grant 失效。Renderer 平台编辑 IPC 和 Workbench 更新分别检查活动执行；Auto 暂停请求不等于已释放。
 
 Automation 在启动前再次检查讨论覆盖并持久化 brief_snapshot，继续回合与收尾复用该版本。Work Sync 正文变化创建 task_content_changed 恢复项并请求中断；处理结束结果、收尾和远端完成前重复检查版本。显式恢复新目标保留 thread、清除旧 closeout/checkpoint 完成记录，等待当前目标的新 Auto 完成 handoff。handoff.publish 复用共享文字附件存储，带正文版本和声明标签；不把 scene report 当作远端共享或已验证结果。
+
+普通 Chat 的 brief_pending_message 仅追踪交接覆盖，不阻止回合结束。Auto 控制返回 requires_brief_review 表示唯一阻塞是正文核对；此时点击 Auto 在同一 Chat 发出明确授权、读取核对后请求交接，不额外要求用户先点击整理。其他账号、占用和状态阻塞保持禁用；后端实际交接仍要求最新消息、正文版本与 review 一致。

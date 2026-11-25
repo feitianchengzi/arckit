@@ -1,8 +1,10 @@
 import { realtimeProjection } from "./work-sync-health.mjs";
+import { traceStallOperation } from "./desktop/stall-operations.mjs";
 import { EventEmitter } from "node:events";
 import { TASK_STATES, TaskSourceError, normalizeTask } from "./task-source-adapter.mjs";
 
 const INVALIDATION_DEBOUNCE_MS = 300;
+const scalarIdCollator = new Intl.Collator(undefined, { numeric: true });
 
 export function createWorkSyncCoordinator({
   runManager,
@@ -76,7 +78,17 @@ export function createWorkSyncCoordinator({
   async function querySnapshot(select, options = {}, stateView = null) {
     // Internal selectors run synchronously against one committed revision.
     // Copy only their result; neither the selector nor its result owns the source.
-    return structuredClone(select(snapshotFromStore(stateView?.state || await readState(), options)));
+    const state = stateView?.state || await traceStallOperation("work-query:read", readState);
+    const selected = traceStallOperation("work-query:select", () => select(lazySnapshotFromStore(state, options)));
+    return traceStallOperation("work-query:clone", () => structuredClone(selected));
+  }
+
+  async function getProjectTasks(projectId, stateView = null) {
+    const state = stateView?.state || await traceStallOperation("work-query:read", readState);
+    return traceStallOperation("work-query:project-tasks", () => structuredClone(
+      (state?.platform?.task_sync?.projects?.[String(projectId)]?.tasks || [])
+        .filter(task => String(task.project_id) === String(projectId))
+    ));
   }
 
   async function getSnapshot(options = {}, stateView = null) {
@@ -790,6 +802,7 @@ export function createWorkSyncCoordinator({
     },
     getSnapshot,
     querySnapshot,
+    getProjectTasks,
     attachLocalProjection,
     reconcile,
     refreshProject,
@@ -809,32 +822,38 @@ export function createWorkSyncCoordinator({
   };
 }
 
-export function snapshotFromStore(store, { automationOnly = false } = {}) {
+export function snapshotFromStore(store, options = {}) {
+  return { ...lazySnapshotFromStore(store, options) };
+}
+
+// A query owns its memoized projection only for this synchronous selection.
+// Never cache across mutable state revisions or expose source references externally.
+function lazySnapshotFromStore(store, { automationOnly = false } = {}) {
   const sync = store?.platform?.task_sync || {};
-  const projectRecords = Object.values(sync.projects || {});
-  const records = automationOnly ? projectRecords.filter((item) => item.trusted) : projectRecords;
-  const catalogIndex = new Map((sync.project_catalog || []).map((project) => [String(project.id), project]));
-  const demandedIds = new Set(demandedProjectIds(store, sync.project_catalog || []));
-  const catalogProjects = (sync.project_catalog || []).filter((project) => demandedIds.has(String(project.id)));
-  const projects = (sync.project_catalog || []).length > 0
-    ? catalogProjects
-    : records.map((item) => item.project || catalogIndex.get(String(item.project?.id || ""))).filter(Boolean);
-  const tasks = records.flatMap((item) => automationOnly
+  const projectRecords = memo(() => Object.values(sync.projects || {}));
+  const records = memo(() => automationOnly ? projectRecords().filter((item) => item.trusted) : projectRecords());
+  const catalogIndex = memo(() => new Map((sync.project_catalog || []).map((project) => [String(project.id), project])));
+  const demandedIds = memo(() => new Set(demandedProjectIds(store, sync.project_catalog || [])));
+  const catalogProjects = memo(() => (sync.project_catalog || []).filter((project) => demandedIds().has(String(project.id))));
+  const projects = memo(() => (sync.project_catalog || []).length > 0
+    ? catalogProjects()
+    : records().map((item) => item.project || catalogIndex().get(String(item.project?.id || ""))).filter(Boolean));
+  const tasks = memo(() => records().flatMap((item) => automationOnly
     ? item.tasks.filter((task) => isCurrentExecutorTask(task, item.project, sync.user))
-    : item.tasks);
+    : item.tasks));
   const errors = Array.isArray(sync.errors) ? sync.errors : [];
   return {
     user: sync.user || null,
-    projects,
+    get projects() { return projects(); },
     project_catalog: sync.project_catalog || [],
     task_replacements: Object.values(sync.task_replacements || {}),
-    tasks,
-    tags: records.flatMap((item) => item.tags || []),
-    synced_at: String([sync.last_reconciled_at, ...records.map((item) => item.synced_at)].filter(Boolean).sort().at(-1) || ""),
+    get tasks() { return tasks(); },
+    get tags() { return records().flatMap((item) => item.tags || []); },
+    get synced_at() { return String([sync.last_reconciled_at, ...records().map((item) => item.synced_at)].filter(Boolean).sort().at(-1) || ""); },
     source_status: String(sync.source_status || "logged_out"),
     errors,
-    realtime: realtimeProjection(sync.projects || {}),
-    project_states: Object.fromEntries(projects.map((project) => {
+    get realtime() { return realtimeProjection(sync.projects || {}); },
+    get project_states() { return Object.fromEntries(projects().map((project) => {
       const id = String(project.id);
       return [id, sync.projects?.[id] || {
         project,
@@ -846,7 +865,15 @@ export function snapshotFromStore(store, { automationOnly = false } = {}) {
         state: sync.rehydration_required || sync.source_status === "syncing" ? "recovering" : "degraded",
         error: ""
       }];
-    }))
+    })); }
+  };
+}
+
+function memo(compute) {
+  let ready = false, value;
+  return () => {
+    if (!ready) { value = compute(); ready = true; }
+    return value;
   };
 }
 
@@ -991,5 +1018,5 @@ async function mapWithConcurrency(values, limit, mapper) {
 }
 
 function compareScalarIds(left, right) {
-  return String(left).localeCompare(String(right), undefined, { numeric: true });
+  return scalarIdCollator.compare(String(left), String(right));
 }

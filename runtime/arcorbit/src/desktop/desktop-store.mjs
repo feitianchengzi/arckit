@@ -556,7 +556,8 @@ export function normalizeChatState(value = {}) {
       project_id: String(draft.project_id || ""),
       text: String(draft.text || "").slice(0, 100_000),
       native_context:normalizeChatContext(draft.native_context),
-      auto_associate_task:draft.auto_associate_task !== false,
+      start_auto:draft.start_auto === true,
+      auto_associate_task:draft.start_auto === true || draft.auto_associate_task !== false,
       model: String(draft.model || ""),
       reasoning_effort: String(draft.reasoning_effort || ""),
       updated_at: String(draft.updated_at || "")

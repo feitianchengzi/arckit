@@ -62,14 +62,17 @@ test('renderer heartbeats detect hangs; hidden renderer and sleep are excluded',
   const directory = await fixture(t);
   const monitor = createStallMonitor({ directory, version: 'test', timing: { thresholdMs: 150, tickMs: 25, recoveryMs: 100 } });
   t.after(() => monitor.close());
+  // Main-thread scheduling stalls are independent of renderer visibility.
+  // They have their own coverage and may legitimately occur under suite load.
+  const rendererReports = async () => (await monitor.pending()).filter(report => report.source === 'renderer');
   monitor.rendererBeat(false); await delay(350);
-  assert.equal((await monitor.pending()).length, 0);
+  assert.equal((await rendererReports()).length, 0);
   monitor.suspend(); monitor.rendererBeat(true); await delay(350); monitor.resume();
-  await delay(250); assert.equal((await monitor.pending()).length, 0);
+  await delay(250); assert.equal((await rendererReports()).length, 0);
   monitor.rendererBeat(true); await delay(300);
-  assert.deepEqual(await monitor.pending(), []);
+  assert.deepEqual(await rendererReports(), []);
   const timer = setInterval(() => monitor.rendererBeat(true), 25); t.after(() => clearInterval(timer));
-  const reports = await until(async () => { const r = await monitor.pending(); return r.length && r; });
+  const reports = await until(async () => { const r = await rendererReports(); return r.length && r; });
   assert.equal(reports[0].source, 'renderer');
 });
 

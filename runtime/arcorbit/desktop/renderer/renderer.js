@@ -398,7 +398,7 @@ const engineeringSurface = createEngineeringSurface({root: document.getElementBy
 
 document.getElementById('chatSidebarTask').addEventListener('click', () => setChatTaskPanel('detail'));
 chatNativeSurface=createChatNativeSurface({api,coordinator:chatStateCoordinator,getProject:selectedChatProject,getSession:selectedChatSession,render:renderChat,performAction:runAction,closeList:()=>setChatSessionsOpen(false),onTaskOpened:()=>setChatTaskPanel("detail")});
-chatWorkSurface=createChatWorkSurface({api,coordinator:chatStateCoordinator,getProjects:chatProjectsInScope,getSession:selectedChatSession,render:renderChat,onCreateTask:async(projectId,trigger)=>{const catalog=await api.chatNativeCatalog({project_id:projectId,tasks_only:true});if(catalog.error)throw new Error(catalog.error);if(!catalog.remote_project_id)throw new Error('请先绑定项目');await createTask(trigger,{project_id:catalog.remote_project_id});},onTaskOpened:()=>{globalThis.arcorbitChatFiles.showChat();setChatTaskPanel('detail');}});
+chatWorkSurface=createChatWorkSurface({api,coordinator:chatStateCoordinator,getSession:selectedChatSession,render:renderChat});
 let chatWorkspaceProjectSwitch = null;
 async function selectChatWorkspaceProject(projectId) {
   if (chatWorkspaceProjectSwitch) return chatWorkspaceProjectSwitch;
@@ -6652,6 +6652,7 @@ function normalizeChatSnapshot(value = {}) {
     messages: Array.isArray(value.messages) ? value.messages.map((message) => ({
       id: String(message.id || ""),
       role: String(message.role || "system"),
+      start_auto:message.start_auto,task_text:message.task_text,
       native_context:message.native_context,native_result:message.native_result, delivery_status:message.delivery_status,delivery_error:message.delivery_error,actor:message.actor,actor_label:message.actor_label,
       kind: String(message.kind || "text"),
       content: String(message.content || ""),

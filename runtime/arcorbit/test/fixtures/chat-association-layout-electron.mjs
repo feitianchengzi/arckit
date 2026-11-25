@@ -16,11 +16,13 @@ try{
  const view=document.getElementById('chatView');document.body.replaceChildren(view);view.style.cssText='display:block;position:fixed;inset:0;background:var(--semantic-surface);z-index:9999';
  const {createChatNativeSurface}=await import('./chat-native-surface.mjs');
  window.associationState={configuration:{},native_context:{capability:null,refs:[]},draft:'',auto_associate_task:true};window.associationSession=null;
- window.associationSurface=createChatNativeSurface({api:{chatNativeCatalog:async()=>({tasks:[],capabilities:[],skills:[]})},coordinator:{getState:()=>associationState,setAutoAssociateTask:v=>associationState.auto_associate_task=v},getProject:()=>({id:'P'}),getSession:()=>associationSession,render:()=>associationSurface.render(),performAction:fn=>fn(),closeList(){}});associationSurface.render();
+ window.associationSurface=createChatNativeSurface({api:{chatNativeCatalog:async()=>({tasks:[],capabilities:[],skills:[]})},coordinator:{getState:()=>associationState,setStartAuto:v=>{associationState.start_auto=v;if(v)associationState.auto_associate_task=true},setAutoAssociateTask:v=>associationState.auto_associate_task=v},getProject:()=>({id:'P'}),getSession:()=>associationSession,render:()=>associationSurface.render(),performAction:fn=>fn(),closeList(){}});associationSurface.render();
  })()`);
  const results=[];
- for(const width of [1200,900]){
+ for(const width of [1200,900,640]){
   win.setSize(width,800);await new Promise(r=>setTimeout(r,100));
+  const autoBounds=await win.webContents.executeJavaScript(`(()=>{const a=document.querySelector('.chat-auto-mode').getBoundingClientRect(),s=document.getElementById('chatSendButton').getBoundingClientRect();return {x:a.x,right:a.right,bottom:a.bottom,sendX:s.x,sendY:s.y}})()`);
+  assert.ok(autoBounds.x>=0&&autoBounds.right<=width);assert.ok(autoBounds.right<=autoBounds.sendX||autoBounds.bottom<=autoBounds.sendY);
   const r=await win.webContents.executeJavaScript(`(()=>{const label=document.querySelector('.chat-task-association'),input=label.querySelector('input'),a=label.getBoundingClientRect(),send=document.getElementById('chatSendButton').getBoundingClientRect();return {width:innerWidth,checked:input.checked,label:{x:a.x,y:a.y,right:a.right,bottom:a.bottom,width:a.width,height:a.height},send:{x:send.x,y:send.y,right:send.right,bottom:send.bottom},font:getComputedStyle(label).fontSize}})()`);
   assert.equal(r.checked,true);assert.ok(r.label.width>60&&r.label.height>0);assert.ok(r.label.x>=0&&r.label.right<=width);assert.ok(r.label.right<=r.send.x||r.label.bottom<=r.send.y);results.push(r);
   await writeFile(join(output,'production-'+width+'.png'),(await win.webContents.capturePage()).toPNG());

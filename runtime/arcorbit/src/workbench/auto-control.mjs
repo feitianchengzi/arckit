@@ -20,5 +20,6 @@ export function autoControl({task, executions=[], history=[], recovery=[], queue
   if(['auto.start','auto.resume'].includes(action)) {
     reason=unavailable || (action==='auto.resume'&&workspaceId&&previous?.local_project_id&&previous.local_project_id!==workspaceId?'历史执行属于其他工作区，请恢复原绑定后继续。':'') || (!local?'请先绑定本地工作区。':!assigned?'只有分配给自己的事情可以在此设备 Auto。':discussion?'请等待当前讨论结束。':brief.ready===false?brief.reason||'最新讨论尚未核对到待办说明。':'');
   }
-  return {status,label,action,action_label,notice:['recovery','recovery_pending'].includes(status)?recovery.find(r=>!r.execution_id||r.execution_id===active?.execution_id)?.message||'上次执行失败，请重试或暂停讨论。':'',enabled:Boolean(action)&&!reason,reason,history_id:previous?.history_id||''};
+  const requires_brief_review=['auto.start','auto.resume'].includes(action)&&brief.ready===false&&reason===(brief.reason||'最新讨论尚未核对到待办说明。');
+  return {status,label,action,action_label,requires_brief_review,notice:['recovery','recovery_pending'].includes(status)?recovery.find(r=>!r.execution_id||r.execution_id===active?.execution_id)?.message||'上次执行失败，请重试或暂停讨论。':'',enabled:Boolean(action)&&!reason,reason,history_id:previous?.history_id||''};
 }

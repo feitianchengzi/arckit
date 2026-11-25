@@ -1,3 +1,4 @@
+import { AUTO_START_AUTHORIZATION } from './chat-auto-mode.mjs';
 import { resolveProcessProxy } from './network-context.mjs';
 import { proxyEnvironment } from './network-settings.mjs';
 import { normalizeChatContext } from './chat-context.mjs';
@@ -116,7 +117,8 @@ export function createChatCoordinator({
       messages: selected ? projectedSessionMessages(store.messages?.[selected.id] || [], liveMessages.get(selected.id)).map(publicMessage) : [],
       pending_approvals: pendingApprovals,
       draft: {
-        auto_associate_task:(selected || store.chat?.draft)?.auto_associate_task !== false,
+        auto_associate_task:store.chat?.draft?.start_auto === true || (selected || store.chat?.draft)?.auto_associate_task !== false,
+        start_auto:!selected && store.chat?.draft?.start_auto === true,
         project_id: String(selected?.project_id || store.chat?.draft?.project_id || ""),
         text: String(selected ? selected.draft || "" : store.chat?.draft?.text || ""),
         native_context: normalizeChatContext(selected ? selected.native_context : store.chat?.draft?.native_context),
@@ -166,7 +168,7 @@ export function createChatCoordinator({
       }
       draft.chat.selected_session_id = "";
       const configuration = requestedConfiguration || normalizeCodexExecutionSettings(draft.chat.draft, chatDefaults);
-      draft.chat.draft = { auto_associate_task:input.auto_associate_task !== false, project_id: projectId, text, native_context:normalizeChatContext(input.native_context), ...configuration, updated_at: now() };
+      draft.chat.draft = { start_auto:input.start_auto === true, auto_associate_task:input.start_auto === true || input.auto_associate_task !== false, project_id: projectId, text, native_context:normalizeChatContext(input.native_context), ...configuration, updated_at: now() };
       return draft;
     });
     changed("chat.draft.changed");
@@ -228,6 +230,7 @@ export function createChatCoordinator({
     let acceptedMessage = false;
     let shouldStart = false;
     let turnConfiguration;
+    let startAuto = false;
     const requestedConfiguration = configurationFromInput(input);
     const yoloMode = normalizeCodexSettings((await runManager.getSettings()).codex).yolo_mode;
 
@@ -254,7 +257,7 @@ export function createChatCoordinator({
           id: sessionId,
           project_id: project.id,
           kind: sessionKind,
-          auto_associate_task: (input.auto_associate_task ?? store.chat?.draft?.auto_associate_task) !== false,
+          auto_associate_task: input.start_auto === true || (input.auto_associate_task ?? store.chat?.draft?.auto_associate_task) !== false,
           chat_hidden: false,
           title: boundedTitle(text),
           thread_id: "",
@@ -280,11 +283,13 @@ export function createChatCoordinator({
         && located.session.retry_client_request_id === requestId
       );
       if (existingMessage && !retryingFailedStartup) return store;
+      startAuto = creating ? input.start_auto === true : retryingFailedStartup && existingMessage.start_auto === true;
       if (!creating && ACTIVE_STATUSES.has(located.session.status)) throw new Error("This conversation already has an active turn.");
       if (requestedConfiguration) Object.assign(located.session, requestedConfiguration);
       const createdAt = now();
       if (existingMessage) {
-        existingMessage.content = text;
+        existingMessage.content = startAuto ? `${text}\n\n${AUTO_START_AUTHORIZATION}` : text;
+        if(startAuto)existingMessage.task_text = text;
         existingMessage.updated_at = createdAt;
       } else {
         messages.push({
@@ -292,7 +297,8 @@ export function createChatCoordinator({
           session_id: sessionId,
           role: "user",
           kind: "text",
-          content: text,
+          content: startAuto ? `${text}\n\n${AUTO_START_AUTHORIZATION}` : text,
+          ...(startAuto ? {start_auto:true, task_text:text} : {}),
           native_context:nativeContext,
           status: "completed",
           client_request_id: requestId,
@@ -304,6 +310,7 @@ export function createChatCoordinator({
         });
         acceptedMessage = true;
       }
+      // Tracks the latest discussion for Auto handoff only; ordinary Chat needs no review.
       located.session.brief_pending_message = requestId;
       located.session.chat_has_messages = true;
       located.session.last_message_at = now();
@@ -328,7 +335,7 @@ export function createChatCoordinator({
     changed("chat.turn.starting", sessionId);
     try {
       const owner = await ownerFor(sessionId, project);
-      owner.completion = consumeTurn({ owner, sessionId, project, text, nativeContext, requestId, configuration: { ...turnConfiguration, yoloMode } });
+      owner.completion = consumeTurn({ owner, sessionId, project, text, nativeContext, requestId, startAuto, configuration: { ...turnConfiguration, yoloMode } });
     } catch (error) {
       await failSession(sessionId, error);
       throw error;
@@ -336,7 +343,7 @@ export function createChatCoordinator({
     return getSnapshot({ session_id: sessionId });
   }
 
-  async function consumeTurn({ owner, sessionId, project, text, nativeContext, requestId, configuration }) {
+  async function consumeTurn({ owner, sessionId, project, text, nativeContext, requestId, startAuto, configuration }) {
     try {
       await setupReadinessPreflight(resolve(project.path));
       if (owner.cancelled) return;
@@ -350,7 +357,7 @@ export function createChatCoordinator({
         configuration,
         normalizeCodexSettings(settings.codex).chat
       );
-      const context = await getTurnContext({ project, sessionId, text, nativeContext, requestId, yoloMode: configuration.yoloMode });
+      const context = await getTurnContext({ project, sessionId, text, nativeContext, requestId, startAuto, yoloMode: configuration.yoloMode });
       if (owner.cancelled) return;
       const skillFingerprint = context.options?.sceneSkillBinding?.fingerprint || '';
       if (owner.skillFingerprint && owner.skillFingerprint !== skillFingerprint) {
@@ -859,6 +866,7 @@ function publicMessage(message) {
     role: ["user", "assistant", "tool", "system"].includes(message.role) ? message.role : "system",
     kind: ["text", "reasoning", "tool", "approval", "error"].includes(message.kind) ? message.kind : "text",
     content: String(message.content || ""),
+    ...(message.start_auto === true ? {start_auto:true,task_text:String(message.task_text || "")} : {}),
     native_context:normalizeChatContext(message.native_context),
     native_result:message.native_result || null,
     thread_id: message.thread_id || "", item_id: message.item_id || "", client_request_id: message.client_request_id || "",

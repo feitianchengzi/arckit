@@ -105,6 +105,7 @@ contextBridge.exposeInMainWorld("arckitDesktop", {
   chatGit: (action, input) => ipcRenderer.invoke('arckit:chat-git', action, input),
   onChatGitEvent: listener => { const handler = (_event, value) => listener(value); ipcRenderer.on('arckit:chat-git-event', handler); return () => ipcRenderer.removeListener('arckit:chat-git-event', handler); },
   chatNativeCreate: input => ipcRenderer.invoke("arckit:chat-native-create", input),
+  chatNativeBind: input => ipcRenderer.invoke("arckit:chat-native-bind", input),
   chatNativeOpen: input => ipcRenderer.invoke("arckit:chat-native-open", input),
   chatSnapshot: (input) => ipcRenderer.invoke("arckit:chat-snapshot", input),
   createChat: (input) => ipcRenderer.invoke("arckit:chat-create", input),

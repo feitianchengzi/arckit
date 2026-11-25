@@ -56,6 +56,18 @@ try {
  assert.equal(await run(`document.querySelectorAll('[data-git-row] button').length`),3,'only the file opener remains in each row');
  await run(`document.querySelector('[data-git-row]').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}))`);
  assert.equal(await run(`document.activeElement.textContent`),'查看差异');
+ assert.deepEqual(await run(`[...document.querySelectorAll('.git-file-status')].map(el=>el.textContent)`),['M','M','?']);
+ assert.equal(await run(`document.querySelector('.git-file-status').title`),'修改 · 部分暂存');
+ for(const theme of ['light','dark']){
+   await run(`document.documentElement.dataset.theme=${JSON.stringify(theme)};document.body.dataset.theme=${JSON.stringify(theme)}`);
+   const colors=await run(`(()=>{const menu=document.querySelector('.git-file-menu');const root=getComputedStyle(document.documentElement);return {background:getComputedStyle(menu).backgroundColor,modified:getComputedStyle(document.querySelector('[data-status="M"]')).color,untracked:getComputedStyle(document.querySelector('[data-status="?"]')).color};})()`);
+   assert.notEqual(colors.background,'rgba(0, 0, 0, 0)');assert.notEqual(colors.modified,colors.untracked);
+   assert.equal(colors.background,theme==='dark'?'rgb(34, 42, 53)':'rgb(255, 255, 255)');
+   await new Promise(r=>setTimeout(r,100));
+   await writeFile(join(output,'git-status-menu-'+theme+'.png'),(await win.webContents.capturePage()).toPNG());
+ }
+ await run(`document.documentElement.dataset.theme='light';document.body.dataset.theme='light'`);
+
  await run(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}))`);
  assert.equal(await run(`document.activeElement.textContent`),'查看已暂存差异');
  await run(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`);

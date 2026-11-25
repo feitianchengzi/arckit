@@ -14,19 +14,11 @@
 
 
 
-/* Chat and task lists share the same compact navigation treatment. */
-.chat-work-tabs{display:flex;gap:16px;margin:0 12px;padding:0 4px;border-bottom:1px solid var(--semantic-divider)}
-.chat-work-tabs button{position:relative;border:0;border-radius:0;background:transparent;color:var(--semantic-muted);font:inherit;font-size:var(--type-caption);padding:8px 0;cursor:pointer}
-.chat-work-tabs button[aria-selected=true]{color:var(--semantic-text);font-weight:600}
-.chat-work-tabs button[aria-selected=true]::after{content:"";position:absolute;bottom:-1px;left:0;right:0;height:2px;background:var(--semantic-text);border-radius:2px}
-.chat-work-tabs button:focus-visible,.chat-work-list button:focus-visible,.chat-auto-controls button:focus-visible{outline:2px solid var(--semantic-text);outline-offset:2px}
-.chat-work-list{min-height:0;overflow:auto;padding:10px}.chat-work-list[hidden]{display:none}
-.chat-work-list [data-rows]{display:grid;gap:14px}.chat-work-list [data-error]{font-size:var(--type-caption);color:var(--semantic-muted)}.chat-work-list [data-error]:empty{display:none}
-#chatView .chat-work-list .chat-session{display:flex;flex-direction:row;align-items:center;text-align:left;width:100%;min-width:0;height:36px;min-height:36px;padding:7px 10px}
-#chatView .chat-work-list .chat-session strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+/* Conversation navigation and current-task controls. */
+.chat-auto-controls button:focus-visible{outline:2px solid var(--semantic-text);outline-offset:2px}
 #chatView .chat-project-add{flex:none;display:grid;place-items:center;width:24px;height:24px;min-height:24px;padding:0;border:0;border-radius:5px;background:transparent;color:var(--semantic-muted);font-size:16px;line-height:1;cursor:pointer}
 #chatView .chat-project-add:hover,#chatView .chat-project-add:focus-visible{background:var(--semantic-nav-selected);color:var(--semantic-text)}
-#chatView #chatSessionsPanel{grid-template-rows:auto auto minmax(0,1fr)}
+#chatView #chatSessionsPanel{grid-template-rows:auto minmax(0,1fr)}
 #chatView #newChatButton{display:none}
 #chatView .chat-header-copy:has(#chatAutoControls){flex-direction:column;align-items:flex-start;gap:2px}
 #chatAutoControls{display:flex;gap:8px;align-items:center;width:100%;min-width:0;flex-wrap:nowrap;font-size:12px}

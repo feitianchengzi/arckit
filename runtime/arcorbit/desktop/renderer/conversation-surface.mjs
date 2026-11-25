@@ -305,7 +305,9 @@ export function renderConversationSurfaceMessage(message, { formatTime = (value)
     return `<details class="chat-reasoning" ${identity}><summary>思考过程 · ${escapeHtml(time)}</summary><div>${escapeHtml(message.content)}</div></details>`;
   }
   if (type === "tool" && message.native_result?.task) {
-    const r=message.native_result,t=r.task;return `<button type="button" class="chat-native-result" ${identity} data-native-task="${escapeHtml(t.id)}"><span><strong title="${escapeHtml(t.title)}">${escapeHtml(t.title)}</strong><small>#${escapeHtml(t.id)} · ${escapeHtml(t.state)} · ${r.associated?"对应当前会话":r.action=== "create"?"从本会话创建": "已读取最新结果"}</small></span><span>打开对话 →</span></button>`;
+    const r=message.native_result,t=r.task;
+    if (['read','update','review'].includes(r.action)) return `<details class="chat-native-result" ${identity}><summary>待办 #${escapeHtml(t.id)} · ${r.action==='update'?'已更新':r.action==='review'?'已核对':'已读取'}</summary><button type="button" data-native-task="${escapeHtml(t.id)}">打开待办对话</button></details>`;
+   return `<button type="button" class="chat-native-result" ${identity} data-native-task="${escapeHtml(t.id)}"><span><strong title="${escapeHtml(t.title)}">${escapeHtml(t.title)}</strong><small>#${escapeHtml(t.id)} · ${escapeHtml(t.state)} · ${r.associated?"对应当前会话":r.action=== "create"?"从本会话创建": "已读取最新结果"}</small></span><span>打开对话 →</span></button>`;
   }
   if (type === "tool") {
     const glyph = ["failed", "error"].includes(status) ? "!" : ACTIVE_STATUSES.has(status) ? "◌" : "✓";

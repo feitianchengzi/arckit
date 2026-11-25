@@ -22,12 +22,19 @@ for (const file of allTests) {
   }
 }
 
+// Test fixtures own their bridges. Never inherit a live Chat/Auto grant from
+// the agent running this command; otherwise fixture Auto sessions call the host.
+const testEnvironment = { ...process.env };
+delete testEnvironment.ARCORBIT_WORKBENCH_BRIDGE;
+delete testEnvironment.ARCORBIT_WORKBENCH_TOKEN;
+
 let exitCode = 0;
 
 // Run node:test files
 if (nodeTests.length > 0) {
   const child = spawn(process.execPath, ["--test", ...nodeTests], {
     cwd: runtimeRoot,
+    env: testEnvironment,
     stdio: "inherit",
     windowsHide: true
   });
@@ -42,6 +49,7 @@ if (nodeTests.length > 0) {
 if (vitestTests.length > 0) {
   const child = spawn("npx", ["vitest", "run", ...vitestTests], {
     cwd: runtimeRoot,
+    env: testEnvironment,
     stdio: "inherit",
     windowsHide: true
   });

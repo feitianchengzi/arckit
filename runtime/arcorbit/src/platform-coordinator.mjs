@@ -61,6 +61,10 @@ export function createPlatformCoordinator({ runManager, platformSource, workSync
     return { value: fallback.value, error: fallback.error || v2.error, management };
   }
 
+  const projectTasks = projectId => workSync.getProjectTasks
+    ? workSync.getProjectTasks(projectId)
+    : workSync.getSnapshot().then(snapshot => snapshot.tasks.filter(task => String(task.project_id) === projectId));
+
   async function getSnapshot(input = {}) {
     const sections = normalizeSections(input.sections);
     const stateView = runManager.captureDesktopStateView
@@ -445,7 +449,7 @@ export function createPlatformCoordinator({ runManager, platformSource, workSync
       "task.subtask.create": async () => {
         const projectId = requiredText(input.project_id, "Project id", 120);
         const parentId = requiredText(input.father_id, "Parent task id", 120);
-        const tasks = (await workSync.getSnapshot()).tasks.filter((task) => String(task.project_id) === projectId);
+        const tasks = await projectTasks(projectId);
         if (!(tasks || []).some((task) => String(task.id) === parentId)) throw new Error("父待办不属于当前产品。");
         return createWorkTask({ ...input, project_id: projectId, father_id: parentId });
       },
@@ -453,7 +457,7 @@ export function createPlatformCoordinator({ runManager, platformSource, workSync
         const projectId = requiredText(input.project_id, "Project id", 120);
         const taskId = requiredText(input.task_id, "Task id", 120);
         const parentId = input.father_id === undefined || input.father_id === null || input.father_id === "" ? "" : requiredText(input.father_id, "Parent task id", 120);
-        const tasks = (await workSync.getSnapshot()).tasks.filter((task) => String(task.project_id) === projectId);
+        const tasks = await projectTasks(projectId);
         validateTaskParentChange(tasks, taskId, parentId);
         return workSync.updateTask(taskId, { father_id: parentId || null });
       },
@@ -483,7 +487,7 @@ export function createPlatformCoordinator({ runManager, platformSource, workSync
         const feedbackId = requiredText(input.feedback_id, "Feedback id", 120);
         const taskId = requiredText(input.task_id, "Task id", 120);
         const [tasks, feedbackItems] = await Promise.all([
-          workSync.getSnapshot().then((projection) => projection.tasks.filter((task) => String(task.project_id) === projectId)),
+          projectTasks(projectId),
           platformSource.listFeedbackV1(projectId)
         ]);
         const task = (tasks || []).find((item) => String(item.id) === taskId);
@@ -796,7 +800,7 @@ export function createPlatformCoordinator({ runManager, platformSource, workSync
   async function uploadTaskAttachmentResource(input = {}) {
     const projectId = requiredText(input.project_id, "Project id", 120);
     const taskId = requiredText(input.task_id, "Task id", 120);
-    const tasks = (await workSync.getSnapshot()).tasks.filter((task) => String(task.project_id) === projectId);
+    const tasks = await projectTasks(projectId);
     if (!(tasks || []).some((task) => String(task.id) === taskId)) throw new Error("待办不属于当前产品或当前账户不可见。");
     return platformSource.uploadTaskAttachmentResource({ kind: input.kind, file: input.file });
   }

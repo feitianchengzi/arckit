@@ -1253,3 +1253,29 @@ test('catalog 429 schedules one automatic recovery without realtime subscription
   sync.stop();
   assert.equal(timers.size, 0);
 });
+
+test("metadata selectors do not traverse task collections and results remain isolated", async () => {
+  const store = { platform: { task_sync: { user: { id: 'u' }, project_catalog: [{ id: '1' }] } } };
+  Object.defineProperty(store.platform.task_sync, 'projects', { get() { throw new Error('unexpected full projection'); } });
+  const coordinator = createWorkSyncCoordinator({ runManager: { captureDesktopStateView: async () => ({ state: store }) }, taskSource: {}, platformSource: {} });
+  const result = await coordinator.querySnapshot(s => ({ user: s.user, catalog: s.project_catalog }));
+  result.user.id = 'changed';
+  result.catalog[0].id = 'changed';
+  assert.equal(store.platform.task_sync.user.id, 'u');
+  assert.equal(store.platform.task_sync.project_catalog[0].id, '1');
+});
+
+test("project queries avoid unrelated records, isolate results and observe subsequent state", async () => {
+  const projects = { '1': { tasks: [{ id: 't', project_id: '1', content: 'before' }] } };
+  Object.defineProperty(projects, '2', { enumerable: true, get() { throw new Error('unrelated project traversed'); } });
+  const store = { platform: { task_sync: { projects } } };
+  const coordinator = createWorkSyncCoordinator({ runManager: { captureDesktopStateView: async () => ({ state: store }) }, taskSource: {}, platformSource: {} });
+  const first = await coordinator.getProjectTasks('1');
+  first[0].content = 'caller mutation';
+  assert.equal(projects['1'].tasks[0].content, 'before');
+  projects['1'].tasks[0].content = 'after';
+  assert.equal((await coordinator.getProjectTasks('1'))[0].content, 'after');
+  assert.deepEqual(await coordinator.getProjectTasks('missing'), []);
+  store.platform.task_sync = {};
+  assert.deepEqual(await coordinator.getProjectTasks('1'), []);
+});
