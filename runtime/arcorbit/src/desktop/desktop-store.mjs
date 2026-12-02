@@ -550,6 +550,8 @@ export function defaultChatState() {
 export function normalizeChatState(value = {}) {
   const draft = value.draft && typeof value.draft === "object" && !Array.isArray(value.draft) ? value.draft : {};
   return {
+    consultations: value.consultations && typeof value.consultations === "object" ? value.consultations : {},
+    consultation_pending: value.consultation_pending && typeof value.consultation_pending === "object" ? value.consultation_pending : {},
     task_sources:value.task_sources && typeof value.task_sources=== "object" ? value.task_sources : {},
     selected_session_id: String(value.selected_session_id || ""),
     draft: {

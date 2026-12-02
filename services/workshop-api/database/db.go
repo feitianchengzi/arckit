@@ -185,6 +185,8 @@ func Migrate(db *gorm.DB) error {
 		&models.Task{},
 		&models.Tag{},
 		&models.TaskAttachment{},
+		&models.TaskConsultation{},
+		&models.TaskConsultationMessage{},
 		&models.Feedback{},
 		&models.FeedbackMessage{},
 		&models.FeedbackMessageAttachment{},
@@ -344,6 +346,16 @@ func ValidateRuntimeSchema(db *gorm.DB) error {
 	}
 	if !migrator.HasIndex(&models.ProjectEvent{}, "idx_project_events_project_cursor") {
 		return fmt.Errorf("required project event cursor index is missing; run the migrate command before starting the service")
+	}
+	for _, model := range []interface{}{&models.TaskConsultation{}, &models.TaskConsultationMessage{}} {
+		if !migrator.HasTable(model) {
+			return fmt.Errorf("required consultation tables are missing; run the migrate command before starting the service")
+		}
+	}
+	if !migrator.HasIndex(&models.TaskConsultation{}, "uniq_consultation_create") ||
+		!migrator.HasIndex(&models.TaskConsultationMessage{}, "uniq_consultation_reply") ||
+		!migrator.HasIndex(&models.TaskConsultationMessage{}, "uniq_consultation_sequence") {
+		return fmt.Errorf("required consultation indexes are missing; run the migrate command before starting the service")
 	}
 	emailNotificationsEnabled, _ := strconv.ParseBool(strings.TrimSpace(os.Getenv("FEEDBACK_EMAIL_NOTIFICATIONS_ENABLED")))
 	if emailNotificationsEnabled {

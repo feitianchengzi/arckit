@@ -1,4 +1,5 @@
 import { createChatWorkSurface } from './chat-work-surface.mjs';
+import { createChatConsultationSurface } from './chat-consultation-surface.mjs';
 import { createNetworkSettingsForm } from './network-settings-form.mjs';
 import { createStallDiagnostics } from './stall-diagnostics.mjs';
 import { createChatGitSurface, gitSummaryButton, gitSummary, gitSummaryMarkup } from './chat-git-surface.mjs';
@@ -399,6 +400,18 @@ const engineeringSurface = createEngineeringSurface({root: document.getElementBy
 document.getElementById('chatSidebarTask').addEventListener('click', () => setChatTaskPanel('detail'));
 chatNativeSurface=createChatNativeSurface({api,coordinator:chatStateCoordinator,getProject:selectedChatProject,getSession:selectedChatSession,render:renderChat,performAction:runAction,closeList:()=>setChatSessionsOpen(false),onTaskOpened:()=>setChatTaskPanel("detail")});
 chatWorkSurface=createChatWorkSurface({api,coordinator:chatStateCoordinator,getSession:selectedChatSession,render:renderChat});
+const consultationSurface = createChatConsultationSurface({
+  api, getSession: selectedChatSession,
+  getAccount: () => state.authentication.authenticated ? String(state.platform.user?.id || state.authentication.masked_identity || 'workshop') : '',
+  openChat: async id => {
+    await chatStateCoordinator.flushDraft();
+    const target = await api.chatConsultationsOpen({ id });
+    await chatStateCoordinator.selectSession(target.session_id);
+    showPage('chat');
+  },
+  openTask: task => openWorkTaskReference(workTaskReference(task)),
+  performAction: runAction,
+});
 let chatWorkspaceProjectSwitch = null;
 async function selectChatWorkspaceProject(projectId) {
   if (chatWorkspaceProjectSwitch) return chatWorkspaceProjectSwitch;
@@ -531,6 +544,7 @@ async function boot() {
     if (state.page === "chat") { scheduleChatRefresh(); chatWorkSurface?.refresh(); }
   });
   api.onWorkSyncEvent((event) => {
+    if (event?.type === 'consultation.changed') { void consultationSurface?.refresh(); return; }
     if (event?.type === "work.error" && event.remote_committed === true) {
       showToast(event.message || "远端写入已成功，本地同步失败，请勿重复提交。");
     }
@@ -1841,6 +1855,7 @@ function renderChatSessionGroups(chat) {
 }
 
 function renderChat() {
+  consultationSurface?.render();
   if (!els.chatTranscript) return;
   renderChatTaskPanel();
   globalThis.arcorbitChatFiles?.sync();
@@ -2196,6 +2211,7 @@ function renderPageVisibility() {
 }
 
 function renderNavigation() {
+  consultationSurface?.render();
   const snapshot = state.snapshot;
   els.organizationNavCount.textContent = String((state.platform.organization_scopes || []).length);
   els.workNavCount.textContent = String(state.platform.tasks.filter((task) => !task.terminal && platformItemMatchesSelectedProject(task)).length);
@@ -2793,7 +2809,10 @@ function renderTaskDetail(task, host) {
     ["自动执行资格", automationTask ? (automationTask.eligible ? `队列第 ${automationTask.queue_position} 项` : automationTask.eligibility_reason || "不适用于当前状态") : "不在当前用户 Automation 范围", { wide: true }],
     ["关联 Runtime", workInspectorRuntimeSummary(task.id), { wide: true }]
   ])}</div></section><section class="work-inspector-section work-inspector-collaboration"><div class="work-inspector-section-heading"><h3>协作</h3></div><div class="task-actions platform-work-management"><button class="secondary-button" data-work-inspector-chat="${escapeHtml(task.id)}" type="button">打开 Chat</button><button class="secondary-button" data-work-inspector-copy-reference="${escapeHtml(task.id)}" type="button">复制任务引用</button>${canManage ? `<button class="secondary-button" data-work-inspector-edit="${escapeHtml(task.id)}" type="button">编辑</button><button class="secondary-button" data-work-inspector-subtask="${escapeHtml(task.id)}" type="button">创建子待办</button><button class="secondary-button" data-work-inspector-reparent="${escapeHtml(task.id)}" type="button">调整父待办</button>` : ""}<button class="secondary-button" data-work-inspector-attachment="${escapeHtml(task.id)}" type="button">管理附件</button>${canManage ? `<button class="secondary-button danger-action" data-work-inspector-delete="${escapeHtml(task.id)}" type="button">删除</button>` : ""}</div>${taskAttachmentPanel(task)}</section>${acceptanceFeedback}`;
-  if (!updateTaskInspector(host, String(task.id), inspectorHtml)) {
+  const hasUpdates = updateTaskInspector(host, String(task.id), inspectorHtml +
+    '<section class="task-consultation-links" data-task-consultations hidden></section>');
+  consultationSurface?.mountTaskLinks(host.querySelector('[data-task-consultations]'), task);
+  if (!hasUpdates) {
     if (!state.platformTaskAttachments[String(task.id)]) loadTaskAttachments(task.id);
     else loadMissingTaskAttachmentPreviews(task);
     return;
@@ -2888,8 +2907,8 @@ async function copyWorkTaskReference(task) {
   showToast("任务引用已复制，可恢复同一产品和待办上下文。");
 }
 
-async function openWorkTaskReference() {
-  const reference = window.prompt("粘贴 ArcOrbit 任务引用");
+async function openWorkTaskReference(suppliedReference) {
+  const reference = suppliedReference ?? window.prompt("粘贴 ArcOrbit 任务引用");
   if (reference === null) return;
   const platform = await api.platformSnapshot({
     sections: ["tasks"],

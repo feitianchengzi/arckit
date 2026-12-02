@@ -1904,7 +1904,7 @@ test("desktop exposes Task Browser, on-demand Workbench, and Recovery Center as 
   assert.match(source, /Git 收尾/);
   assert.match(source, /api\.listMessages\(localProjectId, run\.session_id\)/);
   assert.equal((source.match(/createConversationSurface\(\{/g) || []).length, 2);
-  assert.equal((source.match(/performAction: runAction/g) || []).length, 5);
+  assert.equal((source.match(/performAction: runAction/g) || []).length, 6);
   assert.match(source, /chatConversationSurface\.render/);
   assert.match(source, /workbenchConversationSurface\.render/);
   assert.match(conversationSurface, /renderConversationSurfaceMessage/);

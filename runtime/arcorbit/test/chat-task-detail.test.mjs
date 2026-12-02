@@ -13,7 +13,7 @@ function fixture(){
  let session={id:'s1',project_id:'local',remote_project_id:'107',task_id:'1'},deferred=null;
  const calls=[];
  const context={document,state,els:{chatSessionList:document.getElementById('chatSessionList'),newChatButton:document.getElementById('newChatButton'),platformWorkInspector:document.getElementById('platformWorkInspector')},
-  taskInspectorRenders:new WeakMap(),chatTaskPanelMode:'detail',chatTaskDetailOwner:'',chatTaskDetailStatus:'idle',chatTaskDetailError:'',chatGitSurface:{render:()=>{}},
+  consultationSurface:{mountTaskLinks:(target,task)=>{target.mountedTask=task.id;}},taskInspectorRenders:new WeakMap(),chatTaskPanelMode:'detail',chatTaskDetailOwner:'',chatTaskDetailStatus:'idle',chatTaskDetailError:'',chatGitSurface:{render:()=>{}},
   selectedChatSession:()=>session,refreshSnapshot:()=>deferred?new Promise((resolve,reject)=>{deferred.resolve=resolve;deferred.reject=reject}):Promise.resolve(),
   chatStateCoordinator:{flushDraft:async()=>calls.push('flush'),selectSession:async id=>calls.push(['select',id])},api:{chatNativeOpen:async input=>{calls.push(input);return {session_id:'s1'}}},
   showPage:page=>{state.page=page},setChatSessionsOpen:value=>calls.push(['drawer',value]),
@@ -37,6 +37,8 @@ test('both hosts render identical complete details and preserve their own editor
  const h=fixture();h.context.renderPlatformWorkInspector(h.task);h.context.renderChatTaskPanel();await tick();
  const chat=h.document.getElementById('chatTaskInspector'),work=h.document.getElementById('platformWorkInspector');
  assert.equal(chat.innerHTML,work.innerHTML);
+ assert.equal(chat.querySelector('[data-task-consultations]').mountedTask,h.task.id);
+ assert.equal(work.querySelector('[data-task-consultations]').mountedTask,h.task.id);
  const editor=chat.querySelector('textarea');editor.value='unsent comment';chat.scrollTop=120;
  h.context.setChatTaskPanel('files');assert.equal(chat.hidden,true);h.context.setChatTaskPanel('detail');
  assert.equal(chat.querySelector('textarea'),editor);assert.equal(editor.value,'unsent comment');

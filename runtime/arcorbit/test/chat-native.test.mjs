@@ -6,14 +6,15 @@ import {join} from 'node:path';
 import {createDesktopStore} from '../src/desktop/desktop-store.mjs';
 import {createChatCoordinator} from '../src/chat-coordinator.mjs';
 import {createChatNative} from '../src/chat-native.mjs';
+import {createChatConsultations} from '../src/chat-consultations.mjs';
 import {createProjectWorkbench} from '../src/workbench/coordinator.mjs';
 import {acquireTaskTurn} from '../src/workbench/task-turn-lock.mjs';
 import {listWorkspaceFiles} from '../src/release/workspace-files.mjs';
-async function fixture(t,{autoAssociate=false}={}){
+async function fixture(t,{autoAssociate=false,accountId=7,consultationPlatform,confirm=async()=>true}={}){
  const root=await mkdtemp(join(tmpdir(),'chat-native-'));t.after(()=>rm(root,{recursive:true,force:true}));await writeFile(join(root,'README.md'),'file context');
  const db=createDesktopStore({dataDir:root,runsDir:join(root,'runs'),storePath:join(root,'store.json')});
  await db.updateStore(s=>{s.projects.push({id:'local',name:'Project',path:root});s.automation.project_bindings={p:'local'};return s});
- const bindings=new Map(),calls=[];let account='account:7',counter=0,operation=async()=>{},result,turnError,latestOptions;
+ const bindings=new Map(),calls=[];let account='account:'+accountId,counter=0,operation=async()=>{},result,turnError,latestOptions;
  const work={projects:[{id:'p',name:'Project',current_user_id:'7'}],project_catalog:[{id:'p',name:'Project',current_user_id:'7'}],tasks:[{id:'1',project_id:'p',content:'existing',state:'pending_review',priority:0,executor_id:'7'},{id:'foreign',project_id:'other',content:'secret',state:'pending'}],errors:[]};
  const runtime={active_executions:[],queue:[],execution_history:[]};
  const runManager={readDesktopStore:db.readStore,updateDesktopStore:db.updateStore,getSettings:async()=>({codex:{chat:{model:'test',reasoning_effort:'high'}}}),listSessions:async id=>(await db.readStore()).sessions[id]||[],listProjects:async()=>(await db.readStore()).projects,listRuns:async()=>[],getTaskThreadBinding:async(p,id)=>bindings.get(String(id)),bindTaskThread:async(p,id,b)=>{if(bindings.has(String(id)))assert.equal(bindings.get(String(id)).threadId,b.threadId);bindings.set(String(id),b)},createSession:async(p,input)=>{const s={...input,id:'TASK-'+(++counter),project_id:p,status:'completed',created_at:new Date().toISOString()};await db.updateStore(d=>{(d.sessions[p] ||= []).push(s);d.messages[s.id]=[];return d});return s}};
@@ -23,11 +24,17 @@ async function fixture(t,{autoAssociate=false}={}){
  const scene=async()=>({skills:[],fingerprint:'same'});let native,workbench;
  const chat=createChatCoordinator({runManager,getCodexExecutable:()=>({command:'test',pathEntries:[]}),acceptedSessionKinds:['chat','automation-task'],authorizeSession:s=>native.authorizeSession(s),getTurnContext:i=>native.turnContext(i),onTurnSettled:async({sessionId,requestId,cancelled})=>{await native.settled(sessionId);await workbench.settleChat({sessionId,requestId,cancelled})},createAdapter:()=>({async *runTurn({options,prompt}){latestOptions=options;latestOptions.testPrompt=prompt;await options.onThreadBound({threadId:options.threadId||'THREAD-'+(++counter)});yield {type:'codex.turn.started',turn_id:'TURN-'+counter};try{result=await operation(options)}catch(e){turnError=e;throw e}yield {type:'codex.turn.completed'}},async close(){},async interrupt(){}})});
  workbench=createProjectWorkbench({dataDir:join(root,'scenes'),runManager,workSync,platform,automation,getAccountScope:async()=>account,chatCoordinator:chat,getCodexExecutable:()=>({command:'test'}),resolveSceneSkills:scene});
- native=createChatNative({autoAssociate,runManager,workSync,workbench,automation,chat,getAccountScope:async()=>account,resolveSceneSkills:scene});
+ let consultations=null;
+ if(consultationPlatform){
+  runManager.readDesktopChatMetadata=db.readChatMetadata;
+  runManager.updateDesktopChatMetadata=db.updateChatMetadata;
+  consultations=createChatConsultations({platform:consultationPlatform,runManager,getAccountScope:async()=>account,confirm});
+ }
+ native=createChatNative({autoAssociate,consultations,runManager,workSync,workbench,automation,chat,getAccountScope:async()=>account,resolveSceneSkills:scene});
  t.after(async()=>{await chat.close();await native.close();await workbench.close()});
  async function send(session_id,fn,extra={}){operation=fn;result=turnError=undefined;const snapshot=await chat.send({session_id,project_id:'local',text:'request',client_request_id:'request-'+(++counter),...extra});const id=snapshot.selected_session_id;for(let i=0;i<100;i++){await new Promise(r=>setTimeout(r,10));const s=(await chat.getSnapshot({session_id:id})).sessions.find(s=>s.id===id);if(!['starting','running'].includes(s?.status))return {id,result,error:turnError,snapshot:await chat.getSnapshot({session_id:id})}}throw Error('turn timeout')}
  const call=(options,args)=>options.dynamicToolProvider({tool:'arcorbit_todo',arguments:args});
- return {chat,native,workbench,runManager,db,work,runtime,automation,bindings,calls,send,call,setAccount:v=>account=v,getOptions:()=>latestOptions};
+ return {chat,native,workbench,consultations,runManager,db,work,runtime,automation,bindings,calls,send,call,setAccount:v=>account=v,getOptions:()=>latestOptions};
 }
 test('real bridge creates related todo without rebinding, associates whole thread and restores hidden identity',async t=>{
  const f=await fixture(t);
@@ -345,4 +352,116 @@ test('next turn finishes a binding interrupted after thread write and rejects ac
  assert.ok(f.bindings.get('1'));f.runManager.updateDesktopStore=original;
  f.setAccount('account:8');await assert.rejects(f.native.bindTask({project_id:'local',session_id:a.id,task_id:'1',expected_task_id:'',request_id:'recover-final'}),/账号/);f.setAccount('account:7');
  const continued=await f.send(a.id,o=>f.call(o,{action:'read'}));assert.equal(continued.error,undefined);assert.equal(continued.result.task.id,'1');assert.equal(f.calls.filter(c=>c.action==='task.create').length,0);
+});
+
+test('two local Chat Agents share only approved consultation messages and recover their own sessions', async t => {
+ const ids = { 'account:7': 7, 'account:8': 8, 'account:9': 9 };
+ const members = [{user_id:7,username:'Alice'},{user_id:8,username:'Bob'}];
+ const messages = [];
+ const receipts = [];
+ let shared = null;
+ const readBy = { 7: 1, 8: 0 };
+ function view(scope) {
+  const viewer = ids[scope];
+  if (!shared || ![shared.requester_id, shared.expert_id].includes(viewer)) return null;
+  const row = { ...shared, viewer_id: viewer, read_sequence: readBy[viewer],
+   unread: messages.some(message => message.author_id !== viewer && message.sequence > readBy[viewer]) };
+  if (viewer !== shared.requester_id) delete row.origin_request_id;
+  return row;
+ }
+ const platform = {
+  listProjectMembers: async () => members,
+  listConsultations: async (input, scope) => view(scope) && (!input.project_id || input.project_id === 'p') ? [view(scope)] : [],
+  async readConsultation(id, scope) {
+   const row = view(scope);
+   if (!row || String(row.id) !== String(id)) throw new Error('forbidden');
+   return { consultation: row, messages: structuredClone(messages) };
+  },
+  async createConsultation(body, scope) {
+   assert.equal(ids[scope], 7);
+   assert.ok(!('session_id' in body) && !('thread_id' in body));
+   assert.equal(body.related_task_id, '');
+   if (shared) return shared;
+   shared = {id:1,project_id:body.project_id,requester_id:7,expert_id:8,requester_name:'Alice',expert_name:'Bob',
+    waiting_for_id:8,message_sequence:1,revision:1,subject:body.subject,origin_request_id:body.request_id};
+   messages.push({sequence:1,author_id:7,author_name:'Alice',content:body.content});
+   return shared;
+  },
+  async replyConsultation(id, body, scope) {
+   const row = view(scope);
+   assert.equal(id, row.id);
+   assert.equal(body.expected_revision, row.revision);
+   const actor = ids[scope];
+   messages.push({sequence:++shared.message_sequence,author_id:actor,author_name:members.find(member=>member.user_id===actor).username,content:body.content});
+   shared.waiting_for_id = actor === 7 ? 8 : 7;
+   shared.revision++;
+   return shared;
+  },
+  async markConsultationRead(id, sequence, scope) {
+   assert.equal(id, view(scope).id);
+   const viewer = ids[scope];
+   readBy[viewer] = Math.max(readBy[viewer], sequence);
+   return {read_sequence:readBy[viewer]};
+  },
+  async closeConsultation(id, body, scope) {
+   const row = view(scope);
+   assert.equal(id, row.id);
+   assert.equal(body.expected_revision, row.revision);
+   assert.equal(ids[scope], 7);
+   Object.assign(shared,{closed_at:'2026-12-03T00:00:00Z',waiting_for_id:null,revision:shared.revision+1});
+   return shared;
+  },
+ };
+ const alice = await fixture(t,{accountId:7,consultationPlatform:platform,confirm:async sent=>{receipts.push(sent);return true}});
+ const bob = await fixture(t,{accountId:8,autoAssociate:true,consultationPlatform:platform,confirm:async sent=>{receipts.push(sent);return true}});
+ const charlie = await fixture(t,{accountId:9,consultationPlatform:platform});
+ const call = (options,args) => options.dynamicToolProvider({tool:'arcorbit_consultation',arguments:args});
+ const create = {action:'create',expert:'Bob',subject:'Compatibility',content:'Can older clients accept null?',related_task_id:'',authorization_quote:'Ask Bob'};
+ let result = await alice.send('',options=>{
+  assert.ok(options.dynamicTools.some(tool=>tool.name==='arcorbit_consultation'));
+  return call(options,create);
+ },{text:'Ask Bob to review'});
+ assert.equal(result.error,undefined);
+ const aliceId = result.id;
+ assert.equal(result.snapshot.sessions.find(s=>s.id===aliceId).task_id,'');
+ const aliceThread = result.snapshot.sessions.find(s=>s.id===aliceId).thread_id;
+ const inbox = await bob.consultations.list();
+ assert.equal(inbox[0].unread,true);
+ assert.deepEqual(await charlie.consultations.list(),[]);
+ await assert.rejects(charlie.consultations.detail(1),/forbidden/);
+ const opens = await Promise.all(Array.from({length:3},()=>bob.consultations.open(1)));
+ assert.equal(new Set(opens.map(item=>item.session_id)).size,1);
+ const bobId = opens[0].session_id;
+ assert.notEqual(aliceId,bobId);
+ assert.equal((await bob.chat.getSnapshot()).messages.length,0,'opening does not start Agent');
+ const detail = await bob.consultations.detail(1,{markRead:true});
+ assert.equal(detail.consultation.unread,false);
+ assert.equal(detail.consultation.waiting_for_id,8);
+ result = await bob.send(bobId,options=>call(options,{action:'read'}),{text:'Read and discuss privately here'});
+ assert.equal(result.error,undefined);
+ assert.equal(result.result.messages[0].content,create.content);
+ assert.equal(result.snapshot.sessions.find(s=>s.id===bobId).task_id,'');
+ const bobThread = result.snapshot.sessions.find(s=>s.id===bobId).thread_id;
+ assert.equal(messages.length,1);
+ result = await bob.send(bobId, options=>call(options,{action:'reply',expected_revision:1,content:'Should stay private',authorization_quote:'This phrase was not said'}),{text:'Draft only'});
+ assert.match(result.error?.message || '',/本轮用户/);
+ assert.equal(receipts.length,1);
+ result = await bob.send(bobId,options=>call(options,{action:'reply',expected_revision:1,content:'Versions before 2.4 reject null.',authorization_quote:'Send the answer'}),{text:'Send the answer'});
+ assert.equal(result.error,undefined);
+ assert.equal(result.snapshot.sessions.find(s=>s.id===bobId).thread_id,bobThread);
+ assert.equal((await alice.consultations.list())[0].unread,true);
+ assert.equal((await alice.consultations.open(1)).session_id,aliceId);
+ result = await alice.send(aliceId,options=>call(options,{action:'read'}),{text:'Read Bob’s answer'});
+ assert.equal(result.error,undefined);
+ assert.equal(result.result.messages[1].author_name,'Bob');
+ assert.equal(result.snapshot.sessions.find(s=>s.id===aliceId).thread_id,aliceThread);
+ assert.equal(messages.length,2);
+ result = await alice.send(aliceId,options=>call(options,{action:'reply',expected_revision:2,content:'Does 2.4 accept null?',authorization_quote:'Send my follow-up'}),{text:'Send my follow-up'});
+ assert.equal(result.error,undefined);
+ assert.equal((await bob.consultations.list())[0].waiting_for_id,8);
+ result = await alice.send(aliceId, options=>call(options,{action:'close',expected_revision:3,authorization_quote:'Close this request'}),{text:'Close this request'});
+ assert.equal(result.error,undefined);
+ assert.ok((await bob.consultations.list())[0].closed_at);
+ assert.equal(messages.length,3);
+ assert.equal(receipts.length,4);
 });

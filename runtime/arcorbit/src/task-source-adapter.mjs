@@ -238,9 +238,15 @@ export function createWorkshopTaskSource({
     return versionedRequest("v2", path, options);
   }
 
-  async function versionedRequest(version, path, { method = "GET", query = {}, body, expectedVersion = "" } = {}) {
+  async function versionedRequest(version, path, { method = "GET", query = {}, body, expectedVersion = "", accountScope = "" } = {}) {
+    const assertScope = current => {
+      if (accountScope && accountScope !== `${current.base_url}:${current.user_id}`) {
+        throw new TaskSourceError("Workshop 账号已变化，请重新发起。", { code: "account_changed" });
+      }
+    };
     let current = await loadConfig();
     assertTaskSourceEnabled(current);
+    assertScope(current);
     if (current.auth_mode === "nebula" && sessionInactive(current, now())) {
       await expireSession(current, "Workshop 登录已超过七天未活动，请重新登录。");
       throw new TaskSourceError("Workshop 登录已超过七天未活动，请重新登录。", { code: "unauthenticated" });
@@ -248,6 +254,7 @@ export function createWorkshopTaskSource({
     if (current.auth_mode === "nebula" && tokenExpiresSoon(current, now())) {
       current = await refreshNebulaToken();
     }
+    assertScope(current);
     assertAuthenticated(current);
     let result = await fetchJson(buildBusinessUrl(current, path, query, version), {
       method,
@@ -256,6 +263,7 @@ export function createWorkshopTaskSource({
     });
     if (result.response.status === 401 && current.auth_mode === "nebula" && current.refresh_token) {
       current = await refreshNebulaToken();
+      assertScope(current);
       result = await fetchJson(buildBusinessUrl(current, path, query, version), {
         method,
         headers: buildHeaders(current, body !== undefined, expectedVersion),

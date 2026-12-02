@@ -6,6 +6,7 @@ import { tracedIpcHandler } from '../src/desktop/stall-operations.mjs';
 import { createStallMonitor } from '../src/desktop/stall-monitor.mjs';
 import { createTaskConversation } from '../src/task-conversation.mjs';
 import { createChatNative } from '../src/chat-native.mjs';
+import { createChatConsultations } from '../src/chat-consultations.mjs';
 import { createChatFiles } from '../src/chat-files.mjs';
 import { createChatGit } from '../src/chat-git.mjs';
 import { createChatFilesLeaveGuard } from './chat-files-leave.mjs';
@@ -83,6 +84,7 @@ let networkContext;
 let automationCoordinator;
 let chatCoordinator;
 let chatNative;
+let chatConsultations;
 let chatFiles;
 let chatGit;
 const chatFilesLeave=createChatFilesLeaveGuard(()=>mainWindow);
@@ -258,7 +260,13 @@ app.whenReady().then(async () => {
     readProjectState: (projectId) => workSyncCoordinator.getRealtimeProjectState(projectId),
     writeProjectState: (projectId, update) => workSyncCoordinator.updateRealtimeProjectState(projectId, update),
     onInvalidate: async (projectId, { event_types: eventTypes = [] } = {}) => {
-      await workSyncCoordinator.invalidateProject(projectId, { event_types: eventTypes });
+      if (eventTypes.some(type => type === 'consultation.changed' || type.startsWith('system.'))) {
+        notifyConsultationChange();
+      }
+      const taskEvents = eventTypes.filter(type => type !== 'consultation.changed');
+      if (!eventTypes.length || taskEvents.length) {
+        await workSyncCoordinator.invalidateProject(projectId, { event_types: taskEvents });
+      }
     },
     // 桥3：客户反馈消息经硬关联门控注入同一线程；派发失败由适配器内部消化。
     onFeedbackEvent: async (_projectId, event) => {
@@ -298,7 +306,17 @@ app.whenReady().then(async () => {
     setupReadinessPreflight: async root => { await codexSetupManager.assertReady(); return skillProvisioningManager.assertReady(root); },
     resolveSceneSkills: root => sceneSkillManager.resolveScene('chat', root)
   });
-  chatNative=createChatNative({listProjectMembers:id=>workshopService.platform.listProjectMembers(id),runManager,workSync:workSyncCoordinator,workbench:projectWorkbench,automation:automationCoordinator,chat:chatCoordinator,getAccountScope:workbenchAccountScope,resolveSceneSkills:root=>sceneSkillManager.resolveScene('chat',root)});
+  chatConsultations=createChatConsultations({
+    platform: workshopService.platform, runManager, getAccountScope: workbenchAccountScope,
+    onChange: notifyConsultationChange,
+    confirm: async preview => (await dialog.showMessageBox(mainWindow, {
+      type: 'question', title: preview.title,
+      message: [preview.to, preview.subject].filter(Boolean).join(' · ') || preview.title,
+      detail: [preview.related_task_id ? `关联待办 #${preview.related_task_id}` : '', preview.content || ''].filter(Boolean).join('\n\n'),
+      buttons: ['取消', '确认'], defaultId: 0, cancelId: 0,
+    })).response === 1,
+  });
+  chatNative=createChatNative({consultations:chatConsultations,listProjectMembers:id=>workshopService.platform.listProjectMembers(id),runManager,workSync:workSyncCoordinator,workbench:projectWorkbench,automation:automationCoordinator,chat:chatCoordinator,getAccountScope:workbenchAccountScope,resolveSceneSkills:root=>sceneSkillManager.resolveScene('chat',root)});
   chatFiles=createChatFiles({runManager,getAccountScope:workbenchAccountScope,
     authorizeSession:(session,context)=>chatNative.authorizeSession(session,context),
     trashItem:path=>shell.trashItem(path),revealItem:path=>shell.showItemInFolder(path)});
@@ -699,6 +717,15 @@ function registerIpc() {
   });
   handle("arckit:product-chat", async (event, input) => {
     assertMainRenderer(event); return productCoordinator.chatAction(input);
+  });
+  handle("arckit:chat-consultations-list", async (event) => { assertMainRenderer(event); return chatConsultations.list(); });
+  handle("arckit:chat-consultations-detail", async (event, input = {}) => {
+    assertMainRenderer(event);
+    return chatConsultations.detail(input.id, { markRead: input.mark_read === true });
+  });
+  handle("arckit:chat-consultations-open", async (event, input = {}) => {
+    assertMainRenderer(event);
+    return chatConsultations.open(input.id);
   });
   handle("arckit:chat-native-catalog", async (event,input) => {assertMainRenderer(event);return chatNative.catalog(input || {});});
   registerChatFilesIpc({ipcMain,assertMainRenderer,files:chatFiles});
@@ -1105,9 +1132,16 @@ function scheduleRealtimeSubscriptions() {
   }, 0);
 }
 
+function notifyConsultationChange() {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('arckit:work-sync-event', { type: 'consultation.changed' });
+  }
+}
+
 async function reconcileRealtimeSubscriptions() {
   const projectIds = await workSyncCoordinator.realtimeProjectIds();
   await workshopRealtimeAdapter.updateProjects(projectIds);
+  notifyConsultationChange();
 }
 
 function handleSystemResume() {

@@ -126,3 +126,45 @@ html:has(body.chat-active), body.chat-active { min-width:0; min-height:0; }
  #chatView .chat-header { height:auto; min-height:64px; flex-wrap:wrap; }
  #chatView .chat-header-actions { flex-wrap:wrap; }
 }
+
+.chat-consultation-entry { flex: 0 0 auto; }
+.chat-consultation-linked {
+  display: flex;
+  flex: none;
+  gap: 6px;
+  min-width: 0;
+  padding: 0 16px 8px;
+  overflow-x: auto;
+}
+.chat-consultation-entry[hidden], .chat-consultation-linked[hidden] { display: none; }
+.chat-consultation-linked button { white-space: nowrap; }
+.chat-consultation-dialog {
+  width: min(640px, calc(100vw - 32px));
+  max-height: min(720px, calc(100vh - 32px));
+  padding: 0;
+  overflow: auto;
+  color: var(--ink-900);
+  background: var(--paper);
+  border: 1px solid var(--ink-200);
+  border-radius: 12px;
+}
+.chat-consultation-dialog::backdrop { background: rgb(0 0 0 / .42); }
+.chat-consultation-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--ink-150);
+}
+.chat-consultation-heading h2 { margin: 0; }
+.chat-consultation-content { display: grid; gap: 12px; padding: 16px 18px; }
+.chat-consultation-content > button { justify-self: start; }
+.chat-consultation-list { display: grid; gap: 8px; }
+.chat-consultation-list h3, .chat-consultation-detail h3 { margin: 0; }
+.chat-consultation-list > button { text-align: left; white-space: normal; overflow-wrap: anywhere; }
+.chat-consultation-actions, .task-consultation-links { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.task-consultation-links[hidden] { display: none; }
+.task-consultation-links h3 { width: 100%; margin-block-end: 0; }
+.chat-consultation-timeline { margin: 12px 0 0; padding: 0; list-style: none; }
+.chat-consultation-timeline li { margin: 10px 0; padding: 12px; border: 1px solid var(--ink-150); border-radius: 8px; overflow-wrap: anywhere; }
+.chat-consultation-timeline small { margin-inline-start: 8px; color: var(--ink-500); }

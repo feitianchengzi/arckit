@@ -19,7 +19,7 @@
   - arcorbit-product-management.md Product 管理：定义仓库产品状态与资产、独立 Idea 三种来源接入、Agent 协作和 Today 来源入口。🟡 (114行)
   - arcorbit-release-workspace.md Release：真实终端、Git、源码、构建运行和共享 Agent。🟡 (37行)
   - arcorbit-scene-skills.md Engineering 内置 Skills：可信安装后集合、紧凑场景管理、核心保护与非内置隔离。🟢 (64行)
-  - arcorbit-planned-workspaces.md ArcOrbit Chat 与计划工作空间：定义真实 Codex Chat、待办统一会话与 Conversation Surface，以及 Chat/Auto 各自页面职责。🟡 (182行)
+  - arcorbit-planned-workspaces.md ArcOrbit Chat 与计划工作空间：定义真实 Codex Chat、待办统一会话与 Conversation Surface，以及 Chat/Auto 各自页面职责、同事协同判断。🟡 (192行)
   - arcorbit-organization-management.md ArcOrbit 组织治理：组织范围、项目权限、同组织成员直接添加、独立邀请加入与分页。✅ (171行)
   - loop-engineering-research.md Loop Engineering 研究输入：保存吴恩达三层 loop、2026 loop 工程架构、Arckit 对应关系和开放问题。⚪ (132行)
   - arcorbit-project-workbench.md 项目事情台：独立新主交互、持续事情协作和旧页面过渡。✅ (47行)

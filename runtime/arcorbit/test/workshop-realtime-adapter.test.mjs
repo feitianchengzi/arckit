@@ -31,7 +31,7 @@ test("realtime adapter replays a persisted cursor before accepting buffered live
       async realtimeConnection() { return { url: "wss://workshop.test/ws", protocols: ["workshop-ws"], headers: {} }; },
       async listProjectEvents(_projectId, { afterId }) {
         assert.equal(afterId, 40);
-        return { events: [{ id: 41, event: "task.updated" }], next_after_id: 41, latest_event_id: 41, has_more: false };
+        return { events: [{ id: 41, event: "consultation.changed" }], next_after_id: 41, latest_event_id: 41, has_more: false };
       }
     },
     readProjectState: async (projectId) => states.get(String(projectId)),
@@ -51,6 +51,7 @@ test("realtime adapter replays a persisted cursor before accepting buffered live
   await new Promise((resolve) => setImmediate(resolve));
 
   assert.deepEqual(invalidations.map((item) => item.reason), ["replay", "event"]);
+  assert.deepEqual(invalidations.map((item) => item.event_types), [["consultation.changed"], ["task.created"]]);
   assert.equal(states.get("12").cursor, 42);
   assert.equal(states.get("12").state, "connected");
   assert.equal(states.get("12").last_event_at, "2026-08-22T00:00:00.000Z");

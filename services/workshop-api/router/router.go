@@ -52,6 +52,12 @@ func registerVersionRoutes(r *gin.Engine, serviceName string, version string, en
 		userGroup := versionGroup.Group("/user")
 		userGroup.Use(middleware.ExtractUserID()) // 提取用户ID中间件
 		registerBusinessRoutes(userGroup)
+		userGroup.POST("/task-consultations", handler.CreateTaskConsultation)
+		userGroup.GET("/task-consultations", handler.ListTaskConsultations)
+		userGroup.GET("/task-consultations/:id", handler.GetTaskConsultation)
+		userGroup.POST("/task-consultations/:id/replies", handler.ReplyTaskConsultation)
+		userGroup.POST("/task-consultations/:id/read", handler.ReadTaskConsultationThrough)
+		userGroup.POST("/task-consultations/:id/close", handler.CloseTaskConsultation)
 		userGroup.GET("/task-notification-preference", handler.GetTaskNotificationPreference)
 		userGroup.PUT("/task-notification-preference", handler.UpdateTaskNotificationPreference)
 		if enableFeedbackWorkflow {

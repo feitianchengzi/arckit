@@ -8,12 +8,13 @@ import {normalizeChatContext} from './chat-context.mjs';
 import {acquireTaskTurn,taskTurnOwner} from './workbench/task-turn-lock.mjs';
 import {createWorkbenchAgentBridge,workbenchAgentOptions} from './workbench/agent-bridge.mjs';
 import {workbenchTools} from './workbench/protocol.mjs';
+import { consultationTool } from './chat-consultations.mjs';
 import {listWorkspaceFiles,workspacePath} from './release/workspace-files.mjs';
 const active=s=>['starting','running','waiting_approval'].includes(s?.status);
 const version=t=>createHash('sha256').update(JSON.stringify([t.content,t.priority,t.state,t.updated_at])).digest('hex');
 const nativeTools=[{name:'arcorbit_todo',description:'Use todos to recover task context or retain consequential conclusions from both user and Agent. Prioritize the current request; a successful write does not finish it. Read before editing; merge valid context and remove obsolete conclusions, without routine rewrites. seed means raw initial input, not an established goal; curated means organized content, not approval or execution readiness; unknown means no provenance. Preserve uncertainty: record evidenced facts, authorized decisions and explicitly tentative proposals separately. Do not infer implementation authorization from exploration. Keep process logs in reports. list/read/create return full objects; update/review return compact receipts. update requires latest version and reason; reread on conflicts. review is only needed before explicit Auto handoff: read the latest brief, reconcile the discussion and ensure an executable authorized scope, then review and discover auto.request. It is not acceptance or completion. create requires a stable request_id reused on retries; associate=true binds this thread only if no main todo exists, false creates another task. bind requires task_id, expected_task_id (empty when unassociated), and stable request_id; only empty targets are supported, and rebinding requires both todos and the session to have no thread or execution history. Conflicts never switch or merge conversations. No operation starts Auto.',inputSchema:{type:'object',properties:{action:{type:'string',enum:['list','read','create','bind','update','review']},task_id:{type:'string'},content:{type:'string'},priority:{type:'integer'},version:{type:'string'},request_id:{type:'string'},associate:{type:'boolean'},expected_task_id:{type:'string'},reason:{type:'string'}},required:['action'],additionalProperties:false}}];
-const tools=[...nativeTools,...workbenchTools];
-export function createChatNative({runManager,workSync,workbench,automation,chat,getAccountScope,resolveSceneSkills,listProjectMembers=async()=>[],autoAssociate=true}){
+export function createChatNative({runManager,workSync,workbench,automation,chat,getAccountScope,resolveSceneSkills,listProjectMembers=async()=>[],autoAssociate=true,consultations=null}){
+ const tools=[...nativeTools,...(consultations?[consultationTool]:[]),...workbenchTools];
  const leases=new Map(),turns=new Map(),queues=new Map();
  // Catalog, authorization and task context use metadata only. Receipts still update messages.
  const readStore=()=>runManager.readDesktopChatMetadata?.() || runManager.readDesktopStore();
@@ -177,6 +178,16 @@ export function createChatNative({runManager,workSync,workbench,automation,chat,
   let ctx=await projectContext(turn.projectId,sessionId);if(ctx.scope!==turn.scope||ctx.local.path!==turn.workspace)throw Error('账号或工作区已变化。');
   if(!active(ctx.session))throw Error('该轮已经结束。');
   const args=typeof params.arguments==='string'?JSON.parse(params.arguments):params.arguments||{};
+  if(params.tool===consultationTool.name && consultations){
+   const assertActive=async()=>{
+    const latest=await projectContext(turn.projectId,sessionId);
+    if(turns.get(sessionId)!==turn || !active(latest.session) || latest.scope!==turn.scope ||
+      latest.local.path!==turn.workspace || latest.project.id!==ctx.project.id || turn.startAuto){
+     throw Error('只有当前普通 Chat 的有效回合可写入协同。');
+    }
+   };
+   return consultations.invoke(ctx,args,{requestId:turn.requestId,userText:turn.userText,assertActive});
+  }
   if(params.tool!=='arcorbit_todo'){
    if(args.action==='task.update')throw Error('Chat 待办写入请使用 arcorbit_todo read/update，并携带读取版本。');
    if(!ctx.session.task_id)throw Error('先创建或选择待办，再使用事情上下文能力。');
@@ -245,11 +256,12 @@ export function createChatNative({runManager,workSync,workbench,automation,chat,
    threadBinding=await runManager.getTaskThreadBinding(project.id,task.id);
   }
   await updateStore(store=>{const s=findSessionById(store,sessionId).session;s.workbench_account_scope=ctx.scope;s.remote_project_id=String(ctx.project.id);return store});
-  turns.set(sessionId,{projectId:project.id,scope:ctx.scope,workspace:project.path,requestId});
+  turns.set(sessionId,{projectId:project.id,scope:ctx.scope,workspace:project.path,requestId,userText:text,startAuto});
   const env=await bridge.environment({projectId:project.id,taskId:sessionId,runId:sessionId});
   const options=workbenchAgentOptions(env,tools);
+  const collaborationInstruction=consultations?'\n同事协同使用 arcorbit_consultation。先读取请求，明确请同事、发送回复或结束时才请求共享写入；讨论、草拟与收到回复不授权共享。':'';
   const autoInstruction=startAuto?`\n\n${AUTO_START_AUTHORIZATION}\n本轮只核对待办说明、调用 review 并通过 auto.request 请求启动；任务实施交给 Auto 后续执行。请求失败时说明原因，不声明 Auto 已运行。`:'';
-  return {prompt:`${text}${autoInstruction}\n\n${task?`当前关联待办 #${task.id}。${CHAT_BRIEF_INSTRUCTIONS}`:'尚无主待办。'}${ctx.session.auto_associate_task===false?' 本会话选择不关联待办，仅在用户明确要求时创建。':''}\n本条消息标识：${requestId}。显式能力与引用：${JSON.stringify(context)}${context.capability?.kind==='skill'?`\n用户显式调用 $${context.capability.id}`:''}`,options:{...options,extraEnvironment:env,sceneSkillBinding:binding,threadId:threadBinding?.threadId||ctx.session.thread_id||'',onThreadBound:async b=>{const latest=await projectContext(project.id,sessionId);if(latest.session.task_id)await runManager.bindTaskThread(project.id,latest.session.task_id,b)}}};
+  return {prompt:`${text}${autoInstruction}${collaborationInstruction}\n\n${task?`当前关联待办 #${task.id}。${CHAT_BRIEF_INSTRUCTIONS}`:'尚无主待办。'}${ctx.session.auto_associate_task===false?' 本会话选择不关联待办，仅在用户明确要求时创建。':''}\n本条消息标识：${requestId}。显式能力与引用：${JSON.stringify(context)}${context.capability?.kind==='skill'?`\n用户显式调用 $${context.capability.id}`:''}`,options:{...options,extraEnvironment:env,sceneSkillBinding:binding,threadId:threadBinding?.threadId||ctx.session.thread_id||'',onThreadBound:async b=>{const latest=await projectContext(project.id,sessionId);if(latest.session.task_id)await runManager.bindTaskThread(project.id,latest.session.task_id,b)}}};
  }
  async function supplement(input,session){
   const ctx=await projectContext(session.project_id,session.id);taskIn(ctx,session.task_id);
