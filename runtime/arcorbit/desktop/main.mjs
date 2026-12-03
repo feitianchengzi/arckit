@@ -101,6 +101,8 @@ let codexSetupManager;
 let productFeedbackService;
 let imageViewer;
 let workshopRealtimeAdapter;
+let consultationRealtimeAdapter;
+let reconcileConsultationRealtime;
 let workSyncCoordinator;
 let quitAfterCleanup = false;
 let syncTimer;
@@ -260,7 +262,7 @@ app.whenReady().then(async () => {
     readProjectState: (projectId) => workSyncCoordinator.getRealtimeCursor(projectId),
     writeProjectState: (projectId, update) => workSyncCoordinator.updateRealtimeProjectState(projectId, update),
     onInvalidate: async (projectId, { event_types: eventTypes = [] } = {}) => {
-      if (eventTypes.some(type => type === 'consultation.changed' || type.startsWith('system.'))) {
+      if (eventTypes.some(type => ['consultation.changed', 'task.deleted', 'project.deleted', 'project_member.deleted'].includes(type))) {
         notifyConsultationChange();
       }
       const taskEvents = eventTypes.filter(type => type !== 'consultation.changed');
@@ -323,6 +325,40 @@ app.whenReady().then(async () => {
       buttons: ['取消', '确认'], defaultId: 0, cancelId: 0,
     })).response === 1,
   });
+  let inboxScope = '';
+  let inboxCursor = 0;
+  consultationRealtimeAdapter = createWorkshopRealtimeAdapter({
+    taskSource: {
+      realtimeConnection: workshopService.consultationRealtimeConnection,
+      listProjectEvents: workshopService.listConsultationEvents,
+    },
+    getSocketOptions: async () => ({ agent: networkContext.websocketAgent }),
+    readProjectState: async scope => ({ cursor: scope === inboxScope ? inboxCursor : 0 }),
+    writeProjectState: async (scope, update) => {
+      if (scope === inboxScope && update.cursor !== undefined) inboxCursor = update.cursor;
+    },
+    onInvalidate: async (scope, { event_types: types }) => {
+      if (types.some(type => type.startsWith('system.')) && scope === inboxScope) {
+        const snapshot = await chatConsultations.list({ scope });
+        if (scope === inboxScope) notifyConsultationChange({ scope, snapshot });
+      }
+    },
+    onEvents: async (scope, events) => {
+      if (scope !== inboxScope || scope !== await workbenchAccountScope()) return;
+      const requests = events.filter(event => event.event === 'consultation.updated' &&
+        event.data?.id && event.data.project_id === event.project_id).map(event => event.data);
+      if (!requests.length) return;
+      const summaries = await chatConsultations.decorate(requests, scope);
+      if (scope === inboxScope) notifyConsultationChange({ scope, requests: summaries });
+    },
+  });
+  reconcileConsultationRealtime = async () => {
+    const scope = await workbenchAccountScope();
+    if (scope === inboxScope) return;
+    inboxScope = scope;
+    inboxCursor = 0;
+    await consultationRealtimeAdapter.updateProjects(scope ? [scope] : []);
+  };
   chatNative=createChatNative({consultations:chatConsultations,listProjectMembers:id=>workshopService.platform.listProjectMembers(id),runManager,workSync:workSyncCoordinator,workbench:projectWorkbench,automation:automationCoordinator,chat:chatCoordinator,getAccountScope:workbenchAccountScope,resolveSceneSkills:root=>sceneSkillManager.resolveScene('chat',root)});
   chatFiles=createChatFiles({runManager,getAccountScope:workbenchAccountScope,
     authorizeSession:(session,context)=>chatNative.authorizeSession(session,context),
@@ -495,6 +531,7 @@ app.on("before-quit", async (event) => {
       realtimeSubscriptionTimer = null;
     }
     workshopRealtimeAdapter?.stop();
+    consultationRealtimeAdapter?.stop();
     workSyncCoordinator?.stop();
     powerMonitor.removeListener("resume", handleSystemResume);
     if (productFeedbackUnreadTimer) {
@@ -1146,20 +1183,21 @@ function scheduleRealtimeSubscriptions() {
   }, 0);
 }
 
-function notifyConsultationChange() {
+function notifyConsultationChange(update = {}) {
   if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.webContents.send('arckit:work-sync-event', { type: 'consultation.changed' });
+    mainWindow.webContents.send('arckit:work-sync-event', { type: 'consultation.changed', ...update });
   }
 }
 
 async function reconcileRealtimeSubscriptions() {
   const projectIds = await workSyncCoordinator.realtimeProjectIds();
   await workshopRealtimeAdapter.updateProjects(projectIds);
-  notifyConsultationChange();
+  await reconcileConsultationRealtime?.();
 }
 
 function handleSystemResume() {
   workshopRealtimeAdapter?.reconnectAll();
+  consultationRealtimeAdapter?.reconnectAll();
   workSyncCoordinator?.reconcileStatus({ dispatch: true, reason: "system-resume" })
     .then(() => reconcileRealtimeSubscriptions())
     .catch((error) => console.error("Resume reconciliation failed:", error));

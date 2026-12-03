@@ -408,7 +408,8 @@ const automationDecisionReviews = createAutomationDecisionReviews({
 });
 const consultationSurface = createChatConsultationSurface({
   api, getSession: selectedChatSession,
-  getAccount: () => state.authentication.authenticated ? String(state.platform.user?.id || state.authentication.masked_identity || 'workshop') : '',
+  getAccount: () => state.authentication.authenticated && state.platform.user?.id && state.settings.task_source?.base_url
+    ? `${state.settings.task_source.base_url}:${state.platform.user.id}` : '',
   openChat: async id => {
     await chatStateCoordinator.flushDraft();
     const target = await api.chatConsultationsOpen({ id });
@@ -540,7 +541,7 @@ async function boot() {
     if (state.page === "chat") { scheduleChatRefresh(); chatWorkSurface?.refresh(); }
   });
   api.onWorkSyncEvent((event) => {
-    if (event?.type === 'consultation.changed') { void consultationSurface?.refresh(); return; }
+    if (event?.type === 'consultation.changed') { consultationSurface?.receive(event); return; }
     if (event?.type === 'decision.changed') {
       void automationDecisionReviews.refresh();
       if (state.page === 'chat') chatWorkSurface?.refresh();

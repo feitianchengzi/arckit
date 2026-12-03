@@ -15,6 +15,7 @@ export function createWorkshopRealtimeAdapter({
   readProjectState = async () => ({}),
   writeProjectState = async () => {},
   onInvalidate = async () => {},
+  onEvents = async () => {},
   onFeedbackEvent = async () => {},
   now = () => new Date().toISOString(),
   nowMs = () => Date.now(),
@@ -182,6 +183,7 @@ export function createWorkshopRealtimeAdapter({
         cursor = latest;
       }
       if (recoveredEvents.length) {
+        await retryRateLimited(connection, generation, () => onEvents(connection.projectId, recoveredEvents));
         await retryRateLimited(connection, generation, () => onInvalidate(connection.projectId, { reason: "replay", event_types: unique(recoveredEvents.map((event) => event.event)) }));
         await dispatchFeedbackEvents(connection.projectId, recoveredEvents);
         refreshed = true;
@@ -256,6 +258,7 @@ export function createWorkshopRealtimeAdapter({
       const events = connection.pendingEvents.splice(0);
       const cursor = connection.pendingCursor;
       try {
+        await retryRateLimited(connection, generation, () => onEvents(connection.projectId, events));
         await retryRateLimited(connection, generation, () => onInvalidate(connection.projectId, { reason: "event", event_types: unique(events.map((item) => item.event)) }));
         if (generation !== connection.generation || stopped || connection.manual) return;
         await dispatchFeedbackEvents(connection.projectId, events);

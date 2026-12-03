@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"sync/atomic"
 	"time"
+	"todo/models"
 
 	"github.com/jackc/pgx/v5"
 	"gorm.io/gorm"
@@ -16,15 +17,18 @@ import (
 // broadcasts. LISTEN/NOTIFY is only a wake-up signal; the row is always loaded
 // from the log before delivery.
 type Broker struct {
-	store  *Store
-	hub    *Hub
-	dsn    string
-	lastID uint64
-	ready  atomic.Bool
+	store           *Store
+	hub             *Hub
+	dsn             string
+	lastID          uint64
+	inboxID         uint64
+	consultations   *ConsultationStore
+	consultationHub *Hub
+	ready           atomic.Bool
 }
 
-func NewBroker(db *gorm.DB, dsn string, hub *Hub) *Broker {
-	return &Broker{store: NewStore(db), hub: hub, dsn: dsn}
+func NewBroker(db *gorm.DB, dsn string, hub, consultationHub *Hub) *Broker {
+	return &Broker{store: NewStore(db), hub: hub, dsn: dsn, consultations: NewConsultationStore(db), consultationHub: consultationHub}
 }
 
 func (b *Broker) Store() *Store { return b.store }
@@ -100,9 +104,15 @@ func (b *Broker) run(ctx context.Context, conn *pgx.Conn) {
 }
 
 func (b *Broker) runCleanup(ctx context.Context) {
-	if err := b.store.DeleteExpired(time.Now()); err != nil {
-		log.Printf("delete expired project events: %v", err)
+	cleanup := func(now time.Time) {
+		if err := b.store.DeleteExpired(now); err != nil {
+			log.Printf("delete expired project events: %v", err)
+		}
+		if err := b.consultations.deleteExpired(now); err != nil {
+			log.Printf("delete expired consultation events: %v", err)
+		}
 	}
+	cleanup(time.Now())
 	ticker := time.NewTicker(24 * time.Hour)
 	defer ticker.Stop()
 	for {
@@ -110,9 +120,7 @@ func (b *Broker) runCleanup(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case now := <-ticker.C:
-			if err := b.store.DeleteExpired(now); err != nil {
-				log.Printf("delete expired project events: %v", err)
-			}
+			cleanup(now)
 		}
 	}
 }
@@ -128,6 +136,10 @@ func (b *Broker) openListener(ctx context.Context, initialize bool) (*pgx.Conn, 
 		_ = conn.Close(context.Background())
 		return nil, err
 	}
+	if _, err := conn.Exec(connectCtx, "LISTEN "+consultationNotifyChannel); err != nil {
+		_ = conn.Close(context.Background())
+		return nil, err
+	}
 	if initialize {
 		latest, err := b.store.LatestID()
 		if err != nil {
@@ -135,9 +147,20 @@ func (b *Broker) openListener(ctx context.Context, initialize bool) (*pgx.Conn, 
 			return nil, err
 		}
 		b.lastID = latest
-	} else if err := b.catchUp(); err != nil {
-		_ = conn.Close(context.Background())
-		return nil, err
+		b.inboxID, err = b.consultations.latestID()
+		if err != nil {
+			_ = conn.Close(context.Background())
+			return nil, err
+		}
+	} else {
+		if err := b.catchUp(); err != nil {
+			_ = conn.Close(context.Background())
+			return nil, err
+		}
+		if err := b.catchUpConsultations(); err != nil {
+			_ = conn.Close(context.Background())
+			return nil, err
+		}
 	}
 	return conn, nil
 }
@@ -153,6 +176,14 @@ func (b *Broker) consume(ctx context.Context, conn *pgx.Conn) error {
 			log.Printf("ignoring invalid project event notification %q", notification.Payload)
 			continue
 		}
+		if notification.Channel == consultationNotifyChannel {
+			if id > b.inboxID {
+				if err := b.catchUpConsultations(); err != nil {
+					return err
+				}
+			}
+			continue
+		}
 		if id <= b.lastID {
 			continue
 		}
@@ -160,6 +191,29 @@ func (b *Broker) consume(ctx context.Context, conn *pgx.Conn) error {
 			return err
 		}
 	}
+}
+
+func (b *Broker) catchUpConsultations() error {
+	latest, err := b.consultations.latestID()
+	if err != nil || latest <= b.inboxID {
+		return err
+	}
+	for b.inboxID < latest {
+		var rows []models.ConsultationEvent
+		err := b.consultations.visible().Where("id > ? AND id <= ?", b.inboxID, latest).
+			Order("id ASC").Limit(MaxReplayLimit).Find(&rows).Error
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
+			b.consultationHub.Broadcast(row.UserID, consultationEvent(row))
+			b.inboxID = row.ID
+		}
+		if len(rows) < MaxReplayLimit {
+			b.inboxID = latest
+		}
+	}
+	return nil
 }
 
 func (b *Broker) catchUp() error {

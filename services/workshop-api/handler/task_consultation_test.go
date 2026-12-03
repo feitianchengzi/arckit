@@ -1,20 +1,27 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"strconv"
+	"strings"
 	"testing"
+	"time"
 
 	"todo/models"
+	"todo/realtime"
 
 	"github.com/gin-gonic/gin"
+	"github.com/gorilla/websocket"
 )
 
 func TestTaskConsultationPostgres(t *testing.T) {
 	db := openFeedbackWorkflowPostgres(t)
-	if err := db.AutoMigrate(&models.TaskConsultation{}, &models.TaskConsultationMessage{}, &models.ProjectEvent{}); err != nil {
+	if err := db.AutoMigrate(&models.TaskConsultation{}, &models.TaskConsultationMessage{}, &models.ProjectEvent{}, &models.ConsultationEvent{}); err != nil {
 		t.Fatal(err)
 	}
 	seed := seedFeedbackWorkflowFixture(t, db)
@@ -31,6 +38,40 @@ func TestTaskConsultationPostgres(t *testing.T) {
 		return user.ID
 	}
 	bob, outsider := addMember("Bob"), addMember("Carol")
+	var schema string
+	if err := db.Raw("SELECT current_schema()").Scan(&schema).Error; err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	broker := realtime.NewBroker(db, os.Getenv(feedbackWorkflowPostgresDSNEnv)+" search_path="+schema, realtime.NewHub(), realtime.ConsultationHub)
+	if err := broker.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	router := gin.New()
+	router.GET("/ws", func(c *gin.Context) {
+		actor, _ := strconv.Atoi(c.Request.Header.Get("X-Test-User"))
+		c.Set("db", db)
+		c.Set("userID", uint(actor))
+		ConnectConsultationWebsocket(c)
+	})
+	server := httptest.NewServer(router)
+	defer server.Close()
+	connect := func(actor uint) *websocket.Conn {
+		t.Helper()
+		conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http")+"/ws", http.Header{"X-Test-User": {fmt.Sprint(actor)}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { conn.Close() })
+		conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+		var hello realtime.Event
+		if err := conn.ReadJSON(&hello); err != nil || hello.Event != "system.connected" || hello.Actor.ID != actor {
+			t.Fatalf("unexpected handshake: %+v, %v", hello, err)
+		}
+		return conn
+	}
+	aliceSocket, bobSocket, outsiderSocket := connect(alice), connect(bob), connect(outsider)
 	task := models.Task{ProjectID: project, CreatorID: alice, Content: "Linked task"}
 	if err := db.Create(&task).Error; err != nil {
 		t.Fatal(err)
@@ -61,6 +102,29 @@ func TestTaskConsultationPostgres(t *testing.T) {
 		t.Fatalf("unexpected request %s, %v", data, err)
 	}
 	id := created.ID
+	readSummary := func(conn *websocket.Conn, viewer uint, unread bool) uint64 {
+		t.Helper()
+		var wire struct {
+			ID    uint64
+			Event string
+			Data  json.RawMessage
+		}
+		if err := conn.ReadJSON(&wire); err != nil || wire.Event != "consultation.updated" {
+			t.Fatalf("unexpected websocket event: %+v, %v", wire, err)
+		}
+		var summary consultationView
+		if err := json.Unmarshal(wire.Data, &summary); err != nil || summary.ID != id || summary.ViewerID != viewer || summary.Unread != unread ||
+			strings.Contains(string(wire.Data), "Can clients accept null?") || (viewer == bob && summary.OriginRequestID != "") {
+			t.Fatalf("unexpected personalized summary: %s, %v", wire.Data, err)
+		}
+		return wire.ID
+	}
+	readSummary(aliceSocket, alice, false)
+	bobCursor := readSummary(bobSocket, bob, true)
+	outsiderSocket.SetReadDeadline(time.Now().Add(150 * time.Millisecond))
+	if _, _, err := outsiderSocket.ReadMessage(); err == nil {
+		t.Fatal("project member outside the request received an inbox event")
+	}
 	detail := func(actor uint) (consultationView, []models.TaskConsultationMessage) {
 		t.Helper()
 		content := check(call(actor, GetTaskConsultation, id, base, ""), 200)
@@ -94,6 +158,26 @@ func TestTaskConsultationPostgres(t *testing.T) {
 		t.Fatalf("initial view %#v messages %#v", bobView, messages)
 	}
 	check(call(bob, ReadTaskConsultationThrough, id, base, `{"through_sequence":1}`), 200)
+	readSummary(bobSocket, bob, false)
+	readEvents := func(actor uint, after uint64) (uint64, []realtime.Event) {
+		t.Helper()
+		data := check(call(actor, GetConsultationEvents, 0, fmt.Sprintf("/events?after_id=%d", after), ""), 200)
+		var page struct {
+			Latest uint64 `json:"latest_event_id"`
+			Events []realtime.Event
+		}
+		if err := json.Unmarshal(data, &page); err != nil {
+			t.Fatal(err)
+		}
+		return page.Latest, page.Events
+	}
+	if _, events := readEvents(bob, bobCursor); len(events) != 1 || events[0].Data.(map[string]any)["unread"] != false {
+		t.Fatalf("missed read progress not recoverable: %+v", events)
+	}
+	if latest, events := readEvents(outsider, 0); latest != 0 || len(events) != 0 {
+		t.Fatalf("unrelated account received replay metadata: %d, %+v", latest, events)
+	}
+	check(call(outsider, GetConsultationEvents, 0, fmt.Sprintf("/events?after_id=%d", bobCursor), ""), 410)
 	bobView, _ = detail(bob)
 	if bobView.Unread || bobView.WaitingForID == nil || *bobView.WaitingForID != bob || bobView.Revision != 1 {
 		t.Fatalf("reading changed pending state or revision: %#v", bobView)
@@ -101,6 +185,7 @@ func TestTaskConsultationPostgres(t *testing.T) {
 	reply := `{"request_id":"reply-1","expected_revision":1,"content":"Older clients reject null."}`
 	check(call(outsider, ReplyTaskConsultation, id, base, reply), 404)
 	check(call(bob, ReplyTaskConsultation, id, base, reply), 200)
+	readSummary(aliceSocket, alice, true)
 	check(call(bob, ReplyTaskConsultation, id, base, reply), 200)
 	check(call(bob, ReplyTaskConsultation, id, base, `{"request_id":"reply-1","expected_revision":1,"content":"Different body"}`), 409)
 	aliceView, messages := detail(alice)
@@ -135,17 +220,18 @@ func TestTaskConsultationPostgres(t *testing.T) {
 	if current.ClosedAt == nil || current.WaitingForID != nil || current.RelatedTaskAvailable {
 		t.Fatalf("closed view after task removal %#v", current)
 	}
-	var events []models.ProjectEvent
-	if err := db.Find(&events).Error; err != nil || len(events) < 5 {
-		t.Fatalf("expected persisted invalidations, got %d: %v", len(events), err)
+	var count int64
+	if err := db.Model(&models.ProjectEvent{}).Count(&count).Error; err != nil || count != 0 {
+		t.Fatalf("private mutation wrote project broadcast records: %d, %v", count, err)
 	}
-	for _, event := range events {
-		if event.Event != "consultation.changed" || event.ActorID != 0 || event.SubjectID != "" || string(event.Data) != "{}" {
-			t.Fatalf("project event exposes private details: %#v", event)
-		}
+	if err := db.Model(&models.ConsultationEvent{}).Count(&count).Error; err != nil || count != int64(current.Revision)*2+1 {
+		t.Fatalf("expected one summary per affected inbox and mutation: %d, %v", count, err)
 	}
 	if err := db.Where("project_id = ? AND user_id = ?", project, bob).Delete(&models.ProjectMember{}).Error; err != nil {
 		t.Fatal(err)
 	}
 	check(call(bob, GetTaskConsultation, id, base, ""), 404)
+	if latest, events := readEvents(bob, 0); latest != 0 || len(events) != 0 {
+		t.Fatalf("former project member received replay: %d, %+v", latest, events)
+	}
 }

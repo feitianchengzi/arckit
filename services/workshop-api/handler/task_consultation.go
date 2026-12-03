@@ -112,10 +112,20 @@ func consultationID(c *gin.Context) (uint, bool) {
 	return id, true
 }
 
-func consultationProjectChanged(tx *gorm.DB, projectID uint) error {
-	// This event is replayable by all project members. Only signal invalidation.
-	_, err := realtime.RecordProject(tx, projectID, realtime.Actor{}, "consultation.changed", struct{}{})
-	return err
+func recordConsultationViews(tx *gorm.DB, requestID uint, recipients ...uint) error {
+	for _, recipient := range recipients {
+		var view consultationView
+		result := consultationViews(tx, recipient).Where("task_consultations.id = ?", requestID).Scan(&view)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 0 {
+			if err := realtime.RecordConsultation(tx, recipient, view.ProjectID, view); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func consultationMessage(tx *gorm.DB, request models.TaskConsultation, actor uint, body, requestID string, base uint) error {
@@ -202,7 +212,7 @@ func CreateTaskConsultation(c *gin.Context) {
 		if err := consultationMessage(tx, request, actor, input.Content, input.RequestID, 0); err != nil {
 			return err
 		}
-		return consultationProjectChanged(tx, request.ProjectID)
+		return recordConsultationViews(tx, request.ID, request.RequesterID, request.ExpertID)
 	})
 	if err != nil {
 		consultationError(c, err)
@@ -377,7 +387,7 @@ func writeTaskConsultation(c *gin.Context, closeRequest bool) {
 		if err := tx.Save(&request).Error; err != nil {
 			return err
 		}
-		return consultationProjectChanged(tx, request.ProjectID)
+		return recordConsultationViews(tx, request.ID, request.RequesterID, request.ExpertID)
 	})
 	if err != nil {
 		consultationError(c, err)
@@ -424,7 +434,7 @@ func ReadTaskConsultationThrough(c *gin.Context) {
 		if err := tx.Model(&request).UpdateColumn(column, read).Error; err != nil {
 			return err
 		}
-		return consultationProjectChanged(tx, request.ProjectID)
+		return recordConsultationViews(tx, request.ID, actor)
 	})
 	if err != nil {
 		consultationError(c, err)

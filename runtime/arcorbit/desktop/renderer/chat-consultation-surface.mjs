@@ -32,6 +32,9 @@ export function createChatConsultationSurface({ api, getSession, getAccount, ope
   let refreshPromise = null;
   let refreshAgain = false;
   let detailGeneration = 0;
+  let detailResult = null;
+  let snapshotGeneration = 0;
+  let pendingUpdates = null;
   let lastRefresh = 0;
   let opener;
 
@@ -101,48 +104,66 @@ export function createChatConsultationSurface({ api, getSession, getAccount, ope
     }
   }
 
-  async function select(id, markRead = true) {
-    const generation = ++detailGeneration;
-    selected = text(id);
-    const back = button('返回列表', () => { ++detailGeneration; selected = ''; paintList(); });
-    if (markRead) body.replaceChildren(back, element('p', '正在读取协同…'));
-    try {
-      const { consultation: request, messages } = await api.chatConsultationsDetail({ id: selected, mark_read: markRead });
-      if (generation !== detailGeneration || !dialog.open) return;
-      const section = element('section', '', 'chat-consultation-detail');
-      section.append(element('h3', request.subject));
-      const other = request.requester_id === request.viewer_id ? request.expert_name : request.requester_name;
-      section.append(element('p', [other, consultationLabel(request), request.unread && '未读'].filter(Boolean).join(' · ')));
-      const actions = element('div', '', 'chat-consultation-actions');
-      actions.append(button('打开本地 Chat', () => performAction(async () => {
-        await openChat(request.id);
+  function backButton() {
+    return button('返回列表', () => { ++detailGeneration; selected = ''; detailResult = null; paintList(); });
+  }
+
+  function paintDetail() {
+    const { consultation, messages } = detailResult;
+    const summary = rows.find(item => text(item.id) === selected);
+    const request = summary && compareSummary(summary, consultation) >= 0 ? summary : consultation;
+    const section = element('section', '', 'chat-consultation-detail');
+    section.append(element('h3', request.subject));
+    const other = request.requester_id === request.viewer_id ? request.expert_name : request.requester_name;
+    section.append(element('p', [other, consultationLabel(request), request.unread && '未读'].filter(Boolean).join(' · ')));
+    const actions = element('div', '', 'chat-consultation-actions');
+    actions.append(button('打开本地 Chat', () => performAction(async () => {
+      await openChat(request.id);
+      dialog.close();
+    })));
+    if (request.related_task_available) {
+      actions.append(button(`打开待办 #${request.related_task_id}`, () => performAction(async () => {
+        await openTask({ id: request.related_task_id, project_id: request.project_id });
         dialog.close();
       })));
-      if (request.related_task_available) {
-        actions.append(button(`打开待办 #${request.related_task_id}`, () => performAction(async () => {
-          await openTask({ id: request.related_task_id, project_id: request.project_id });
-          dialog.close();
-        })));
-      } else if (request.related_task_id) {
-        actions.append(element('span', '关联待办不可用'));
-      }
-      if (request.unread) actions.append(button('标为已读', () => void select(request.id)));
-      section.append(actions);
-      const timeline = element('ol', '', 'chat-consultation-timeline');
-      for (const message of messages) {
-        const item = document.createElement('li');
-        const time = new Date(message.created_at).toLocaleString();
-        item.append(element('strong', message.author_name), element('small', time));
-        const markdown = document.createElement('div');
-        markdown.innerHTML = renderRestrictedMarkdown(message.content);
-        item.append(markdown);
-        timeline.append(item);
-      }
-      section.append(timeline);
-      body.replaceChildren(back, section);
+    } else if (request.related_task_id) {
+      actions.append(element('span', '关联待办不可用'));
+    }
+    if (request.message_sequence > consultation.message_sequence) {
+      actions.append(button('读取最新往来', () => void select(request.id)));
+    } else if (request.unread) {
+      actions.append(button('标为已读', () => void select(request.id)));
+    }
+    section.append(actions);
+    const timeline = element('ol', '', 'chat-consultation-timeline');
+    for (const message of messages) {
+      const item = document.createElement('li');
+      const time = new Date(message.created_at).toLocaleString();
+      item.append(element('strong', message.author_name), element('small', time));
+      const markdown = document.createElement('div');
+      markdown.innerHTML = renderRestrictedMarkdown(message.content);
+      item.append(markdown);
+      timeline.append(item);
+    }
+    section.append(timeline);
+    body.replaceChildren(backButton(), section);
+  }
+
+  async function select(id) {
+    const generation = ++detailGeneration;
+    selected = text(id);
+    detailResult = null;
+    body.replaceChildren(backButton(), element('p', '正在读取协同…'));
+    try {
+      const result = await api.chatConsultationsDetail({ id: selected, mark_read: true });
+      if (generation !== detailGeneration || !dialog.open) return;
+      const current = rows.find(item => text(item.id) === selected);
+      commitRows(mergeSummaries(rows, [{ ...current, ...result.consultation }], { preferIncomingOnTie: true }));
+      detailResult = result;
+      paintDetail();
     } catch (error) {
       if (generation !== detailGeneration || !dialog.open) return;
-      body.replaceChildren(back, element('p', error.message, 'chat-error'), button('重试', () => void select(id)));
+      body.replaceChildren(backButton(), element('p', error.message, 'chat-error'), button('重试', () => void select(id)));
     }
   }
 
@@ -151,7 +172,41 @@ export function createChatConsultationSurface({ api, getSession, getAccount, ope
     if (!dialog.open) dialog.showModal();
     if (id) void select(id);
     else { selected = ''; paintList(); }
-    void refresh();
+  }
+
+  function commitRows(next) {
+    const previous = rows.find(item => text(item.id) === selected);
+    rows = next;
+    listError = '';
+    paintLinks();
+    if (!dialog.open) return;
+    if (!selected) paintList();
+    else if (detailResult && JSON.stringify(previous) !== JSON.stringify(rows.find(item => text(item.id) === selected))) paintDetail();
+  }
+
+  function replaceSnapshot(next) {
+    ++snapshotGeneration;
+    const current = new Map(rows.map(item => [text(item.id), item]));
+    commitRows(next.map(item => {
+      const previous = current.get(text(item.id));
+      return previous && compareSummary(previous, item) > 0 ? previous : item;
+    }));
+    if (selected && !rows.some(item => text(item.id) === selected)) {
+      ++detailGeneration;
+      selected = '';
+      detailResult = null;
+      if (dialog.open) paintList();
+    }
+  }
+
+  function receive({ scope, requests, snapshot } = {}) {
+    render();
+    if (!account || (scope && scope !== account)) return;
+    if (snapshot) { replaceSnapshot(snapshot); return; }
+    if (!requests) { void refresh(); return; }
+    const next = mergeSummaries(rows, requests);
+    if (pendingUpdates) pendingUpdates.push(...requests);
+    commitRows(next);
   }
 
   function refresh() {
@@ -163,20 +218,19 @@ export function createChatConsultationSurface({ api, getSession, getAccount, ope
         lastRefresh = Date.now();
         const startedFor = account;
         if (!startedFor) continue;
+        const generation = snapshotGeneration;
+        const updates = [];
+        pendingUpdates = updates;
         try {
           const next = await api.chatConsultationsList();
-          if (startedFor !== account) continue;
-          const before = rows.find(item => text(item.id) === selected);
-          const after = next.find(item => text(item.id) === selected);
-          rows = next;
-          listError = '';
-          paintLinks();
-          if (dialog.open && !selected) paintList();
-          else if (dialog.open && before && JSON.stringify(before) !== JSON.stringify(after)) void select(selected, false);
+          if (generation !== snapshotGeneration) continue;
+          replaceSnapshot(mergeSummaries(next, updates));
         } catch (error) {
-          if (startedFor !== account) continue;
+          if (generation !== snapshotGeneration) continue;
           listError = error.message;
           if (dialog.open && !selected) paintList();
+        } finally {
+          pendingUpdates = null;
         }
       }
     })().finally(() => { refreshPromise = null; if (refreshAgain) void refresh(); });
@@ -187,7 +241,11 @@ export function createChatConsultationSurface({ api, getSession, getAccount, ope
     const current = getAccount();
     if (account !== current) {
       account = current;
+      ++snapshotGeneration;
+      ++detailGeneration;
       rows = [];
+      detailResult = null;
+      selected = '';
       listError = '';
       if (dialog.open) dialog.close();
       if (account) void refresh();
@@ -196,16 +254,33 @@ export function createChatConsultationSurface({ api, getSession, getAccount, ope
   }
 
   entry.addEventListener('click', () => show(null));
-  dialog.addEventListener('close', () => { ++detailGeneration; selected = ''; if (opener?.isConnected) opener.focus(); });
+  dialog.addEventListener('close', () => { ++detailGeneration; selected = ''; detailResult = null; if (opener?.isConnected) opener.focus(); });
   window.addEventListener('focus', () => { if (account && Date.now() - lastRefresh > 10_000) void refresh(); });
   window.setInterval(() => { if (account && !document.hidden && Date.now() - lastRefresh > 55_000) void refresh(); }, 60_000);
   return {
     render,
     refresh,
+    receive,
     mountTaskLinks(target, task) {
       if (!target) return;
       mounts.set(target, task);
       paintLinks();
     },
   };
+}
+
+function compareSummary(first, second) {
+  return Number(first.revision || 0) - Number(second.revision || 0) ||
+    Number(first.read_sequence || 0) - Number(second.read_sequence || 0);
+}
+
+function mergeSummaries(rows, updates, { preferIncomingOnTie = false } = {}) {
+  const byId = new Map(rows.map(item => [text(item.id), item]));
+  for (const next of updates) {
+    const key = text(next.id);
+    const previous = byId.get(key);
+    const ordering = previous ? compareSummary(next, previous) : 1;
+    if (ordering > 0 || (ordering === 0 && preferIncomingOnTie)) byId.set(key, next);
+  }
+  return [...byId.values()].sort((a, b) => b.id - a.id);
 }

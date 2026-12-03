@@ -54,6 +54,8 @@ func registerVersionRoutes(r *gin.Engine, serviceName string, version string, en
 		registerBusinessRoutes(userGroup)
 		userGroup.POST("/task-consultations", handler.CreateTaskConsultation)
 		userGroup.GET("/task-consultations", handler.ListTaskConsultations)
+		userGroup.GET("/task-consultations/ws", handler.ConnectConsultationWebsocket)
+		userGroup.GET("/task-consultations/events", handler.GetConsultationEvents)
 		userGroup.GET("/task-consultations/:id", handler.GetTaskConsultation)
 		userGroup.POST("/task-consultations/:id/replies", handler.ReplyTaskConsultation)
 		userGroup.POST("/task-consultations/:id/read", handler.ReadTaskConsultationThrough)

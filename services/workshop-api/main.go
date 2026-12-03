@@ -38,7 +38,7 @@ func main() {
 	}
 
 	realtime.ConfigureStore(database.GetDB())
-	broker := realtime.NewBroker(database.GetDB(), database.ConnectionString(), realtime.DefaultHub)
+	broker := realtime.NewBroker(database.GetDB(), database.ConnectionString(), realtime.DefaultHub, realtime.ConsultationHub)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	if err := broker.Start(ctx); err != nil {

@@ -41,8 +41,12 @@ export function createChatConsultations({ platform, runManager, getAccountScope,
   };
 
   async function list(input = {}) {
-    const scope = await scopeOf();
+    const scope = await scopeOf(input.scope);
     const rows = await platform.listConsultations({ project_id: input.project_id, related_task_id: input.related_task_id }, scope);
+    return decorate(rows, scope);
+  }
+
+  async function decorate(rows, scope) {
     const store = await metadata();
     await scopeOf(scope);
     return rows.map(request => ({ ...request, local_session_id: binding(store, scope, request) }));
@@ -86,6 +90,7 @@ export function createChatConsultations({ platform, runManager, getAccountScope,
       return store;
     });
     await scopeOf(scope);
+    onChange({ scope });
     return { session_id: localSessionId };
   }
 
@@ -97,7 +102,7 @@ export function createChatConsultations({ platform, runManager, getAccountScope,
       await scopeOf(scope);
       result.consultation.read_sequence = receipt.read_sequence;
       result.consultation.unread = false;
-      onChange();
+      onChange({ scope, requests: await decorate([result.consultation], scope) });
     }
     return result;
   }
@@ -185,7 +190,7 @@ export function createChatConsultations({ platform, runManager, getAccountScope,
     if (!await confirm(preview)) throw new Error('用户取消了共享操作。');
   }
 
-  return { list, detail, open, invoke };
+  return { list, detail, open, invoke, decorate };
 }
 
 function requestId(...parts) {

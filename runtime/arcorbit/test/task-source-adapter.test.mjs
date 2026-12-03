@@ -356,6 +356,33 @@ test("Workshop replay exposes an expired cursor as a stable adapter error", asyn
   );
 });
 
+test("consultation socket and replay are bound to the selected Workshop account", async () => {
+  const calls = [];
+  const source = createWorkshopTaskSource({
+    settings: {
+      enabled: true, base_url: "https://workshop.example", service_name: "workshop",
+      auth_mode: "bearer", access_token: "secret", user_id: "7",
+    },
+    fetchImpl: async (url, options) => {
+      calls.push({ url: new URL(url), options });
+      return jsonResponse({ data: { events: [], next_after_id: 20, has_more: false } });
+    },
+  });
+  const current = "https://workshop.example:7";
+  const previous = "https://workshop.example:8";
+  const accountChanged = error => error.code === "account_changed";
+  await assert.rejects(source.consultationRealtimeConnection(previous), accountChanged);
+  await assert.rejects(source.listConsultationEvents(previous, { afterId: 20 }), accountChanged);
+  assert.equal(calls.length, 0);
+  const connection = await source.consultationRealtimeConnection(current);
+  assert.equal(connection.url, "wss://workshop.example/workshop/v1/user/task-consultations/ws");
+  assert.equal(connection.headers.Authorization, "Bearer secret");
+  await source.listConsultationEvents(current, { afterId: 20, limit: 50 });
+  assert.equal(calls[0].url.pathname, "/workshop/v1/user/task-consultations/events");
+  assert.equal(calls[0].url.searchParams.get("after_id"), "20");
+  assert.equal(calls[0].options.headers.Authorization, "Bearer secret");
+});
+
 test("Workshop task source rejects a state update response reassigned to another executor", async () => {
   const source = createWorkshopTaskSource({
     settings: { enabled: true, base_url: "https://workshop.example", access_token: "token" },

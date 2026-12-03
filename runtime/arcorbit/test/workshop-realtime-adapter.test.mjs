@@ -24,6 +24,7 @@ class FakeWebSocket extends EventEmitter {
 test("realtime adapter replays a persisted cursor before accepting buffered live events", async () => {
   FakeWebSocket.instances = [];
   const invalidations = [];
+  const batches = [];
   const states = new Map([["12", { cursor: 40 }]]);
   const adapter = createWorkshopRealtimeAdapter({
     WebSocketImpl: FakeWebSocket,
@@ -37,6 +38,7 @@ test("realtime adapter replays a persisted cursor before accepting buffered live
     readProjectState: async (projectId) => states.get(String(projectId)),
     writeProjectState: async (projectId, update) => states.set(String(projectId), { ...(states.get(String(projectId)) || {}), ...update }),
     onInvalidate: async (projectId, details) => invalidations.push({ projectId: String(projectId), ...details }),
+    onEvents: async (_stream, events) => batches.push(events.map(event => event.id)),
     setTimer(callback) { callback(); return 1; },
     clearTimer() {}
   });
@@ -52,6 +54,7 @@ test("realtime adapter replays a persisted cursor before accepting buffered live
 
   assert.deepEqual(invalidations.map((item) => item.reason), ["replay", "event"]);
   assert.deepEqual(invalidations.map((item) => item.event_types), [["consultation.changed"], ["task.created"]]);
+  assert.deepEqual(batches, [[41], [42]]);
   assert.equal(states.get("12").cursor, 42);
   assert.equal(states.get("12").state, "connected");
   assert.equal(states.get("12").last_event_at, "2026-08-22T00:00:00.000Z");

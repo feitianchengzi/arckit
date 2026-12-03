@@ -23,7 +23,7 @@ func integrationDB(t *testing.T) (*gorm.DB, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&models.ProjectEvent{}); err != nil {
+	if err := db.AutoMigrate(&models.ProjectEvent{}, &models.ConsultationEvent{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Exec("TRUNCATE TABLE project_events RESTART IDENTITY").Error; err != nil {
@@ -75,7 +75,7 @@ func TestPostgresNotificationReachesTwoBrokerInstances(t *testing.T) {
 	hubB.Join(12, clientB)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	brokerA, brokerB := NewBroker(db, dsn, hubA), NewBroker(db, dsn, hubB)
+	brokerA, brokerB := NewBroker(db, dsn, hubA, NewHub()), NewBroker(db, dsn, hubB, NewHub())
 	if err := brokerA.Start(ctx); err != nil {
 		t.Fatal(err)
 	}

@@ -280,6 +280,10 @@ export function createWorkshopTaskSource({
   }
 
   async function realtimeConnection(projectId) {
+    return websocketConnection(`/projects/${encodeURIComponent(projectId)}/ws`);
+  }
+
+  async function websocketConnection(path, accountScope = '') {
     let current = await loadConfig();
     assertTaskSourceEnabled(current);
     if (current.auth_mode === "nebula" && sessionInactive(current, now())) {
@@ -290,7 +294,10 @@ export function createWorkshopTaskSource({
       current = await refreshNebulaToken();
     }
     assertAuthenticated(current);
-    const httpUrl = buildBusinessUrl(current, `/projects/${encodeURIComponent(projectId)}/ws`, {});
+    if (accountScope && accountScope !== `${current.base_url}:${current.user_id}`) {
+      throw new TaskSourceError('Workshop 账号已变化，请重新发起。', { code: 'account_changed' });
+    }
+    const httpUrl = buildBusinessUrl(current, path, {});
     httpUrl.protocol = httpUrl.protocol === "https:" ? "wss:" : "ws:";
     const bearer = ["nebula", "bearer"].includes(current.auth_mode) && current.access_token
       ? `${current.token_type || "Bearer"} ${current.access_token}`
@@ -445,6 +452,10 @@ export function createWorkshopTaskSource({
       ])).digest("hex");
     },
 	realtimeConnection,
+    consultationRealtimeConnection: accountScope => websocketConnection('/task-consultations/ws', accountScope),
+    listConsultationEvents: (accountScope, { afterId, limit }) => request('/task-consultations/events', {
+      accountScope, query: { after_id: afterId, limit },
+    }),
 	async listProjectEvents(projectId, { afterId = 0, limit = 500 } = {}) {
 		return request(`/projects/${encodeURIComponent(projectId)}/events`, {
 			query: { after_id: afterId, limit }
