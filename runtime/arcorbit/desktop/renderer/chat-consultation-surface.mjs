@@ -7,23 +7,16 @@ export function consultationLabel(request) {
   return text(request.waiting_for_id) === text(request.viewer_id) ? '待我处理' : '等待同事';
 }
 
-export function createChatConsultationSurface({ api, getSession, getAccount, openChat, openTask, performAction }) {
+export function createChatConsultationSurface({ api, pane, onAttention=()=>{}, getSession, getAccount, openChat, openTask, performAction }) {
   if (!api.chatConsultationsList) return null;
-  const header = document.querySelector('.chat-header');
-  const entry = document.createElement('button');
-  entry.className = 'secondary-button chat-consultation-entry';
-  entry.type = 'button';
-  const linked = document.createElement('div');
-  linked.className = 'chat-consultation-linked';
-  header.querySelector('.chat-header-actions').prepend(entry);
-  header.after(linked);
-
   const dialog = document.createElement('dialog');
   dialog.className = 'chat-consultation-dialog';
   dialog.setAttribute('aria-label', '同事协同');
-  dialog.innerHTML = '<div class="chat-consultation-heading"><h2>协同</h2><form method="dialog"><button class="secondary-button">关闭</button></form></div><div class="chat-consultation-content"></div>';
+  dialog.innerHTML = '<div class="chat-consultation-heading"><h2>协同</h2><form method="dialog"><button class="secondary-button">关闭</button></form></div>';
   document.body.append(dialog);
-  const body = dialog.querySelector('.chat-consultation-content');
+  const body = document.createElement('div');
+  body.className = 'chat-consultation-content';
+  pane.append(body);
   const mounts = new Map();
   let rows = [];
   let account = '';
@@ -37,6 +30,11 @@ export function createChatConsultationSurface({ api, getSession, getAccount, ope
   let pendingUpdates = null;
   let lastRefresh = 0;
   let opener;
+  let inlineSession = '';
+  const sessionKey = () => {
+    const session=getSession();
+    return JSON.stringify([session?.id,session?.task_id,session?.remote_project_id]);
+  };
 
   function element(tag, content, className) {
     const node = document.createElement(tag);
@@ -53,20 +51,10 @@ export function createChatConsultationSurface({ api, getSession, getAccount, ope
   }
 
   const label = request => `${request.subject} · ${consultationLabel(request)}${request.unread ? ' · 未读' : ''}`;
-  const detailButton = request => button(label(request), event => show(request.id, event.currentTarget));
+  const detailButton = request => button(label(request), event => showExternal(request.id, event.currentTarget));
 
   function paintLinks() {
-    const unread = rows.filter(item => item.unread).length;
-    entry.textContent = unread ? `协同 · ${unread} 未读` : '协同';
-    entry.hidden = !account;
-    const session = getSession();
-    const current = session ? rows.filter(item => item.local_session_id === session.id) : [];
-    linked.hidden = current.length === 0;
-    const linkedKey = JSON.stringify(current.map(item => [item.id, label(item)]));
-    if (linked.dataset.key !== linkedKey) {
-      linked.dataset.key = linkedKey;
-      linked.replaceChildren(...current.map(detailButton));
-    }
+    onAttention(rows.filter(item => item.unread || (!item.closed_at && item.waiting_for_id != null && text(item.waiting_for_id) === text(item.viewer_id))).length);
     for (const [target, task] of mounts) {
       if (!target.isConnected) {
         mounts.delete(target);
@@ -84,9 +72,20 @@ export function createChatConsultationSurface({ api, getSession, getAccount, ope
   }
 
   function paintList() {
+    if (!account) {
+      body.replaceChildren(element('p', '登录并连接任务源后可查看协同。', 'empty-state'));
+      return;
+    }
+    const session = getSession();
+    const current = session ? rows.filter(item => item.local_session_id === session.id ||
+      (session.task_id && item.related_task_available && text(item.related_task_id) === text(session.task_id) &&
+        text(item.project_id) === text(session.remote_project_id))) : [];
+    const related = new Set(current.map(item => item.id));
+    const remaining = rows.filter(item => !related.has(item.id));
     const sections = [
-      ['收到', rows.filter(item => item.expert_id === item.viewer_id)],
-      ['发出', rows.filter(item => item.requester_id === item.viewer_id)],
+      ...(session ? [['当前会话', current]] : []),
+      ['收到', remaining.filter(item => item.expert_id === item.viewer_id)],
+      ['发出', remaining.filter(item => item.requester_id === item.viewer_id)],
     ];
     body.replaceChildren();
     if (listError) body.append(element('p', listError, 'chat-error'), button('重试', () => void refresh()));
@@ -119,12 +118,12 @@ export function createChatConsultationSurface({ api, getSession, getAccount, ope
     const actions = element('div', '', 'chat-consultation-actions');
     actions.append(button('打开本地 Chat', () => performAction(async () => {
       await openChat(request.id);
-      dialog.close();
+      if (dialog.open) dialog.close();
     })));
     if (request.related_task_available) {
       actions.append(button(`打开待办 #${request.related_task_id}`, () => performAction(async () => {
         await openTask({ id: request.related_task_id, project_id: request.project_id });
-        dialog.close();
+        if (dialog.open) dialog.close();
       })));
     } else if (request.related_task_id) {
       actions.append(element('span', '关联待办不可用'));
@@ -156,22 +155,22 @@ export function createChatConsultationSurface({ api, getSession, getAccount, ope
     body.replaceChildren(backButton(), element('p', '正在读取协同…'));
     try {
       const result = await api.chatConsultationsDetail({ id: selected, mark_read: true });
-      if (generation !== detailGeneration || !dialog.open) return;
+      if (generation !== detailGeneration) return;
       const current = rows.find(item => text(item.id) === selected);
       commitRows(mergeSummaries(rows, [{ ...current, ...result.consultation }], { preferIncomingOnTie: true }));
       detailResult = result;
       paintDetail();
     } catch (error) {
-      if (generation !== detailGeneration || !dialog.open) return;
+      if (generation !== detailGeneration) return;
       body.replaceChildren(backButton(), element('p', error.message, 'chat-error'), button('重试', () => void select(id)));
     }
   }
 
-  function show(id, trigger = entry) {
+  function showExternal(id, trigger) {
     opener = trigger;
+    dialog.append(body);
     if (!dialog.open) dialog.showModal();
-    if (id) void select(id);
-    else { selected = ''; paintList(); }
+    void select(id);
   }
 
   function commitRows(next) {
@@ -179,7 +178,6 @@ export function createChatConsultationSurface({ api, getSession, getAccount, ope
     rows = next;
     listError = '';
     paintLinks();
-    if (!dialog.open) return;
     if (!selected) paintList();
     else if (detailResult && JSON.stringify(previous) !== JSON.stringify(rows.find(item => text(item.id) === selected))) paintDetail();
   }
@@ -195,7 +193,7 @@ export function createChatConsultationSurface({ api, getSession, getAccount, ope
       ++detailGeneration;
       selected = '';
       detailResult = null;
-      if (dialog.open) paintList();
+      paintList();
     }
   }
 
@@ -228,7 +226,7 @@ export function createChatConsultationSurface({ api, getSession, getAccount, ope
         } catch (error) {
           if (generation !== snapshotGeneration) continue;
           listError = error.message;
-          if (dialog.open && !selected) paintList();
+          if (!selected) paintList();
         } finally {
           pendingUpdates = null;
         }
@@ -239,6 +237,7 @@ export function createChatConsultationSurface({ api, getSession, getAccount, ope
 
   function render() {
     const current = getAccount();
+    const sessionId = sessionKey();
     if (account !== current) {
       account = current;
       ++snapshotGeneration;
@@ -249,12 +248,27 @@ export function createChatConsultationSurface({ api, getSession, getAccount, ope
       listError = '';
       if (dialog.open) dialog.close();
       if (account) void refresh();
+      if (!dialog.open) paintList();
+    }
+    if (!dialog.open && (inlineSession !== sessionId || !body.childElementCount)) {
+      inlineSession = sessionId;
+      ++detailGeneration;
+      selected = '';
+      detailResult = null;
+      paintList();
     }
     paintLinks();
   }
 
-  entry.addEventListener('click', () => show(null));
-  dialog.addEventListener('close', () => { ++detailGeneration; selected = ''; detailResult = null; if (opener?.isConnected) opener.focus(); });
+  dialog.addEventListener('close', () => {
+    ++detailGeneration;
+    selected = '';
+    detailResult = null;
+    pane.append(body);
+    inlineSession = sessionKey();
+    paintList();
+    if (opener?.isConnected) opener.focus();
+  });
   window.addEventListener('focus', () => { if (account && Date.now() - lastRefresh > 10_000) void refresh(); });
   window.setInterval(() => { if (account && !document.hidden && Date.now() - lastRefresh > 55_000) void refresh(); }, 60_000);
   return {

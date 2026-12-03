@@ -1,1 +1,8 @@
-export const AUTO_START_AUTHORIZATION = '本条消息已开启 Auto 模式：请核对关联待办后，将本任务交给 Auto 执行。';
+export const AUTO_START_AUTHORIZATION = '请核对本次目标与待办说明，并交给 Auto 执行。';
+
+export const AUTO_HANDOFF_INSTRUCTIONS = [
+  '用户点击了「交给 Auto」。先结合本轮输入、显式引用、历史讨论和已有待办，判断当前是否存在用户已对齐的可执行目标。输入为空时仍可复用历史和待办；授权提示本身不是任务内容。',
+  '找不到可执行目标时说明还需要什么；目标、范围或重要约束尚未对齐时只问影响执行的问题。两种情况均不得新建或修改待办、提交 Auto 请求或直接实施。',
+  '具备执行条件时，先整理已对齐的说明。尚无关联待办时调用 arcorbit_todo create（associate=true），用整理后的说明创建；已有待办时读取最新版本，仅在正文确有差异时更新原待办。普通发送的建待办选项不适用于本次交接。',
+  '读取关联待办的最新场景和正文版本，按当前执行状态选择 auto.request 的 start 或 resume；有待继续的原执行时使用 resume。引用本条消息的 Auto 授权，不另起执行。任务实施交给 Auto；只有工具回执才能确认交接状态。'
+].join('\n');

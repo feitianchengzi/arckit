@@ -119,8 +119,7 @@ export function createChatCoordinator({
       messages: selected ? projectedSessionMessages(store.messages?.[selected.id] || [], liveMessages.get(selected.id)).map(publicMessage) : [],
       pending_approvals: pendingApprovals,
       draft: {
-        auto_associate_task:store.chat?.draft?.start_auto === true || (selected || store.chat?.draft)?.auto_associate_task !== false,
-        start_auto:!selected && store.chat?.draft?.start_auto === true,
+        auto_associate_task:(selected || store.chat?.draft)?.auto_associate_task !== false,
         project_id: String(selected?.project_id || store.chat?.draft?.project_id || ""),
         text: String(selected ? selected.draft || "" : store.chat?.draft?.text || ""),
         native_context: normalizeChatContext(selected ? selected.native_context : store.chat?.draft?.native_context),
@@ -163,6 +162,9 @@ export function createChatCoordinator({
         if (!located || !accepts(located.session)) throw new Error("Unknown Chat session.");
         located.session.draft = text;
         located.session.native_context=normalizeChatContext(input.native_context);
+        if (!located.session.task_id && typeof input.auto_associate_task === "boolean") {
+          located.session.auto_associate_task = input.auto_associate_task;
+        }
         if (requestedConfiguration) Object.assign(located.session, requestedConfiguration);
         located.session.updated_at = now();
         draft.chat.selected_session_id = sessionId;
@@ -170,7 +172,7 @@ export function createChatCoordinator({
       }
       draft.chat.selected_session_id = "";
       const configuration = requestedConfiguration || normalizeCodexExecutionSettings(draft.chat.draft, chatDefaults);
-      draft.chat.draft = { start_auto:input.start_auto === true, auto_associate_task:input.start_auto === true || input.auto_associate_task !== false, project_id: projectId, text, native_context:normalizeChatContext(input.native_context), ...configuration, updated_at: now() };
+      draft.chat.draft = { auto_associate_task:input.auto_associate_task !== false, project_id: projectId, text, native_context:normalizeChatContext(input.native_context), ...configuration, updated_at: now() };
       return draft;
     });
     changed("chat.draft.changed");
@@ -220,13 +222,16 @@ export function createChatCoordinator({
     await ensureInitialized();
     if(input.session_id){const located=findSessionById(await readChatMetadata(),String(input.session_id));if(located && !await authorizeSession(located.session))throw new Error("该会话属于其他账号或不可访问的项目。");}
     const nativeContext=normalizeChatContext(input.native_context);
-    const text = String(input.text || (nativeContext.capability ? `请调用 ${nativeContext.capability.label}` : nativeContext.refs.length ? "请分析引用的上下文。" : "")).trim();
-    if (!text) throw new Error("Enter a message before sending.");
+    const requestedAuto = !scheduled && input.start_auto === true;
+    const text = String(requestedAuto ? input.text ?? "" : input.text || (
+      nativeContext.capability ? `请调用 ${nativeContext.capability.label}` : nativeContext.refs.length ? "请分析引用的上下文。" : ""
+    )).trim();
+    if (!text && !requestedAuto) throw new Error("Enter a message before sending.");
     const requestId = requireId(input.client_request_id, "client_request_id");
     if (requestId.startsWith("scheduled:") !== Boolean(scheduled)) throw new Error("消息来源与请求标识不匹配。");
     const role = scheduled ? "system" : "user";
     let sessionId = String(input.session_id || "");
-    if (!scheduled && sessionId && conversation && await conversation.send({ ...input, text, native_context: nativeContext })) {
+    if (!scheduled && !requestedAuto && sessionId && conversation && await conversation.send({ ...input, text, native_context: nativeContext })) {
       changed('chat.message.accepted', sessionId);
       return getSnapshot({ session_id: sessionId });
     }
@@ -264,9 +269,9 @@ export function createChatCoordinator({
           id: sessionId,
           project_id: project.id,
           kind: sessionKind,
-          auto_associate_task: input.start_auto === true || (input.auto_associate_task ?? store.chat?.draft?.auto_associate_task) !== false,
+          auto_associate_task: (input.auto_associate_task ?? store.chat?.draft?.auto_associate_task) !== false,
           chat_hidden: false,
-          title: boundedTitle(text),
+          title: boundedTitle(text || (requestedAuto ? "交给 Auto" : "")),
           thread_id: "",
           turn_id: "",
           retry_client_request_id: "",
@@ -300,7 +305,7 @@ export function createChatCoordinator({
           throw new Error("原定时回合已由用户接手。");
         }
       }
-      startAuto = creating ? input.start_auto === true : retryingFailedStartup && existingMessage.start_auto === true;
+      startAuto = !scheduled && (retryingFailedStartup ? existingMessage.start_auto === true : requestedAuto);
       if (!creating && located.session.task_id && owners.get(sessionId)?.completion) {
         throw new Error("当前待办回合正在收束，请稍后再发送。");
       }
@@ -309,9 +314,13 @@ export function createChatCoordinator({
       }
       if (!creating && ACTIVE_STATUSES.has(located.session.status)) throw new Error("This conversation already has an active turn.");
       if (requestedConfiguration) Object.assign(located.session, requestedConfiguration);
+      if (!startAuto && !scheduled && !located.session.task_id && typeof input.auto_associate_task === "boolean") {
+        located.session.auto_associate_task = input.auto_associate_task;
+      }
       const createdAt = now();
+      const messageText = startAuto ? [text, AUTO_START_AUTHORIZATION].filter(Boolean).join("\n\n") : text;
       if (existingMessage) {
-        existingMessage.content = startAuto ? `${text}\n\n${AUTO_START_AUTHORIZATION}` : text;
+        existingMessage.content = messageText;
         if(startAuto)existingMessage.task_text = text;
         existingMessage.updated_at = createdAt;
       } else {
@@ -321,7 +330,7 @@ export function createChatCoordinator({
           role,
           ...(scheduled ? { scheduled_plan_revision: scheduled.planRevision } : {}),
           kind: "text",
-          content: startAuto ? `${text}\n\n${AUTO_START_AUTHORIZATION}` : text,
+          content: messageText,
           ...(startAuto ? {start_auto:true, task_text:text} : {}),
           native_context:nativeContext,
           status: "completed",

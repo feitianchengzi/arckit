@@ -1,5 +1,5 @@
 .chat-composer-foot{display:flex;align-items:center;gap:8px;flex-wrap:nowrap}
-#chatSendButton,#chatStopButton{margin-left:auto;flex:none}
+#chatSendButton,#chatStopButton{flex:none}
 #chatNativeInvoke,#chatModelSettings{flex:none;font-size:var(--type-caption)}
 .chat-native-identity{font-size:var(--type-caption);color:var(--semantic-muted)}.chat-native-identity button{border:0;background:transparent;color:var(--semantic-text);padding:4px 6px}
 .chat-native-chips{display:flex;gap:6px;flex-wrap:wrap}.chat-native-chips:empty{display:none}.chat-native-chips>span{display:inline-flex;align-items:center;gap:6px;padding:4px 8px;border:1px solid var(--semantic-control-border);border-radius:6px;font-size:var(--type-caption)}.chat-native-chips button{border:0;background:transparent;color:inherit;min-width:24px;min-height:24px}
@@ -20,15 +20,11 @@
 #chatView .chat-project-add:hover,#chatView .chat-project-add:focus-visible{background:var(--semantic-nav-selected);color:var(--semantic-text)}
 #chatView #chatSessionsPanel{grid-template-rows:auto minmax(0,1fr)}
 #chatView #newChatButton{display:none}
-#chatView .chat-header-copy:has(#chatAutoControls){flex-direction:column;align-items:flex-start;gap:2px}
-#chatAutoControls{display:flex;gap:8px;align-items:center;width:100%;min-width:0;flex-wrap:nowrap;font-size:12px}
-#chatAutoControls span{color:var(--semantic-muted);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#chatAutoControls button{flex:none;white-space:nowrap;padding:2px 8px;font-size:12px;min-height:24px;border:1px solid var(--semantic-control-border);border-radius:6px;background:var(--semantic-canvas);color:var(--semantic-text);cursor:pointer}
-#chatAutoControls button:disabled{opacity:.5;cursor:default}
-#chatView .chat-header:has(#chatAutoControls:not(:empty)){height:auto;min-height:72px}
+#chatAutoControls{display:flex;gap:6px;align-items:center;min-width:0;justify-content:flex-end;flex-wrap:wrap;margin-inline-start:auto;font-size:var(--type-caption)}
+#chatAutoControls span{color:var(--semantic-muted);min-width:0;overflow-wrap:anywhere}
+#chatAutoControls button{flex:none;white-space:nowrap}
 .chat-brief-revisions{width:min(680px,calc(100vw - 40px));max-height:80vh;overflow:auto;box-sizing:border-box;background:var(--semantic-elevated);color:var(--semantic-text);border:1px solid var(--semantic-control-border);border-radius:10px;padding:20px}
 .chat-brief-revisions::backdrop{background:var(--semantic-scrim)}.chat-brief-revisions form{text-align:right}.chat-brief-revisions section{border-top:1px solid var(--semantic-divider);padding:12px 0}.chat-brief-revisions pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}.chat-brief-revisions button{background:transparent;color:inherit;border:1px solid var(--semantic-control-border);border-radius:6px;padding:5px 10px}
-#chatAutoControls{flex-wrap:wrap}
 
 .chat-task-association{display:inline-flex;align-items:center;min-height:36px;gap:6px;white-space:nowrap;font-size:max(13px,var(--type-caption));color:var(--semantic-muted)}
 .chat-task-association[hidden]{display:none}

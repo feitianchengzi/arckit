@@ -194,6 +194,7 @@ try {
   await click('[data-action=open-run]');
   await wait('document.querySelector("#chatView").classList.contains("is-active") && !document.querySelector("#scheduledSourceButton").hidden');
   assert.equal(openCalls[0].task_id, '81');
+  await click('#chatSessionMenuButton');
   await click('#scheduledSourceButton');
   await wait('document.querySelector("#scheduledTasksView").classList.contains("is-active")');
   assert.equal(await run('document.querySelector(".scheduled-plan[aria-current=true]").dataset.plan'), saved.id);

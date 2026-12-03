@@ -11,19 +11,32 @@ for (const button of document.querySelectorAll('.sidebar .nav-item, .sidebar .pr
 }
 document.querySelector('.primary-nav')?.addEventListener('scroll',hide);
 const toggle=document.getElementById('chatDetailsToggle');
+const detailsClose=document.getElementById('chatDetailsClose');
+let detailsDesktopOpen=true;
 function details(open,focus=false) {
+ if(innerWidth>1100)detailsDesktopOpen=open;
+ if(open && innerWidth<=760)document.dispatchEvent(new Event('chat-sessions-close'));
  document.body.classList.toggle('chat-details-open',open);
  document.body.classList.toggle('chat-details-collapsed',!open);
  toggle.setAttribute('aria-expanded',String(open));
- if(open && innerWidth<=1100)document.getElementById('chatDetailsClose').focus();
- if(focus)toggle.focus();
+ if(open && (focus||innerWidth<=1100))detailsClose.focus();
+ if(!open && focus)toggle.focus();
 }
-toggle.addEventListener('click',()=>details(!document.body.classList.contains('chat-details-open')));
-document.getElementById('chatDetailsClose').addEventListener('click',()=>details(false,true));
+toggle.addEventListener('click',()=>{
+ document.dispatchEvent(new Event('chat-details-reveal'));
+ details(true,true);
+});
+detailsClose.addEventListener('click',()=>details(false,true));
 document.addEventListener('chat-details-open',()=>details(true));
 document.addEventListener('chat-details-close',()=>details(false));
-document.addEventListener('keydown',e=>{if(e.key==='Escape'&&document.body.classList.contains('chat-details-open'))details(false,true);});
-matchMedia('(max-width:1100px)').addEventListener('change',()=>details(innerWidth>1100));
+document.addEventListener('keydown',e=>{
+ if(e.key==='Escape'&&!e.defaultPrevented&&document.body.classList.contains('chat-active')&&
+   document.body.classList.contains('chat-details-open')&&document.getElementById('chatDetailsPanel').contains(e.target)){
+  e.preventDefault();
+  details(false,true);
+ }
+});
+matchMedia('(max-width:1100px)').addEventListener('change',()=>details(innerWidth>1100&&detailsDesktopOpen));
 details(innerWidth>1100);
 const handle=document.getElementById('chatDetailsResize'), view=document.getElementById('chatView');
 let width=320, drag;

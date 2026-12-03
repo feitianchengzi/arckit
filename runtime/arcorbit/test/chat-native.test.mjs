@@ -295,23 +295,28 @@ test('composer opt-out survives consecutive turns and saved draft; fresh opt-in 
  a=await f.send(a.id,async()=>{executions++});
  assert.equal(a.error,undefined);assert.equal(executions,2);
  assert.equal(f.calls.filter(x=>x.action==='task.create').length,0);
- const b=await f.send('',async()=>{executions++},{auto_associate_task:true});
+ const saved=await f.chat.createDraft({session_id:a.id,text:'next task',auto_associate_task:true});
+ assert.equal(saved.draft.auto_associate_task,true);
+ const b=await f.send(a.id,async()=>{executions++});
  assert.equal(b.error,undefined);assert.equal(executions,3);
+ assert.equal(b.id,a.id);
  assert.ok(b.snapshot.sessions.find(s=>s.id===b.id).task_id);
  assert.equal(f.calls.filter(x=>x.action==='task.create').length,1);
 });
 
-test('new Chat Auto mode creates clean todo and hands off explicit authorization exactly once',async t=>{
+test('new Chat Auto creates a curated todo only after Agent judgment and hands off once',async t=>{
  const {AUTO_START_AUTHORIZATION}=await import('../src/chat-auto-mode.mjs');
- const f=await fixture(t);
+ const f=await fixture(t,{autoAssociate:true});
  f.automation.updateTaskState=async({taskId,state})=>{f.work.tasks.find(t=>t.id===taskId).state=state};
  f.automation.enqueueTask=async id=>f.calls.push({action:'enqueue',id});
- const draft=await f.chat.createDraft({project_id:'local',text:'Implement feature',start_auto:true,auto_associate_task:false});
- assert.equal(draft.draft.start_auto,true);assert.equal(draft.draft.auto_associate_task,true);
+ const draft=await f.chat.createDraft({project_id:'local',text:'Implement feature',auto_associate_task:false});
+ assert.equal(draft.draft.auto_associate_task,false);
  const result=await f.send('',async options=>{
-  assert.match(options.testPrompt,/本轮只核对待办说明/);
-  const read=await f.call(options,{action:'read'});assert.equal(read.task.content,'Implement feature');
-  await f.call(options,{action:'review',task_id:read.task.id,version:read.task.version});
+  assert.match(options.testPrompt,/不得新建或修改待办、提交 Auto 请求/);
+  assert.match(options.testPrompt,/Implement feature/);
+  assert.equal(f.calls.filter(c=>c.action==='task.create').length,0);
+  const created=await f.call(options,{action:'create',associate:true,request_id:'aligned',content:'Aligned implementation'});
+  assert.equal(created.task.content,'Aligned implementation');assert.equal(created.task.brief_origin,'curated');
   const scene=await options.dynamicToolProvider({tool:'arcorbit_scene_read'});
   return options.dynamicToolProvider({tool:'arcorbit_call',arguments:{action:'auto.request',request_id:'composer-auto',expected_revision:scene.revision,input:{operation:'start',content_version:scene.content_version,authorization_quote:AUTO_START_AUTHORIZATION}}});
  },{text:'Implement feature',start_auto:true,auto_associate_task:false,client_request_id:'composer-send'});
@@ -319,23 +324,62 @@ test('new Chat Auto mode creates clean todo and hands off explicit authorization
  const session=result.snapshot.sessions.find(s=>s.id===result.id);
  let detail;for(let i=0;i<100;i++){detail=await f.workbench.detail(session.task_id);if(detail.scene.auto_request?.status==='dispatched')break;await new Promise(r=>setTimeout(r,10))}
  assert.equal(detail.scene.auto_request.status,'dispatched');
- const message=result.snapshot.messages.find(m=>m.role==='user');assert.equal(message.task_text,'Implement feature');assert.match(message.content,/本条消息已开启 Auto/);
+ const message=result.snapshot.messages.find(m=>m.role==='user');assert.equal(message.task_text,'Implement feature');assert.ok(message.content.includes(AUTO_START_AUTHORIZATION));
  await f.chat.send({project_id:'local',text:'Implement feature',start_auto:true,client_request_id:'composer-send'});
  assert.equal(f.calls.filter(c=>c.action==='enqueue').length,1);assert.equal(f.calls.filter(c=>c.action==='task.create').length,1);
- assert.equal((await f.chat.getSnapshot({session_id:result.id})).draft.start_auto,false);
- await f.send(result.id,async()=>{}, {text:'ordinary follow-up',start_auto:true});
+ assert.equal((await f.chat.getSnapshot({session_id:result.id})).draft.auto_associate_task,false);
+ await f.send(result.id,async options=>assert.ok(!options.testPrompt.includes(AUTO_START_AUTHORIZATION)), {text:'ordinary follow-up'});
  assert.equal(f.calls.filter(c=>c.action==='enqueue').length,1);
 });
 
 test('Auto startup failure retries the original authorization without duplicating todo or text',async t=>{
+ const {AUTO_START_AUTHORIZATION}=await import('../src/chat-auto-mode.mjs');
  const f=await fixture(t);let first=true;
  const result=await f.send('',async()=>{if(first){first=false;throw Error('startup failed')}},{text:'retry goal',start_auto:true,client_request_id:'auto-retry'});
  assert.match(result.error.message,/startup failed/);
- const retry=await f.send(result.id,async options=>{assert.match(options.testPrompt,/本条消息已开启 Auto/);return f.call(options,{action:'read'})},{text:'retry goal',client_request_id:'auto-retry'});
+ const retry=await f.send(result.id,async options=>{assert.ok(options.testPrompt.includes(AUTO_START_AUTHORIZATION));return f.call(options,{action:'create',associate:true,request_id:'retry-aligned',content:'retry goal'})},{text:'retry goal',start_auto:true,client_request_id:'auto-retry'});
  assert.equal(retry.error,undefined);assert.equal(retry.result.task.content,'retry goal');
  assert.equal(retry.snapshot.messages.filter(m=>m.role==='user').length,1);
- assert.equal(retry.snapshot.messages.find(m=>m.role==='user').content.match(/本条消息已开启 Auto/g).length,1);
+ assert.equal(retry.snapshot.messages.find(m=>m.role==='user').content.split(AUTO_START_AUTHORIZATION).length,2);
  assert.equal(f.calls.filter(c=>c.action==='task.create').length,1);
+});
+
+test('empty Auto handoff reuses an existing free thread and allows clarification without task writes',async t=>{
+ const f=await fixture(t,{autoAssociate:true});
+ const free=await f.send('',async()=>{}, {text:'Maybe update the dashboard',auto_associate_task:false});
+ const threadId=(await f.db.readStore()).sessions.local.find(s=>s.id===free.id).thread_id;
+ const clarified=await f.send(free.id,async options=>{
+  assert.equal(options.threadId,threadId);
+  assert.match(options.testPrompt,/输入为空时仍可复用历史和待办/);
+  assert.match(options.testPrompt,/显式能力与引用/);
+  return 'Which dashboard?';
+ },{text:'',start_auto:true,native_context:{refs:[{kind:'file',id:'README.md',path:'README.md',project_id:'local',label:'README'}]}});
+ assert.equal(clarified.error,undefined);
+ assert.equal(clarified.result,'Which dashboard?');
+ assert.equal(clarified.snapshot.messages.filter(m=>m.role==='user').at(-1).task_text,'');
+ assert.equal(clarified.snapshot.sessions.find(s=>s.id===free.id).task_id,'');
+ assert.equal(f.calls.filter(c=>['task.create','task.update','enqueue'].includes(c.action)).length,0);
+});
+
+test('empty Auto handoff in a waiting task resumes the original execution after the Chat turn',async t=>{
+ const {AUTO_START_AUTHORIZATION}=await import('../src/chat-auto-mode.mjs');
+ const f=await fixture(t);
+ f.work.tasks[0].state='in_progress';
+ f.runtime.active_executions=[{task_id:'1',execution_id:'waiting',phase:'awaiting_human'}];
+ f.automation.manageExecution=async input=>f.calls.push({action:'resume',input});
+ const {session_id}=await f.native.openTask({project_id:'local',task_id:'1'});
+ const result=await f.send(session_id,async options=>{
+  const scene=await options.dynamicToolProvider({tool:'arcorbit_scene_read'});
+  const request=await options.dynamicToolProvider({tool:'arcorbit_call',arguments:{action:'auto.request',request_id:'composer-resume',expected_revision:scene.revision,input:{operation:'resume',content_version:scene.content_version,authorization_quote:AUTO_START_AUTHORIZATION}}});
+  assert.equal(request.result.status,'waiting_turn');
+  assert.equal(f.calls.some(c=>c.action==='resume'),false);
+ },{text:'',start_auto:true});
+ assert.equal(result.error,undefined);
+ let detail;
+ for(let i=0;i<100;i++){detail=await f.workbench.detail('1');if(detail.scene.auto_request?.status==='dispatched')break;await new Promise(r=>setTimeout(r,10))}
+ assert.equal(detail.scene.auto_request.status,'dispatched');
+ assert.equal(f.calls.find(c=>c.action==='resume').input.history_id,'waiting');
+ assert.equal(f.calls.some(c=>c.action==='task.create'),false);
 });
 
 test('ordinary discussion needs no receipt; seed evolves into conclusions without granting Auto', async t=>{

@@ -78,6 +78,31 @@ try {
       menuClosed:!document.querySelector('#globalRuntimeMenu').open,
       standardChat:!document.querySelector('#chatView').classList.contains('auto-chat')
     };
+    await until(()=>document.querySelector('#chatAutoBadge').textContent==='1');
+    document.querySelector('#chatSidebarAuto').click();
+    await until(()=>document.querySelector('#chatAutoPanel #autoChatFacts').textContent.includes('exec') ||
+      document.querySelector('#chatAutoHistorySelect').options.length===2);
+    const history=document.querySelector('#chatAutoHistorySelect');
+    history.value='older';history.dispatchEvent(new Event('change'));
+    await until(()=>document.querySelector('#chatAutoPanel #autoChatFacts').textContent.includes('Historical step'));
+    document.querySelector('#autoChatEvidence').open=true;
+    await until(()=>document.querySelector('#autoChatEvidenceBody').textContent.includes('当前 Run 与证据'));
+    document.querySelector('#chatAutoPanel [data-decision-review]').click();
+    await until(()=>document.querySelector('.chat-brief-revisions[open]').textContent.includes('Review history option'));
+    document.querySelector('.chat-brief-revisions[open]').close();
+    document.querySelector('#chatSidebarConsultation').click();
+    await until(()=>document.querySelector('#chatConsultationPanel').textContent.includes('Inbox request'));
+    await until(()=>document.querySelector('#chatConsultationBadge').textContent==='1');
+    document.querySelector('#chatDetailsClose').click();
+    if(document.querySelector('#chatDetailsBadge').textContent!=='2')throw Error('Folded inspector lost its attention badge');
+    document.querySelector('#chatDetailsToggle').click();
+    await until(()=>document.querySelector('#chatSidebarAuto').getAttribute('aria-pressed')==='true');
+    const left=document.querySelector('#chatSessionsToggle'),right=document.querySelector('#chatDetailsToggle');
+    if(left.closest('header')||right.closest('header'))throw Error('Panel controls still in the title bar');
+    document.querySelector('#chatSessionsClose').click();
+    if(getComputedStyle(left).display==='none'||document.activeElement!==left)throw Error('Desktop left rail not focusable after collapse');
+    left.click();
+    if(document.activeElement.id!=='chatSessionsClose'||getComputedStyle(right).display!=='none')throw Error('Left restore affected right panel');
     await window.arcorbitChatFiles.openDocument({key:'diff:fixture',path:'fixture.txt',render:()=>'<p>Fixture diff</p>'});
     if(!window.arcorbitChatFiles.fileActive())throw Error('Fixture file tab did not open');
     scope.value='all';
@@ -85,9 +110,18 @@ try {
     await until(()=>!transcript.textContent.includes('Outside Workset transcript'));
     return {target,visible,direct,shared:composer===document.querySelector('#chatInput')};
   })()`);
-  win.setContentSize(700,800);
+  win.setContentSize(390,800);
   const narrow=await win.webContents.executeJavaScript(`(async()=>{
     await new Promise(resolve=>setTimeout(resolve,100));
+    const left=document.querySelector('#chatSessionsToggle'),right=document.querySelector('#chatDetailsToggle');
+    const title=document.querySelector('.chat-header'),project=document.querySelector('#chatWorkspaceLabel');
+    if(title.getBoundingClientRect().height!==64||project.getBoundingClientRect().width>136||document.documentElement.scrollWidth>innerWidth)throw Error('Chat header overflowed at narrow width');
+    left.click();
+    if(!document.querySelector('.chat-main').inert||document.activeElement.id!=='chatSessionsClose')throw Error('Left panel did not open');
+    right.click();
+    if(document.querySelector('.chat-main').inert||document.activeElement.id!=='chatDetailsClose')throw Error('Right panel did not restore focus and release the left drawer');
+    document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+    if(document.activeElement!==right||getComputedStyle(right).display==='none')throw Error('Right panel did not restore its rail focus');
     document.querySelector('#globalRuntimeMenu').open=true;
     document.querySelector('[data-global-task="T-21"]').click();
     const transcript=document.querySelector('#chatTranscript');

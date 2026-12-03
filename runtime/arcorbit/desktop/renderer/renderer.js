@@ -268,6 +268,8 @@ const taskInspectorRenders = new WeakMap();
 let autoChatTarget = null;
 let taskChatOpenVersion = 0;
 let autoChatListProject = "";
+let chatAutoHistory = {owner:'',selected:'',runId:'',run:null};
+let chatSessionsDesktopCollapsed = false;
 let chatTaskPanelMode = "detail";
 let chatTaskDetailOwner = "";
 let chatTaskDetailStatus = "idle";
@@ -428,6 +430,7 @@ function showScheduledPlan(planId) {
   return scheduledTasksPage.open(planId);
 }
 scheduledSourceButton.onclick = () => runAction(async () => {
+  if (!els.chatSessionMenu.hidden) setChatSessionMenuOpen(false, { restoreFocus:true });
   const sessionId = selectedChatSession()?.id;
   const source = await api.scheduledTasks('source', { session_id: sessionId });
   if (!source || sessionId !== selectedChatSession()?.id) throw new Error('来源计划不可用。');
@@ -439,8 +442,28 @@ els.chatTranscript.addEventListener('click', event => {
 });
 
 document.getElementById('chatSidebarTask').addEventListener('click', () => setChatTaskPanel('detail'));
+document.getElementById('chatSidebarAuto').addEventListener('click', () => setChatTaskPanel('auto'));
+document.getElementById('chatSidebarConsultation').addEventListener('click', () => setChatTaskPanel('consultation'));
+const chatInspectorAttention = { auto:0, consultation:0 };
+function setChatInspectorAttention(kind,count) {
+  if(chatInspectorAttention[kind]===count)return;
+  chatInspectorAttention[kind]=count;
+  const updateBadge=(id,value,label)=>{
+    const badge=document.getElementById(id);
+    badge.hidden=!value;
+    badge.textContent=value>99?'99+':value||'';
+    badge.parentElement.setAttribute('aria-label',value?`${label}，${value} 项待处理`:label);
+  };
+  updateBadge('chatAutoBadge',chatInspectorAttention.auto,'Auto 执行记录');
+  updateBadge('chatConsultationBadge',chatInspectorAttention.consultation,'协同');
+  updateBadge('chatDetailsBadge',chatInspectorAttention.auto+chatInspectorAttention.consultation,'展开右侧面板');
+}
+document.addEventListener('chat-details-reveal', () => {
+  const kind=chatInspectorAttention.auto?'auto':chatInspectorAttention.consultation?'consultation':'';
+  if(kind){chatTaskPanelMode=kind;renderChatTaskPanel();}
+});
 chatNativeSurface=createChatNativeSurface({api,coordinator:chatStateCoordinator,getProject:selectedChatProject,getSession:selectedChatSession,render:renderChat,performAction:runAction,closeList:()=>setChatSessionsOpen(false),onTaskOpened:()=>setChatTaskPanel("detail")});
-chatWorkSurface=createChatWorkSurface({api,coordinator:chatStateCoordinator,getSession:selectedChatSession,render:renderChat});
+chatWorkSurface=createChatWorkSurface({api,coordinator:chatStateCoordinator,getSession:selectedChatSession,getProject:selectedChatProject,sendAuto:()=>sendChat({start_auto:true}),onDecisionAttention:count=>setChatInspectorAttention('auto',count),onDetail:renderAutoChat,render:renderChat});
 const automationDecisionReviews = createAutomationDecisionReviews({
   root: document.getElementById('automationDecisionReviews'), api,
   getScope: () => {
@@ -452,6 +475,8 @@ const automationDecisionReviews = createAutomationDecisionReviews({
 });
 const consultationSurface = createChatConsultationSurface({
   api, getSession: selectedChatSession,
+  pane:document.getElementById('chatConsultationPanel'),
+  onAttention:count=>setChatInspectorAttention('consultation',count),
   getAccount: () => state.authentication.authenticated && state.platform.user?.id && state.settings.task_source?.base_url
     ? `${state.settings.task_source.base_url}:${state.platform.user.id}` : '',
   openChat: async id => {
@@ -852,9 +877,10 @@ function wireEvents() {
   document.getElementById('chatSessionsToggle').addEventListener('click', () => {
     setChatProjectMenuOpen(false);
     setChatSessionMenuOpen(false);
-    setChatSessionsOpen(window.innerWidth > 760 ? document.body.classList.contains('chat-sessions-collapsed') : !document.body.classList.contains('chat-sessions-open'), true);
+    setChatSessionsOpen(true, true);
   });
   document.getElementById('chatSessionsClose').addEventListener('click', () => setChatSessionsOpen(false, true));
+  document.addEventListener('chat-sessions-close', () => setChatSessionsOpen(false));
   window.matchMedia('(max-width: 760px)').addEventListener('change', () => setChatSessionsOpen(false));
   els.chatProjectMenuButton.addEventListener('click', () => setChatProjectMenuOpen(els.chatProjectMenu.hidden, { focus: 'selected' }));
   els.chatProjectMenuButton.addEventListener('keydown', (event) => {
@@ -899,7 +925,10 @@ function wireEvents() {
     } else if (!els.chatSessionMenu.hidden) {
       event.preventDefault();
       setChatSessionMenuOpen(false, { restoreFocus: true });
-    } else if (document.body.classList.contains('chat-sessions-open')) setChatSessionsOpen(false, true);
+    } else if (document.body.classList.contains('chat-sessions-open')) {
+      event.preventDefault();
+      setChatSessionsOpen(false, true);
+    }
   });
   els.newChatButton.addEventListener("click", () => runAction(async () => {
     const projectId = defaultChatDraftProject()?.id || "";
@@ -996,6 +1025,10 @@ function wireEvents() {
   });
   els.backToCommandButton.addEventListener("click", () => showPage("command"));
   els.autoChatEvidence.ontoggle=renderAutoChat;
+  els.chatAutoHistorySelect.onchange=()=>{
+    chatAutoHistory.selected=els.chatAutoHistorySelect.value;
+    renderAutoChat();
+  };
   els.autoChatBack.onclick=()=>showPage("command");
   els.autoChatResume.onclick = () => runAction(resumeAutoChatHistory);
   els.autoChatProject.onchange = () => {
@@ -1732,7 +1765,7 @@ function scheduleActivityRefresh(event, delay = 120) {
 }
 
 function activityRunIsVisible(runId) {
-  return Boolean(runId && (autoChatTarget || state.page==='command') && visibleAutomationRun()?.id===runId);
+  return Boolean(runId && visibleAutomationRun()?.id===runId);
 }
 
 async function refreshVisibleAutomationActivity(runId) {
@@ -1749,16 +1782,20 @@ async function refreshVisibleAutomationActivity(runId) {
   }
   if (state.page !== page || !activityEventOwnerIsVisible(event)) return;
   adoptVisibleAutomationRun(nextRun);
-  if(autoChatTarget){renderAutoChat();return;}
+  if(page==='chat'){renderAutoChat();return;}
   renderCurrentRun((state.snapshot.blocked_pending_tasks || []).filter(scopedTaskFilter));
 }
 
 function visibleAutomationRun() {
-  return autoChatTarget ? autoChatTarget.run : state.snapshot.active_run;
+  if(state.page==='chat'){
+    if(autoChatTarget)return autoChatTarget.run;
+    if(chatTaskPanelMode==='auto'&&document.body.classList.contains('chat-details-open')&&chatAutoHistory.owner===chatTaskOwner())return chatAutoHistory.run;
+  }
+  return state.page==='command'?state.snapshot.active_run:null;
 }
 
 function activityEventOwnerIsVisible(event) {
-  if (!event?.runId || (!autoChatTarget && state.page!=="command")) return false;
+  if (!event?.runId) return false;
   const run = visibleAutomationRun();
   return String(run?.id || "") === String(event.runId) && activityOwnerMatchesRun(event.owner, run);
 }
@@ -1770,6 +1807,7 @@ function adoptVisibleAutomationRun(run) {
   if (autoChatTarget && autoChatTarget.run_id===run.id) {
     autoChatTarget.run = run;
   }
+  if(!autoChatTarget&&state.page==='chat'&&chatAutoHistory.runId===run.id)chatAutoHistory.run=run;
 }
 
 function scheduleWorkFilterRefresh(delay = 280) {
@@ -1917,7 +1955,7 @@ function renderChatSessionGroups(chat) {
 
 function renderChat() {
   consultationSurface?.render();
-  renderAutoChat();
+  if(autoChatTarget)renderAutoChat();
   if (!els.chatTranscript) return;
   renderChatTaskPanel();
   globalThis.arcorbitChatFiles?.sync();
@@ -2127,13 +2165,13 @@ function persistChatComposerConfiguration() {
   }
 }
 
-async function sendChat() {
+async function sendChat(options) {
   if(autoChatTarget && (selectedChatSession()?.id!==autoChatTarget.session_id || String(selectedChatSession()?.task_id)!==String(autoChatTarget.task_id))) throw Error("任务会话已变化，请重新选择执行。");
   if (!selectedChatProject()) throw new Error("请先选择当前范围内的本地工作区。");
   try {
     chatStateCoordinator.setConfiguration(readChatComposerConfiguration());
     renderChatComposer();
-    await chatStateCoordinator.send();
+    await chatStateCoordinator.send(options);
   } finally {
     renderChat();
   }
@@ -2176,7 +2214,7 @@ function renderWorkSurface() {
 
 let renderedWorkspaceSurface = "";
 function chatSessionMenuItems() {
-  return [...els.chatSessionMenu.querySelectorAll('[role="menuitem"]:not(:disabled)')];
+  return [...els.chatSessionMenu.querySelectorAll('[role="menuitem"]:not(:disabled):not([hidden])')];
 }
 
 function chatProjectMenuItems() {
@@ -2249,9 +2287,12 @@ function handleChatSessionMenuKeydown(event) {
 function setChatSessionsOpen(open, restoreFocus = false) {
   const narrow = window.matchMedia('(max-width: 760px)').matches;
   const visible = Boolean(open && state.page === 'chat');
-  if (narrow || restoreFocus || open) document.body.classList.toggle('chat-sessions-collapsed', !visible);
-  document.body.classList.toggle('chat-sessions-open', visible);
-  document.getElementById('chatSessionsToggle').setAttribute('aria-expanded', String(visible));
+  if (!narrow && (restoreFocus || visible)) chatSessionsDesktopCollapsed=!visible;
+  if (visible && narrow) document.dispatchEvent(new Event('chat-details-close'));
+  const expanded=narrow?visible:!chatSessionsDesktopCollapsed;
+  document.body.classList.toggle('chat-sessions-collapsed', !expanded);
+  document.body.classList.toggle('chat-sessions-open', visible&&narrow);
+  document.getElementById('chatSessionsToggle').setAttribute('aria-expanded', String(expanded));
   document.querySelector('#chatView .chat-main').inert = visible && narrow;
   if (visible) document.getElementById('chatSessionsClose').focus();
   else if (restoreFocus) document.getElementById('chatSessionsToggle').focus();
@@ -2798,15 +2839,18 @@ async function refreshChatTaskDetail() {
 function renderChatTaskPanel() {
   const host = document.getElementById('chatTaskInspector');
   const detail = chatTaskPanelMode === 'detail', files = chatTaskPanelMode === 'files', git = chatTaskPanelMode === 'git';
+  const auto = chatTaskPanelMode === 'auto', consultation = chatTaskPanelMode === 'consultation';
   const panel = document.getElementById('chatDetailsPanel');
   panel.classList.toggle('is-task-detail', detail);
   panel.classList.toggle('is-files', files);
   panel.classList.toggle('is-git', git);
   chatGitSurface.render();
-  document.getElementById('chatSidebarFiles').setAttribute('aria-pressed', String(files));
-  document.getElementById('chatSidebarGit').setAttribute('aria-pressed', String(git));
-
-  document.getElementById('chatSidebarTask').setAttribute('aria-pressed', String(detail));
+  for(const [name,active] of [['Task',detail],['Auto',auto],['Consultation',consultation],['Files',files],['Git',git]]){
+    document.getElementById('chatSidebar'+name).setAttribute('aria-pressed', String(active));
+  }
+  document.getElementById('chatAutoPanel').hidden=!auto;
+  document.getElementById('chatConsultationPanel').hidden=!consultation;
+  if(auto)renderAutoChat();
   els.chatSessionList.hidden = false;
   els.newChatButton.hidden = false;
   host.hidden = !detail;
@@ -2820,7 +2864,7 @@ function renderChatTaskPanel() {
   if (!detail) return;
   const session = selectedChatSession();
   if (!owner) {
-    updateTaskInspector(host, '', '<div class="empty-state">当前会话尚未关联待办。可通过“整理为待办”建立关联。</div>');
+    updateTaskInspector(host, '', '<div class="empty-state">当前会话尚未关联待办。</div>');
     return;
   }
   if (chatTaskDetailStatus === 'idle' || chatTaskDetailStatus === 'loading') return;
@@ -2833,6 +2877,7 @@ function renderChatTaskPanel() {
     return;
   }
   renderTaskDetail(task, host);
+  chatWorkSurface?.paintSidebars();
 }
 
 function refreshTaskInspectors(taskId) {
@@ -2872,7 +2917,8 @@ function renderTaskDetail(task, host) {
     ? `<div class="feedback-link-recovery task-replacement-recovery"><span><strong>目标待办 ${escapeHtml(replacement.target_task_id)} 已创建，源待办 ${escapeHtml(replacement.source_task_id)} 尚未删除</strong><small>${escapeHtml(replacement.error || "可以安全重试删除源待办，或明确保留两条待办。重试不会再次创建目标待办。")}</small></span><span class="task-replacement-recovery-actions"><button class="primary-button" data-task-replacement-retry="${escapeHtml(replacement.id)}" type="button">重试删除源待办</button><button class="secondary-button" data-task-replacement-keep="${escapeHtml(replacement.id)}" type="button">保留两者</button></span></div>`
     : "";
   const acceptanceFeedback = automationTask?.state === "completed" ? `<section class="acceptance-feedback-panel"><div class="section-title-row"><div><h3>验收问题与进展</h3><p>${feedbackItems.length} 项验收问题</p></div></div><div class="acceptance-feedback-list">${feedbackItems.length ? feedbackItems.map((item) => `<button class="acceptance-feedback-item" data-work-task-feedback="${escapeHtml(item.feedback_id)}" type="button"><span><strong>${escapeHtml(item.original_feedback)}</strong><small>${escapeHtml(item.feedback_id)} · ${escapeHtml(item.progress)}</small></span><span class="status-pill ${feedbackTone(item.status)}">${escapeHtml(item.status)}</span></button>`).join("") : `<div class="empty-state compact">尚未发现验收问题。</div>`}</div><label class="acceptance-feedback-composer"><span>提出验收问题</span><textarea id="workAcceptanceFeedbackInput" rows="3" placeholder="描述验收中发现的问题…"></textarea><small>待办保持已完成；问题进入 Automation 独立队列并复用同一 Agent 对话。</small><button id="submitWorkAcceptanceFeedbackButton" class="primary-button" type="button">提出验收问题</button></label></section>` : automationTask?.state === "accepted" ? `<section class="acceptance-feedback-panel acceptance-clear"><div class="section-title-row"><div><h3>验收通过</h3><p>当前没有待处理的验收问题</p></div></div><div class="empty-state compact">该待办已验收，不再接受新的验收问题。</div></section>` : "";
-  const inspectorHtml = `<section class="work-inspector-section work-inspector-identity"><div class="work-inspector-identity-row"><div class="work-inspector-identity-copy"><h2>待办 ${escapeHtml(task.id)}</h2><p class="work-inspector-identity-product">${escapeHtml(task.project_name || projectName(task.project_id))}</p></div><span class="status-pill ${escapeHtml(task.state)}">${escapeHtml(STATE_LABELS[task.state] || task.state)}</span></div>${replacementRecovery}${renderInlineGuidance(eligibilityGuidance)}${inspectorActions.length ? `<div class="task-actions platform-work-state-actions">${inspectorActions.map((action) => `<button class="${action.primary ? "primary-button" : "secondary-button"}" data-work-task-action="${action.id}" type="button">${action.label}</button>`).join("")}</div>` : ""}</section><section class="work-inspector-section work-inspector-content"><div class="work-inspector-section-heading"><h3>内容</h3></div><article class="task-markdown-detail">${renderRestrictedMarkdown(task.content)}</article></section><section class="work-inspector-section work-inspector-properties"><div class="work-inspector-section-heading"><h3>属性</h3></div><div class="work-inspector-facts">${factRows([
+  const inChat=host===els.chatTaskInspector;
+  const inspectorHtml = `<section class="work-inspector-section work-inspector-identity"><div class="work-inspector-identity-row"><div class="work-inspector-identity-copy"><h2>待办 ${escapeHtml(task.id)}</h2><p class="work-inspector-identity-product">${escapeHtml(task.project_name || projectName(task.project_id))}</p></div><span class="status-pill ${escapeHtml(task.state)}">${escapeHtml(STATE_LABELS[task.state] || task.state)}</span></div>${replacementRecovery}${renderInlineGuidance(eligibilityGuidance)}${inspectorActions.length ? `<div class="task-actions platform-work-state-actions">${inspectorActions.map((action) => `<button class="${action.primary ? "primary-button" : "secondary-button"}" data-work-task-action="${action.id}" type="button">${action.label}</button>`).join("")}</div>` : ""}</section><section class="work-inspector-section work-inspector-content"><div class="work-inspector-section-heading"><h3>内容</h3></div><article class="task-markdown-detail">${renderRestrictedMarkdown(task.content)}</article>${inChat?'<div data-chat-brief-history hidden></div>':''}</section><section class="work-inspector-section work-inspector-properties"><div class="work-inspector-section-heading"><h3>属性</h3></div><div class="work-inspector-facts">${factRows([
     ["待办标识", task.id],
     ["创建人", taskCreatorName(task)],
     ["执行人", taskExecutorName(task)],
@@ -2887,8 +2933,8 @@ function renderTaskDetail(task, host) {
     ["关联 Runtime", workInspectorRuntimeSummary(task.id), { wide: true }]
   ])}</div></section><section class="work-inspector-section work-inspector-collaboration"><div class="work-inspector-section-heading"><h3>协作</h3></div><div class="task-actions platform-work-management"><button class="secondary-button" data-work-inspector-chat="${escapeHtml(task.id)}" type="button">打开 Chat</button><button class="secondary-button" data-work-inspector-copy-reference="${escapeHtml(task.id)}" type="button">复制任务引用</button>${canManage ? `<button class="secondary-button" data-work-inspector-edit="${escapeHtml(task.id)}" type="button">编辑</button><button class="secondary-button" data-work-inspector-subtask="${escapeHtml(task.id)}" type="button">创建子待办</button><button class="secondary-button" data-work-inspector-reparent="${escapeHtml(task.id)}" type="button">调整父待办</button>` : ""}<button class="secondary-button" data-work-inspector-attachment="${escapeHtml(task.id)}" type="button">管理附件</button>${canManage ? `<button class="secondary-button danger-action" data-work-inspector-delete="${escapeHtml(task.id)}" type="button">删除</button>` : ""}</div>${taskAttachmentPanel(task)}</section>${acceptanceFeedback}`;
   const hasUpdates = updateTaskInspector(host, String(task.id), inspectorHtml +
-    '<section class="task-consultation-links" data-task-consultations hidden></section>');
-  consultationSurface?.mountTaskLinks(host.querySelector('[data-task-consultations]'), task);
+    (inChat ? '' : '<section class="task-consultation-links" data-task-consultations hidden></section>'));
+  if(!inChat)consultationSurface?.mountTaskLinks(host.querySelector('[data-task-consultations]'), task);
   if (!hasUpdates) {
     if (!state.platformTaskAttachments[String(task.id)]) loadTaskAttachments(task.id);
     else loadMissingTaskAttachmentPreviews(task);
@@ -5639,12 +5685,15 @@ async function openAutoChat(item) {
 }
 
 function renderAutoChat() {
-  if(!autoChatTarget || state.page!=='chat')return;
+  if(state.page!=='chat')return;
+  if(!autoChatTarget){renderChatAutoHistory();return;}
+  const workspace=els.chatView.querySelector('.chat-workspace');
+  if(els.autoChatDetails.parentElement!==workspace)workspace.insertBefore(els.autoChatDetails,els.chatView.querySelector('.chat-main'));
+  els.autoChatDetails.hidden=false;
+  els.chatAutoHistoryPicker.hidden=true;
   const snapshot=state.snapshot;
   const rows=executionItems(snapshot);
   const current = rows.find(row => (autoChatTarget.execution_id && row.execution_id === autoChatTarget.execution_id) || (autoChatTarget.history_id && row.history_id === autoChatTarget.history_id)) || autoChatTarget;
-  const recovery=(snapshot.recovery_items || []).filter(item=>belongsToAutoChat(item,current));
-  const attention=(snapshot.attention_items || []).find(item=>belongsToAutoChat(item,current));
   const needsAction=row=>[...(snapshot.attention_items||[]),...(snapshot.recovery_items||[])].some(item=>belongsToAutoChat(item,row));
   const projects = automationProjectsInActiveWorkset();
   const options = projects.map(project => `<option value="${escapeHtml(project.id)}">${escapeHtml(project.name || project.id)}</option>`).join('');
@@ -5661,19 +5710,75 @@ function renderAutoChat() {
     return `<button type="button" data-auto-chat-key="${escapeHtml(row.execution_id || row.history_id)}" aria-current="${row === current}" title="${description}" aria-label="${description}"><strong>${escapeHtml(title)}</strong><small>${escapeHtml(status)}</small></button>`;
   }).join('') || `<p class="empty-state">${els.autoChatFilter.checked ? '当前项目没有需要处理的执行' : '当前项目暂无执行记录'}</p>`;
   if(els.autoChatRows._html!==html){els.autoChatRows.innerHTML=html;els.autoChatRows._html=html;}
+  const run=autoChatTarget.run?.id===current.run_id ? autoChatTarget.run : current.active_run;
+  renderAutoExecutionDetails(current,run,snapshot.recovery_items,snapshot.attention_items);
+}
+
+function renderChatAutoHistory() {
+  if(chatTaskPanelMode!=='auto')return;
+  if(els.autoChatDetails.parentElement!==els.chatAutoPanel)els.chatAutoPanel.prepend(els.autoChatDetails);
+  els.autoChatDetails.hidden=false;
+  const owner=chatTaskOwner();
+  if(chatAutoHistory.owner!==owner)chatAutoHistory={owner,selected:'',runId:'',run:null};
+  const detail=chatWorkSurface?.getDetail();
+  const executions=detail?.executions||[],history=detail?.history||[];
+  const key=row=>row.execution_id||row.history_id;
+  const rows=executionItems({active_executions:executions,execution_history:history},{includeArchived:true});
+  const current=rows.find(row=>key(row)===chatAutoHistory.selected)
+    || rows.find(row=>executions.some(active=>key(active)===key(row))) || rows[0];
+  const options=rows.map(row=>({value:key(row),label:[automationPhaseLabel(row.phase||row.status),formatDateTime(row.updated_at||row.started_at)].filter(Boolean).join(' · ')}));
+  setChatSelectOptions(els.chatAutoHistorySelect,options,key(current||{}));
+  els.chatAutoHistoryPicker.hidden=rows.length<2;
+  if(!current){
+    renderAutoExecutionDetails(null,null);
+    const error=chatWorkSurface?.getDetailError();
+    els.autoChatFacts.textContent=owner ? (detail?'当前待办暂无执行记录。':error||'正在读取执行记录…') : '关联待办后可查看执行记录。';
+    if(owner&&error){
+      const retry=document.createElement('button');
+      retry.type='button';
+      retry.className='secondary-button';
+      retry.textContent='重试读取';
+      retry.onclick=()=>chatWorkSurface.refresh();
+      els.autoChatFacts.append(retry);
+    }
+    return;
+  }
+  const runId=current.run_id||current.active_run?.id||'';
+  if(chatAutoHistory.runId!==runId){
+    chatAutoHistory={...chatAutoHistory,runId,run:current.active_run||null};
+    if(runId&&api.runActivitySnapshot){
+      const selection=chatAutoHistory;
+      void api.runActivitySnapshot(runId).then(result=>{
+        if(chatAutoHistory!==selection||chatAutoHistory.runId!==runId||chatTaskOwner()!==owner||result?.run?.id!==runId)return;
+        chatAutoHistory.run=result.run;
+        renderAutoChat();
+      }).catch(()=>{});
+    }
+  }
+  const control=detail?.auto_control;
+  const canResume=control?.action==='auto.resume' && [current.history_id,current.execution_id].includes(control.history_id);
+  renderAutoExecutionDetails(current,chatAutoHistory.run||current.active_run,detail.recovery,detail.attention,canResume);
+}
+
+function renderAutoExecutionDetails(current,run,recoveries=[],attentions=[],canResume=true) {
+  const recovery=recoveries.filter(item=>belongsToAutoChat(item,current));
+  const attention=attentions.find(item=>belongsToAutoChat(item,current));
   const question=attention?.question || recovery[0]?.message || attention?.reason || '';
   if(els.autoChatQuestion.textContent!==question)els.autoChatQuestion.textContent=question;
   els.autoChatQuestion.hidden=!question;
-  const run=autoChatTarget.run?.id===current.run_id ? autoChatTarget.run : current.active_run;
-  const activity=run?.activity || {};
-  els.autoChatFacts.innerHTML=factRows([['待办','#'+current.task_id],['状态',automationPhaseLabel(current.phase || current.status)],['Run',current.run_id || '尚未启动'],['Case',current.case_id || '尚未绑定'],['当前步骤',activity.current_step || current.progress || '—'],['结果',activity.agent_loop_result?.summary || current.execution_outcome?.reason || current.summary || '—']]);
-  if(els.autoChatEvidence.open)renderAutoEvidence(current,run);
-  els.autoChatResume.hidden = !current.history_id || current.archived_at || current.status === 'resolved' || recovery.length > 0 || (current.active && ['starting', 'running', 'continuing', 'closeout_running', 'closeout_starting', 'switching_to_cli'].includes(current.status));
+  els.autoChatEvidence.hidden=!current;
+  els.autoChatResume.hidden = !current || !canResume || !(current.history_id||current.execution_id) || current.archived_at || current.status === 'resolved' || recovery.length > 0 || (current.active && ['starting', 'running', 'continuing', 'closeout_running', 'closeout_starting', 'switching_to_cli'].includes(current.status));
   renderRecovery(els.autoChatRecovery,recovery);
+  if(!current){els.autoChatEvidenceBody.replaceChildren();return;}
+  const activity=run?.activity || {};
+  const facts=factRows([['待办','#'+current.task_id],['状态',automationPhaseLabel(current.phase || current.status)],['Run',current.run_id || '尚未启动'],['Case',current.case_id || '尚未绑定'],['当前步骤',activity.current_step || current.progress || '—'],['结果',activity.agent_loop_result?.summary || current.execution_outcome?.reason || current.summary || '—']]);
+  if(els.autoChatFacts._html!==facts||!els.autoChatFacts.firstElementChild){els.autoChatFacts.innerHTML=facts;els.autoChatFacts._html=facts;}
+  if(els.autoChatEvidence.open)renderAutoEvidence(current,run);
 }
 
 async function resumeAutoChatHistory() {
   const target = autoChatTarget;
+  if(!target){if(!els.autoChatResume.hidden)await sendChat({start_auto:true});return;}
   if (!target?.history_id || selectedChatSession()?.id !== target.session_id) return;
   const message = els.chatInput.value;
   await api.manageAutomationExecution({ history_id: target.history_id, action: "resume", message });
@@ -5909,6 +6014,13 @@ function invalidatePlatformTaskSelectionContext() {
 function showPage(page, autoTarget=null) {
   taskChatOpenVersion++;
   autoChatTarget=autoTarget;
+  if(autoTarget){
+    els.autoChatHeading.after(scheduledSourceButton);
+    scheduledSourceButton.removeAttribute('role');
+  }else{
+    els.chatSessionMenu.prepend(scheduledSourceButton);
+    scheduledSourceButton.setAttribute('role','menuitem');
+  }
   els.chatView.classList.toggle('auto-chat',Boolean(autoTarget));
   els.autoChatList.hidden=els.autoChatDetails.hidden=!autoTarget;
   els.autoChatQuestion.hidden=true;
@@ -6667,6 +6779,7 @@ function normalizeChatSnapshot(value = {}) {
     sessions: Array.isArray(value.sessions) ? value.sessions.map((session) => ({
       id: String(session.id || ""),
       project_id: String(session.project_id || ""),
+      auto_associate_task: session.auto_associate_task !== false,
       task_id:session.task_id || "",remote_project_id:session.remote_project_id || "",source_session_id:session.source_session_id || "",
       native_context:session.native_context, execution:session.execution || null,
       title: String(session.title || "新对话"),
@@ -6687,6 +6800,7 @@ function normalizeChatSnapshot(value = {}) {
       kind: String(message.kind || "text"),
       content: String(message.content || ""),
       status: String(message.status || "completed"),
+      client_request_id: String(message.client_request_id || ""),
       approval_request_id: String(message.approval_request_id || ""),
       created_at: String(message.created_at || ""),
       updated_at: String(message.updated_at || message.created_at || "")

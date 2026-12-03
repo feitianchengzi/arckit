@@ -166,12 +166,16 @@ export function createProjectWorkbench({ dataDir, runManager, workSync, platform
     if (effectiveScene.goal_version && effectiveScene.goal_version !== goalVersion(task.content)) effectiveScene.criteria = effectiveScene.criteria.map(c=>({...c,checked:false}));
     const results = activity?.agent_loop_result || null;
     const queued=Boolean(store.automation.enabled || store.automation.requested_tasks?.[task.id]) && runtime.queued;
-    const control=autoControl({task,executions,history,recovery,queued,request:effectiveScene.auto_request,discussion:Boolean(local&&taskTurnOwner(local.id,task.id)),local:Boolean(local),assigned:assignedToCurrentUser(ctx),workspaceId:local?.id,unavailable:otherAccount?'本机主会话属于另一个账号。':'',brief:briefReadiness(session,task.content)});
+    const control=autoControl({chatResume:chatControls,task,executions,history,recovery,queued,request:effectiveScene.auto_request,discussion:Boolean(local&&taskTurnOwner(local.id,task.id)),local:Boolean(local),assigned:assignedToCurrentUser(ctx),workspaceId:local?.id,unavailable:otherAccount?'本机主会话属于另一个账号。':'',brief:briefReadiness(session,task.content)});
     const activeBinding=activity?.auto_binding;
     const decisionProjection=decisionRecords.map(record=>({...record,feedback_delivery:record.feedback.some(f=>f.status!=='handled') ? (latestRun && runManager.isRunActive?.(latestRun.id) && ['execution_id','goal_version'].every(k=>record.binding[k]===activeBinding?.[k]) && record.binding.capability_id===activeBinding?.id && record.binding.capability_fingerprint===activeBinding?.fingerprint && record.binding.thread_id===activity?.thread_id ? 'pending' : 'recovery') : 'idle'}));
     if (chatControls) return {
       task: { id: task.id, state: task.state },
       decisions: decisionProjection,
+      executions: otherAccount ? [] : executions,
+      history: otherAccount ? [] : history,
+      recovery: otherAccount ? [] : recovery,
+      attention: otherAccount ? [] : attention,
       auto_control: control,
       scene: {
         revision: effectiveScene.revision,

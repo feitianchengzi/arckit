@@ -42,7 +42,7 @@ dialog.scheduled-editor.app-dialog {
 .scheduled-weekdays label, .scheduled-editor label.scheduled-check { display: flex; align-items: center; gap: 5px; }
 .scheduled-editor [data-form-error] { color: var(--colors-danger-base); }
 .scheduled-editor footer { justify-content: flex-end; }
-#scheduledSourceButton { padding: 0; min-height: 20px; }
+#autoChatDetails #scheduledSourceButton { padding: 6px 8px; min-height: 24px; }
 .scheduled-chat-receipt small { white-space: normal; overflow-wrap: anywhere; }
 @media (max-width: 760px) {
   .scheduled-grid { grid-template-columns: minmax(0, 1fr); }

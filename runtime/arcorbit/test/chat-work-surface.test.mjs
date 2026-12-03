@@ -12,8 +12,10 @@ function fixture(){
  const calls=[],selected=[];
  const coordinator={send:async input=>calls.push({sent:input}),flushDraft:async()=>calls.push('flush'),selectSession:async id=>selected.push(id),refresh:async()=>{},getState:()=>({draft:'keep'})};
  const api={chatNativeCatalog:async()=>{calls.push('catalog');return {tasks:[]}},projectWorkbenchDetail:async()=>structuredClone(detail),projectWorkbenchCommand:async(action,input)=>calls.push({action,input})};
- const surface=createChatWorkSurface({api,coordinator,getSession:()=>session,render(){}});
- surface.render();return {document,window,surface,calls,selected,api,setSession:s=>{session=s;surface.render()},setDetail:d=>detail=d};
+ document.getElementById('chatTaskInspector').innerHTML='<article></article><div data-chat-brief-history hidden></div>';
+ let attention=0;
+ const surface=createChatWorkSurface({api,coordinator,getSession:()=>session,onDecisionAttention:value=>{attention=value},render(){}});
+ surface.render();return {document,window,surface,calls,selected,api,coordinator,getAttention:()=>attention,setSession:s=>{session=s;surface.render()},setDetail:d=>detail=d};
 }
 test('Chat sidebar keeps conversations visible without task tabs or catalog reads',async()=>{
  const h=fixture();await tick();let catalogReads=0;
@@ -25,10 +27,12 @@ test('Chat sidebar keeps conversations visible without task tabs or catalog read
  assert.equal(catalogReads,0);
  assert.equal(h.selected.length,0);assert.equal(h.calls.length,0);
 });
-test('explicit Auto start uses current task revision and one command despite double click',async()=>{
- const h=fixture();await tick();let finish;h.api.projectWorkbenchCommand=(action,input)=>{h.calls.push({action,input});return new Promise(r=>finish=r)};
- const button=h.document.querySelector('[data-auto]');assert.equal(button.textContent,'交给 Auto');button.click();button.click();await tick();
- assert.equal(h.calls.filter(c=>c.action).length,1);const command=h.calls.find(c=>c.action);assert.equal(command.action,'auto.start');assert.equal(command.input.task_id,'T');assert.equal(command.input.expected_revision,3);
+test('explicit Auto opens a single Chat handoff turn even when clicked twice',async()=>{
+ const h=fixture();await tick();let finish;h.coordinator.send=input=>{h.calls.push({sent:input});return new Promise(r=>finish=r)};
+ const button=h.document.querySelector('[data-auto]');assert.equal(button.textContent,'交给 Auto');
+ assert.ok(button.closest('.chat-composer-foot')===h.document.querySelector('#chatSendButton').parentElement);
+ button.click();button.click();await tick();
+ assert.deepEqual(h.calls,[{sent:{start_auto:true}}]);
  finish();await tick();
 });
 test('pending is not inferred to mean queued; active Auto exposes pause',async()=>{
@@ -42,7 +46,7 @@ test('completed task does not offer resume from an older failed execution',async
 
 test('Auto click reconciles unreviewed discussion in the same Chat before dispatch',async()=>{
  const h=fixture();h.setDetail({task:{state:'pending_review'},scene:{revision:2},executions:[],history:[],brief:{ready:false,reason:'最新讨论未核对'}});
- h.surface.refresh();await tick();assert.equal(h.document.querySelector('[data-auto]').disabled,false);assert.equal(h.document.querySelector('[data-brief-review]'),null);h.document.querySelector('[data-auto]').click();await tick();assert.match(h.calls.find(c=>c.sent)?.sent.text,/交给 Auto/);assert.equal(h.calls.some(c=>c.action==='auto.start'),false);
+ h.surface.refresh();await tick();assert.equal(h.document.querySelector('[data-auto]').disabled,false);h.document.querySelector('[data-auto]').click();await tick();assert.deepEqual(h.calls.find(c=>c.sent)?.sent,{start_auto:true});assert.equal(h.calls.some(c=>c.action==='auto.start'),false);
 });
 
 
@@ -66,9 +70,9 @@ test('detail coalescing discards the old session and recovers after a failed rea
  assert.equal(h.document.querySelector('[data-auto]').dataset.auto,'auto.start');
 });
 
-test('stopped in-progress task displays separate business and runtime states with resume',async()=>{
+test('stopped in-progress task shows only its Auto status with resume near sending',async()=>{
  const h=fixture();h.setDetail({task:{state:'in_progress'},scene:{revision:2},executions:[],history:[{status:'cancelled',history_id:'E'}]});h.surface.refresh();await tick();
- assert.match(h.document.getElementById('chatAutoControls').textContent,/任务进行中.*Auto 已停止/);
+ assert.equal(h.document.getElementById('chatAutoControls').querySelector('[role=status]').textContent,'Auto 已停止');
  assert.equal(h.document.querySelector('[data-auto]').dataset.auto,'auto.resume');assert.equal(h.document.querySelector('[data-auto]').disabled,false);
 });
 test('backend control and reason are authoritative; deferred request remains cancellable during discussion',async()=>{
@@ -88,4 +92,18 @@ test('recovery renders its startup error alongside an enabled retry button', asy
   h.surface.refresh(); await tick();
   assert.match(h.document.getElementById('chatAutoControls').textContent, /Auto 等待恢复.*重试 Auto.*Auto capability changed/);
   assert.equal(h.document.querySelector('[data-auto]').disabled, false);
+});
+
+test('brief revisions render in task details and only actionable decisions count in the Auto slot',async()=>{
+ const h=fixture();
+ h.setDetail({task:{state:'pending_review'},scene:{revision:2,content_history:[{before:'Earlier',after:'Aligned',source:'agent',reason:'Updated brief'}]},
+  decisions:[{review_status:'pending',execution_status:'waiting'},{review_status:'accepted'},{review_status:'changes_requested',feedback_delivery:'pending'}]});
+ h.surface.refresh();await tick();
+ const history=h.document.querySelector('#chatTaskInspector [data-chat-brief-history]');
+ assert.equal(history.hidden,false);assert.match(history.textContent,/Earlier.*Aligned/);
+ assert.ok(h.document.querySelector('#autoChatDetails [data-decision-review]'));
+ assert.equal(h.document.querySelector('#chatAutoControls [data-decision-review]'),null);
+ assert.equal(h.getAttention(),1);
+ h.setSession({id:'S2'});await tick();
+ assert.equal(h.getAttention(),0);assert.equal(history.hidden,true);
 });

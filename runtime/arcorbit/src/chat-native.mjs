@@ -1,6 +1,6 @@
 import { publicationTool } from './release/publication-tool.mjs';
 import {pendingAutoRequest,canDiscussExecution} from './workbench/auto-control.mjs';
-import { AUTO_START_AUTHORIZATION } from './chat-auto-mode.mjs';
+import { AUTO_HANDOFF_INSTRUCTIONS, AUTO_START_AUTHORIZATION } from './chat-auto-mode.mjs';
 import {briefSnapshot,briefVersion,CHAT_BRIEF_INSTRUCTIONS,AUTO_BRIEF_INSTRUCTIONS} from './workbench/brief-policy.mjs';
 import { matchesLocalTask } from './task-filter.mjs';
 import {createHash,randomUUID} from 'node:crypto';
@@ -69,30 +69,36 @@ export function createChatNative({runManager,workSync,workbench,automation,chat,
  }
  function sourceKey(ctx,id){return JSON.stringify([ctx.scope,String(id)])}
  function publicTask(ctx,t){const s=Object.values(ctx.store.sessions||{}).flat().find(s=>String(s.task_id)===String(t.id)&&s.project_id===ctx.local.id&&(!s.workbench_account_scope||s.workbench_account_scope===ctx.scope));return {id:String(t.id),project_id:ctx.local.id,remote_project_id:String(t.project_id),content:t.content,title:String(t.content||'待办').split('\n')[0].replace(/^#+\s*/, '').slice(0,100),brief_origin:s?.brief_curated_version===briefVersion(t.content)?'curated':s?.main_task_creation?.content===t.content?'seed':'unknown',state:t.state,is_mine:String(t.executor_id)===String(ctx.project.current_user_id),version:version(t),session_id:s?.id||'',source_session_id:ctx.store.chat?.task_sources?.[sourceKey(ctx,t.id)]||''}}
- async function ensureMainTask(projectId,sessionId,content){
+ async function ensureMainTask(projectId,sessionId,content,{curated=false}={}){
   return serial('main:'+sessionId,async()=>{
    let ctx=await projectContext(projectId,sessionId);
    if(ctx.session.pending_task_binding){await bindTask({...ctx.session.pending_task_binding,project_id:projectId,session_id:sessionId},{agent:true});return projectContext(projectId,sessionId);}
    if(ctx.session.task_id)return ctx;
    if(!active(ctx.session))throw Error('当前回合已停止，未创建主待办。');
-   const history=await (runManager.readDesktopChatSnapshotStore?.({session_id:sessionId}) || runManager.readDesktopStoreWithMessages?.() || runManager.readDesktopStore());
-   const firstMessage=(history.messages?.[sessionId]||[]).find(message=>message.role==='user');
-   const first=firstMessage?.task_text ?? firstMessage?.content;
-   const goal=first&&first!==content?`${first}\n\n本次补充：\n${content}`:content;
+   if(curated&&!ctx.session.thread_id)throw Error('会话尚未完成绑定，请在本对话重试交接。');
+   let goal=content;
+   if(!curated && !ctx.session.main_task_creation){
+    const history=await (runManager.readDesktopChatSnapshotStore?.({session_id:sessionId}) || runManager.readDesktopStoreWithMessages?.() || runManager.readDesktopStore());
+    const first=(history.messages?.[sessionId]||[]).find(message=>message.role==='user'&&!message.start_auto)?.content;
+    if(first&&first!==content)goal=`${first}\n\n本次补充：\n${content}`;
+   }
    // Persist the creation identity/content before any remote write. Retry never invents another todo.
    await updateStore(store=>{const s=findSessionById(store,sessionId).session;
     s.workbench_account_scope=ctx.scope;s.remote_project_id=String(ctx.project.id);
-    s.main_task_creation ||= {request_id:'chat-main:'+sessionId,content:String(goal).trim()};return store});
+    s.main_task_creation ||= {request_id:'chat-main:'+sessionId,content:String(goal).trim(),...(curated?{curated:true}:{})};return store});
    ctx=await projectContext(projectId,sessionId);
    const pending=ctx.session.main_task_creation;
-   const result=await workbench.command('task.create',{project_id:String(ctx.project.id),...pending});
+   const result=await workbench.command('task.create',{project_id:String(ctx.project.id),request_id:pending.request_id,content:pending.content});
    ctx=await sync(ctx);const task=taskIn(ctx,result.task_id);
+   if(curated&&!leases.has(sessionId))leases.set(sessionId,acquireTaskTurn(projectId,task.id,`chat:${sessionId}`));
    if(ctx.session.thread_id)await runManager.bindTaskThread(projectId,task.id,{threadId:ctx.session.thread_id});
    await updateStore(store=>{const s=findSessionById(store,sessionId).session;
     if(s.workbench_account_scope!==ctx.scope)throw Error('账号已变化，未关联待办。');
     const other=(store.sessions[projectId]||[]).find(x=>String(x.task_id)===String(task.id)&&x.id!==sessionId);
     if(other)throw Error('该待办已有主会话，不能替换对话历史。');
-    Object.assign(s,{kind:'automation-task',task_id:String(task.id),remote_project_id:String(task.project_id),chat_hidden:false});return store});
+    Object.assign(s,{kind:'automation-task',task_id:String(task.id),remote_project_id:String(task.project_id),chat_hidden:false});
+    if(pending.curated&&pending.content===task.content)s.brief_curated_version=briefVersion(task.content);
+    return store});
    chat.notifyNative?.(sessionId);return projectContext(projectId,sessionId);
   });
  }
@@ -267,6 +273,12 @@ export function createChatNative({runManager,workSync,workbench,automation,chat,
    if(args.action==='create'){
     if(args.associate&&ctx.session.task_id)return {task:publicTask(ctx,taskIn(ctx,ctx.session.task_id)),already_associated:true};
     if(!String(args.content||'').trim()||!String(args.request_id||'').trim())throw Error('创建需要内容与稳定 request_id。');
+    if(turn.startAuto){
+     if(args.associate!==true)throw Error('Auto 交接须创建当前会话的关联待办。');
+     ctx=await ensureMainTask(ctx.local.id,sessionId,args.content,{curated:true});
+     const response={action:'create',task:publicTask(ctx,taskIn(ctx,ctx.session.task_id)),associated:true};
+     await receipt(ctx,response);return response;
+    }
     const requestId=createHash('sha256').update(JSON.stringify([ctx.scope,sessionId,args.request_id])).digest('hex');
     const result=await workbench.command('task.create',{project_id:String(ctx.project.id),content:args.content,priority:args.priority||0,request_id:requestId});
     ctx=await sync(ctx);const task=taskIn(ctx,result.task_id);
@@ -287,6 +299,7 @@ export function createChatNative({runManager,workSync,workbench,automation,chat,
    }
    if(args.action==='update'){
     const task=taskIn(ctx,args.task_id||ctx.session.task_id);if(args.version!==version(task))throw Error('待办版本已变化，请重新读取后再修改。');
+    if(turn.startAuto&&String(task.id)!==String(ctx.session.task_id||''))throw Error('Auto 交接只能更新当前会话的关联待办。');
     const owner=taskTurnOwner(ctx.local.id,task.id);if(owner&&owner!==`chat:${sessionId}`)throw Error('待办由其他执行占用。');
     const scene=await workbench.agentScene(task.id);
     await workbench.command('task.update',{task_id:String(task.id),expected_revision:scene.revision,request_id:args.request_id||randomUUID(),input:{expected:{content:task.content,state:task.state,priority:task.priority??null},reason:String(args.reason||''),...(args.content!==undefined?{content:args.content}:{}),...(args.priority!==undefined?{priority:args.priority}:{})}},'agent',{mode:'chat',sessionId,requestId:turn.requestId});
@@ -395,7 +408,7 @@ export function createChatNative({runManager,workSync,workbench,automation,chat,
   let ctx;
   try {
    ctx=await projectContext(project.id,sessionId);
-   if(!scheduled&&!scheduleCreation&&(autoAssociate||startAuto)&&ctx.session.auto_associate_task!==false&&!ctx.session.task_id)ctx=await ensureMainTask(project.id,sessionId,text);
+   if(!scheduled&&!scheduleCreation&&!startAuto&&autoAssociate&&ctx.session.auto_associate_task!==false&&!ctx.session.task_id)ctx=await ensureMainTask(project.id,sessionId,text);
   } catch (error) {
    if(scheduleCreation){
     const session=findSessionById(await readStore(),sessionId)?.session;
@@ -409,7 +422,11 @@ export function createChatNative({runManager,workSync,workbench,automation,chat,
   if(scheduled&&(ctx.scope!==scheduled.accountScope||String(ctx.project.id)!==scheduled.projectId||ctx.session.task_id!==scheduled.taskId))throw Error('定时派发的账号、项目或待办关联已变化。');
   for(const ref of context.refs){if(ref.project_id!==project.id)throw Error('引用属于其他项目。');if(ref.kind==='task')taskIn(ctx,ref.id);else if(ref.kind!=='git')await workspacePath(project.path,ref.path||ref.id)}
   if(context.capability?.kind==='skill'&&!binding.skills.some(s=>s.name===context.capability.id))throw Error('该 Skill 已不可用。');
-  if(ctx.session.pending_task_binding){await bindTask({...ctx.session.pending_task_binding,project_id:project.id,session_id:sessionId},{agent:true});ctx=await projectContext(project.id,sessionId);}
+  if(ctx.session.pending_task_binding){
+   if(startAuto)throw Error('当前会话有尚未完成的待办绑定，请先在待办详情恢复绑定。');
+   await bindTask({...ctx.session.pending_task_binding,project_id:project.id,session_id:sessionId},{agent:true});
+   ctx=await projectContext(project.id,sessionId);
+  }
   const task=ctx.session.task_id?taskIn(ctx,ctx.session.task_id):null;
   if(scheduled&&(!task||task.state!=='pending_review'||task.content!==(scheduled.taskContent ?? text)||
     String(task.executor_id)!==ctx.ownerId))throw Error('定时待办的正文、状态或执行人已变化。');
@@ -434,8 +451,8 @@ export function createChatNative({runManager,workSync,workbench,automation,chat,
   const scheduleInstruction=scheduleCreation
    ? `\n本轮使用 arcorbit_scheduled_plan 保存真实计划。现在为 ${new Date().toISOString()}，本机时区为 ${Intl.DateTimeFormat().resolvedOptions().timeZone}。用户未指定其他时区时可使用本机时区。优先使用当前项目 ${ctx.project?.name || '（未确定，可调用 projects）'}。把此前提到的来源、范围、产物和验收整理成独立可执行说明，留空可选执行说明。必需信息仍不明确时调用 clarify 记录缺少的字段并只追问这些字段。用户消息授权原文用于 authorization_quote。只有工具保存成功才回显创建，工具回执自带打开计划入口。\n`
    : '';
-  const autoInstruction=startAuto?`\n\n${AUTO_START_AUTHORIZATION}\n本轮只核对待办说明、调用 review 并通过 auto.request 请求启动；任务实施交给 Auto 后续执行。请求失败时说明原因，不声明 Auto 已运行。`:'';
-  return {prompt:`${text}${autoInstruction}${collaborationInstruction}${scheduleInstruction}\n\n${task?`当前关联待办 #${task.id}。${CHAT_BRIEF_INSTRUCTIONS}${waitingContext}`:'尚无主待办。'}${ctx.session.auto_associate_task===false?' 本会话选择不关联待办，仅在用户明确要求时创建。':''}\n本条消息标识：${requestId}。显式能力与引用：${JSON.stringify(context)}${context.capability?.kind==='skill'?`\n用户显式调用 $${context.capability.id}`:''}`,options:{...options,extraEnvironment:env,sceneSkillBinding:binding,threadId:threadBinding?.threadId||ctx.session.thread_id||'',onThreadBound:async b=>{if(scheduleCreation&&!ctx.session.task_id)return;const latest=await projectContext(project.id,sessionId);if(latest.session.task_id)await runManager.bindTaskThread(project.id,latest.session.task_id,b)}}};
+  const autoInstruction=startAuto?`\n\n${AUTO_START_AUTHORIZATION}\n${AUTO_HANDOFF_INSTRUCTIONS}`:'';
+  return {prompt:`${text}${autoInstruction}${collaborationInstruction}${scheduleInstruction}\n\n${task?`当前关联待办 #${task.id}。${CHAT_BRIEF_INSTRUCTIONS}${waitingContext}`:'尚无主待办。'}${!startAuto&&ctx.session.auto_associate_task===false?' 本会话选择不关联待办，仅在用户明确要求时创建。':''}\n本条消息标识：${requestId}。显式能力与引用：${JSON.stringify(context)}${context.capability?.kind==='skill'?`\n用户显式调用 $${context.capability.id}`:''}`,options:{...options,extraEnvironment:env,sceneSkillBinding:binding,threadId:threadBinding?.threadId||ctx.session.thread_id||'',onThreadBound:async b=>{if(scheduleCreation&&!ctx.session.task_id)return;const latest=await projectContext(project.id,sessionId);if(latest.session.task_id)await runManager.bindTaskThread(project.id,latest.session.task_id,b)}}};
  }
  async function supplement(input,session){
   const ctx=await projectContext(session.project_id,session.id);taskIn(ctx,session.task_id);

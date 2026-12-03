@@ -17,7 +17,8 @@ app.whenReady().then(async()=>{let win;let code=0;try{
   window.fixtureCalls=[];let session={id:'CHAT-1',task_id:'1',status:'completed'};
   let detail={task:{id:'1',state:'pending_review'},scene:{revision:1},executions:[],history:[],queued:false};
   const api={projectWorkbenchDetail:async()=>structuredClone(detail),projectWorkbenchCommand:async(action,input)=>{fixtureCalls.push([action,input]);detail.scene.revision++;detail.task.state='in_progress';if(action==='auto.pause'){detail.executions=[];detail.history=[{status:'stopped'}];detail.scene.pause_requested=true;session.execution={resumable:true};}else{detail.executions=[{phase:'running'}];detail.scene.pause_requested=false;} }};
-  const coordinator={send:async input=>fixtureCalls.push(['chat-review',input]),flushDraft:async()=>{},selectSession:async id=>{session={id,task_id:id.split('-').at(-1),status:'completed'};},refresh:async()=>{}};
+  const coordinator={getState:()=>({}),send:async input=>{fixtureCalls.push(['chat-handoff',input]);if(detail.brief?.ready!==false){detail.task.state='in_progress';detail.executions=[{phase:'running'}];detail.scene.pause_requested=false;}},flushDraft:async()=>{},selectSession:async id=>{session={id,task_id:id.split('-').at(-1),status:'completed'};},refresh:async()=>{}};
+  document.getElementById('chatTaskInspector').innerHTML='<div data-chat-brief-history hidden></div>';
   window.pendingBrief=()=>{detail.executions=[];detail.history=[];session.execution=null;detail.task.state='pending_review';detail.brief={ready:false};detail.scene.content_history=[{source:'agent',before:'原目标',after:'已确认的新目标',reason:'用户补充要求',at:'2026-11-17'}];surface.refresh();};
   window.surface=createChatWorkSurface({api,coordinator,getSession:()=>session,render:()=>surface.render()});surface.render();
  })()`);
@@ -29,14 +30,11 @@ app.whenReady().then(async()=>{let win;let code=0;try{
  await win.webContents.executeJavaScript("document.querySelector('[data-auto]').click()");await waitFor("document.querySelector('[data-auto]')?.textContent==='继续 Auto'&&!document.querySelector('[data-auto]').disabled");
  await win.webContents.executeJavaScript("document.querySelector('[data-auto]').click()");await waitFor("document.querySelector('[data-auto]')?.textContent==='暂停并讨论'");
  assert.equal(await win.webContents.executeJavaScript("document.getElementById('chatInput').value"),'当前对话保留这段草稿');
- const calls=await win.webContents.executeJavaScript('fixtureCalls');assert.deepEqual(calls.map(c=>c[0]),['auto.start','auto.pause','auto.resume']);assert.ok(calls.slice(0,3).every(c=>c[1].task_id==='1'));
- await win.webContents.executeJavaScript("pendingBrief()");await waitFor("document.querySelector('[data-brief-review]')");
- assert.equal(await win.webContents.executeJavaScript("document.querySelector('[data-auto]').disabled"),true);
- await win.webContents.executeJavaScript("document.querySelector('[data-brief-review]').click()");await waitFor("fixtureCalls.some(c=>c[0]==='chat-review')");
- await win.webContents.executeJavaScript("document.querySelector('[data-brief-history]').click()");
- assert.equal(await win.webContents.executeJavaScript("document.querySelector('.chat-brief-revisions').open"),true);
- assert.match(await win.webContents.executeJavaScript("document.querySelector('.chat-brief-revisions').textContent"),/已确认的新目标/);
- await win.webContents.executeJavaScript("document.querySelector('.chat-brief-revisions').close()");
- for(const width of [1400,800,390]){win.setSize(width,900);await new Promise(r=>setTimeout(r,80));const result=await win.webContents.executeJavaScript(`(()=>{document.body.classList.toggle('chat-sessions-open',innerWidth<=760);const p=document.getElementById('chatSessionsPanel');return {width:innerWidth,scroll:document.documentElement.scrollWidth,panel:p.getBoundingClientRect().width,rows:document.getElementById('chatSessionList').clientHeight};})()`);assert.ok(result.scroll<=result.width+1,JSON.stringify(result));assert.ok(result.rows>100,JSON.stringify(result));await writeFile(join(output,`chat-work-${width}.png`),(await win.webContents.capturePage()).toPNG());}
+ const calls=await win.webContents.executeJavaScript('fixtureCalls');assert.deepEqual(calls.map(c=>c[0]),['chat-handoff','auto.pause','chat-handoff']);assert.equal(calls[1][1].task_id,'1');assert.ok(calls[0][1].start_auto&&calls[2][1].start_auto);
+ await win.webContents.executeJavaScript("pendingBrief()");await waitFor("document.querySelector('[data-chat-brief-history] details')");
+ assert.equal(await win.webContents.executeJavaScript("document.querySelector('[data-auto]').disabled"),false);
+ await win.webContents.executeJavaScript("document.querySelector('[data-auto]').click()");await waitFor("fixtureCalls.filter(c=>c[0]==='chat-handoff').length===3");
+ assert.match(await win.webContents.executeJavaScript("document.querySelector('[data-chat-brief-history]').textContent"),/已确认的新目标/);
+ for(const width of [1400,800,390]){win.setSize(width,900);await new Promise(r=>setTimeout(r,80));const result=await win.webContents.executeJavaScript(`(()=>{document.body.classList.toggle('chat-sessions-open',innerWidth<=760);document.body.classList.toggle('chat-details-collapsed',innerWidth<=1100);const p=document.getElementById('chatSessionsPanel');return {width:innerWidth,scroll:document.documentElement.scrollWidth,panel:p.getBoundingClientRect().width,rows:document.getElementById('chatSessionList').clientHeight};})()`);assert.ok(result.scroll<=result.width+1,JSON.stringify(result));assert.ok(result.rows>100,JSON.stringify(result));await writeFile(join(output,`chat-work-${width}.png`),(await win.webContents.capturePage()).toPNG());}
  await writeFile(join(output,'chat-work-ui.json'),JSON.stringify({status:'passed',calls,checks:['conversation_list_only','start_pause_resume','same_task_identity','draft_preserved','narrow_layout']},null,2));
  }catch(error){code=1;await writeFile(join(output,'chat-work-ui-error.txt'),error.stack);console.error(error);}finally{win?.destroy();await rm(root,{recursive:true,force:true});app.exit(code);}});

@@ -11,7 +11,9 @@ export function autoControl({chatResume=false,task, executions=[], history=[], r
     status=active.phase || 'running';
     label=({starting:'Auto 准备执行',running:'Auto 推进中',continuing:'Auto 续轮中',closeout_running:'Auto 交付中',awaiting_human:'Auto 等待决定',waiting_external:'Auto 等待外部条件',recovery:'Auto 等待恢复',recovery_pending:'Auto 等待恢复',cli_handoff:'终端接管中',switching_to_cli:'正在接管'})[status] || 'Auto 待处理';
     action='auto.pause';action_label='暂停并讨论';
-    if(canDiscussExecution(active) && (chatResume || ['recovery','recovery_pending'].includes(status))){action='auto.resume';action_label='重试 Auto';}
+    if(canDiscussExecution(active) && (chatResume || ['recovery','recovery_pending'].includes(status))){
+      action='auto.resume';action_label=['recovery','recovery_pending'].includes(status)?'重试 Auto':'继续 Auto';
+    }
   } else if(pendingAutoRequest(request)) {
     status=request.status;label=status==='waiting_turn'?'Auto 等待本轮结束':'Auto 正在交接';action='auto.cancel_request';action_label='取消启动';
   } else if(queued) {status='queued';label='Auto 已排队';action='auto.unqueue';action_label='取消排队';}

@@ -106,24 +106,17 @@ test('composer keeps context-only sending enabled after text is cleared and resp
  composer.destroy();
 });
 
-test('association checkbox belongs to new composer and restores choice without changing existing sessions',()=>{
+test('association checkbox stays available in existing free Chat and hides after association',()=>{
  const h=setup();h.setOwner({id:'P1'},null);h.surface.render();
  const label=h.document.querySelector('.chat-task-association'),input=label.querySelector('input');
  assert.equal(label.hidden,false);assert.equal(input.checked,true);
  input.checked=false;input.dispatchEvent(new h.window.Event('change'));
  assert.equal(h.state.auto_associate_task,false);h.surface.render();assert.equal(input.checked,false);
  h.state.sending=true;h.surface.render();assert.equal(input.disabled,true);
- h.state.sending=false;h.setOwner({id:'P1'},{id:'S2',status:'completed'});h.surface.render();assert.equal(label.hidden,true);
-});
-
-test('new composer Auto selects and locks todo association, and hides for existing sessions',()=>{
- const h=setup();h.setOwner({id:'P1'},null);h.state.auto_associate_task=false;h.surface.render();
- const auto=h.document.querySelector('.chat-auto-mode input'),association=h.document.querySelector('.chat-task-association input');
- assert.equal(auto.checked,false);auto.checked=true;auto.dispatchEvent(new h.window.Event('change'));h.surface.render();
- assert.equal(h.state.start_auto,true);assert.equal(association.checked,true);assert.equal(association.disabled,true);
- auto.checked=false;auto.dispatchEvent(new h.window.Event('change'));h.surface.render();assert.equal(association.disabled,false);assert.equal(association.checked,true);
- h.state.sending=true;h.surface.render();assert.equal(auto.disabled,true);
- h.setOwner({id:'P1'},{id:'S2'});h.surface.render();assert.equal(auto.parentElement.hidden,true);
+ h.state.sending=false;h.setOwner({id:'P1'},{id:'S2',status:'completed'});h.surface.render();assert.equal(label.hidden,false);
+ assert.equal(input.checked,false);assert.equal(input.disabled,false);
+ h.setOwner({id:'P1'},{id:'S2',task_id:'T2',status:'completed'});h.surface.render();assert.equal(label.hidden,true);
+ assert.equal(h.document.querySelector('.chat-auto-mode'),null);
 });
 
 

@@ -6,12 +6,13 @@ export function createChatNativeSurface({api,coordinator,getProject,getSession,r
  const owner=()=>({session_id:getSession()?.id||'',project_id:getProject()?.id||''});
  let currentKey='',catalog=null,request=0,prefix='',focus=null,inFlight=null;
  const identity=document.getElementById('chatTaskIdentity');
+ const overview=document.getElementById('chatTaskOverview');
  const chips=document.createElement('div');chips.className='chat-native-chips';foot.before(chips);
  const invoke=document.createElement('button');invoke.type='button';invoke.className='secondary-button';invoke.id='chatNativeInvoke';invoke.textContent='＋ 能力与引用';foot.prepend(invoke);
  const config=document.querySelector('.chat-composer-config');const model=document.createElement('button');model.type='button';model.className='secondary-button';model.id='chatModelSettings';invoke.after(model);
- const association=document.createElement('label');association.className='chat-task-association';association.innerHTML='<input type="checkbox" checked> 关联待办';model.after(association);
+ const association=document.createElement('label');association.className='chat-task-association';association.innerHTML='<input type="checkbox" checked> 发送时新建待办';model.after(association);
  const bindRequests=new Map();
- const bind=document.createElement('button');bind.type='button';bind.className='secondary-button';bind.id='chatBindTask';bind.textContent='关联已有待办';association.after(bind);
+ const bind=document.createElement('button');bind.type='button';bind.className='secondary-button';bind.id='chatBindTask';bind.textContent='关联已有待办';overview.append(bind);
  const bindDialog=document.createElement('dialog');bindDialog.className='chat-native-menu';bindDialog.setAttribute('aria-label','关联已有待办');bindDialog.innerHTML='<div class="chat-native-menu-head"><strong>关联已有待办</strong><button type="button" data-close>关闭</button></div><p>仅支持尚无会话和执行记录的待办。已开始讨论的关联会话不能改绑。</p><div data-bind-options></div><p role="status" data-bind-error></p>';document.body.append(bindDialog);
  bindDialog.querySelector('[data-close]').onclick=()=>bindDialog.close();
  bind.onclick=()=>performAction(async()=>{
@@ -27,8 +28,6 @@ export function createChatNativeSurface({api,coordinator,getProject,getSession,r
    finally{host.querySelectorAll('button').forEach(x=>x.disabled=false);}
   })});
  });
- const auto=document.createElement('label');auto.className='chat-auto-mode chat-task-association';auto.title='发送后核对待办并交给 Auto 执行';auto.innerHTML='<input type="checkbox" aria-label="Auto 模式"> Auto';association.after(auto);
- const autoInput=auto.querySelector('input');autoInput.addEventListener('change',()=>{coordinator.setStartAuto(autoInput.checked);render()});
  const associationInput=association.querySelector('input');associationInput.addEventListener('change',()=>{coordinator.setAutoAssociateTask(associationInput.checked);render()});
  const modelDialog=document.createElement('dialog');modelDialog.className='chat-native-menu chat-model-menu';modelDialog.setAttribute('aria-label','模型能力设置');modelDialog.innerHTML='<div class="chat-native-menu-head"><strong>模型能力设置</strong><button type="button" data-close>完成</button></div>';modelDialog.append(config);modelDialog.insertAdjacentHTML('beforeend','<p>当前会话 · 调整自动保存，从下一条消息生效。</p>');document.body.append(modelDialog);
  const picker=document.createElement('dialog');picker.className='chat-native-menu chat-capability-menu';picker.setAttribute('aria-label','能力与引用');picker.innerHTML='<div class="chat-native-menu-head"><strong>能力与引用</strong><button type="button" data-close>关闭</button></div><input type="search" aria-label="搜索能力与 Skill" placeholder="搜索能力或 Skill"><div class="chat-native-options"></div><p class="chat-native-menu-note">选择后放入输入框，发送时交给 Agent。</p><footer></footer>';document.body.append(picker);
@@ -83,10 +82,10 @@ export function createChatNativeSurface({api,coordinator,getProject,getSession,r
  async function openTask(id){await coordinator.flushDraft();const result=await api.chatNativeOpen({...owner(),task_id:id});await coordinator.selectSession(result.session_id);closeList();onTaskOpened();render();await load(true)}
  document.getElementById('chatView').addEventListener('click',e=>{const b=e.target.closest('[data-native-task]');if(b)performAction(()=>openTask(b.dataset.nativeTask))});
  function paint(){
+  overview.hidden=!getSession();
   bind.hidden=!getSession();bind.disabled=active(getSession())||state().sending;bind.textContent=getSession()?.task_id?'更改关联待办':'关联已有待办';
-  association.hidden=Boolean(getSession());associationInput.checked=state().auto_associate_task!==false;associationInput.disabled=state().sending||state().start_auto===true;
-  auto.hidden=Boolean(getSession());autoInput.checked=state().start_auto===true;autoInput.disabled=state().sending;
-  association.title=state().start_auto?'Auto 执行需要关联待办':'';
+  association.hidden=Boolean(getSession()?.task_id);associationInput.checked=state().auto_associate_task!==false;
+  associationInput.disabled=state().sending||active(getSession());
   const s=getSession(),t=catalog?.tasks?.find(t=>t.id===s?.task_id);identity.hidden=!s?.task_id;identity.innerHTML=s?.task_id?`本会话对应待办 #${esc(s.task_id)} · ${esc(t?.state||'待读取')} <button type="button" data-read>查看最新内容</button>${s.execution?.resumable&&!document.getElementById('chatAutoControls')?` <button type="button" data-resume>继续 Auto</button>`:""}${s.source_session_id?` <button data-source="${esc(s.source_session_id)}">创建来源</button>`:''}`:'';
   for(const button of identity.querySelectorAll('[data-read],[data-resume]'))button.disabled=active(s)||state().sending;
   identity.querySelector('[data-read]')?.addEventListener('click',()=>performAction(async()=>{await coordinator.send({text:'读取本会话对应待办的最新内容。',preserve_draft:true});render()}));

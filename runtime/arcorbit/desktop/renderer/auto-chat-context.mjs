@@ -1,9 +1,9 @@
 // Historical feedback and the originating todo can have distinct execution IDs.
-export function executionItems(snapshot) {
+export function executionItems(snapshot, { includeArchived = false } = {}) {
   const rows = new Map();
   for (const item of [...(snapshot.execution_history || []), ...(snapshot.active_executions || [])]) {
     const id = item.execution_id || item.history_id;
-    if (id && !item.archived_at) rows.set(id, {...rows.get(id), ...item});
+    if (id && (includeArchived || !item.archived_at)) rows.set(id, {...rows.get(id), ...item});
   }
   return [...rows.values()];
 }

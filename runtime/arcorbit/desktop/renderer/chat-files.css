@@ -33,7 +33,7 @@
 .chat-file-tools strong { flex-basis:100%; overflow-wrap:anywhere; }
 .chat-file-status { margin:0; padding:8px 10px; color:var(--semantic-muted); font-size:12px; overflow-wrap:anywhere; }
 .chat-file-editor { flex:1; min-height:0; min-width:0; overflow:hidden; }
-#chatView .chat-main.has-chat-file > .chat-header, #chatView .chat-main.has-chat-file > #chatErrorHost, #chatView .chat-main.has-chat-file > #chatTranscript, #chatView .chat-main.has-chat-file > #chatJumpLatestButton, #chatView .chat-main.has-chat-file > .chat-composer { display:none !important; }
+#chatView .chat-main.has-chat-file > .chat-header, #chatView .chat-main.has-chat-file > .chat-message-area, #chatView .chat-main.has-chat-file > .chat-composer { display:none !important; }
 .chat-file-pane[hidden], .chat-file-tabs[hidden], .chat-file-editor[hidden], .chat-file-menu[hidden] { display:none !important; }
 .chat-file-menu { position:fixed; z-index:120; width:250px; max-width:calc(100vw - 16px); max-height:calc(100dvh - 16px); overflow:auto; padding:4px; border:1px solid var(--semantic-divider); border-radius:8px; box-shadow:var(--shadows-small); background:var(--semantic-elevated); color:var(--semantic-text); }
 .chat-file-menu button { display:block; width:100%; padding:8px 10px; border:0; background:transparent; color:inherit; text-align:left; font:inherit; font-size:13px; cursor:pointer; }

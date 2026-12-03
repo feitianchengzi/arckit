@@ -620,6 +620,37 @@ test("Chat retry identity is owned by the current failed-session transition", as
   assert.equal(payloads[0].client_request_id, "REQUEST-RETRY");
 });
 
+test("production Chat snapshots preserve an existing opt-out and the original Auto retry intent", async () => {
+  const source = await readFile(rendererPath, "utf8");
+  const start = source.indexOf("function normalizeChatSnapshot(");
+  const end = source.indexOf("function emptyChatSnapshot(", start);
+  const normalizeSnapshot = vm.runInNewContext(source.slice(start, end) + "\nnormalizeChatSnapshot", {
+    emptyChatSnapshot: () => ({draft:{}})
+  });
+  const snapshot = chatSnapshot({
+    selected: "CHAT-A",
+    sessions: [{ id: "CHAT-A", project_id: "PROJECT-A", status:"failed", auto_associate_task:false, retry_client_request_id:"REQUEST-AUTO" }],
+    messages: [{ role:"user", kind:"text", client_request_id:"REQUEST-AUTO", start_auto:true, task_text:"original goal" }]
+  });
+  for (const retryAuto of [true, false]) {
+    const payloads = [];
+    const coordinator = createChatStateCoordinator({
+      api:chatApi({ selectChat:async()=>snapshot, sendChatMessage:async payload=>{payloads.push(payload);return snapshot;} }),
+      normalizeSnapshot,
+      createRequestId:()=>"NEW-ORDINARY-REQUEST",
+    });
+    await coordinator.initialize(snapshot);
+    await coordinator.selectSession("CHAT-A");
+    assert.equal(coordinator.getState().auto_associate_task,false);
+    coordinator.prepareRetry();
+    assert.equal(coordinator.getState().draft,"original goal");
+    await coordinator.send(retryAuto?{start_auto:true}:undefined);
+    assert.equal(payloads[0].auto_associate_task,false);
+    assert.equal(payloads[0].start_auto,retryAuto?true:undefined);
+    assert.equal(payloads[0].client_request_id,retryAuto?"REQUEST-AUTO":"NEW-ORDINARY-REQUEST");
+  }
+});
+
 test("Chat refresh exposes progress immediately and only the latest refresh may project", async () => {
   const releases = [];
   const coordinator = createCoordinator(chatApi({

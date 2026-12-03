@@ -12,7 +12,8 @@ function fixture(){
  const state={page:'chat',platform:{tasks:[task],product_workspaces:[{id:'107',local_project_id:'local'}],errors:[]},snapshot:{tasks:[]},platformTaskAttachments:{'1':{status:'loaded',items:[]}}};
  let session={id:'s1',project_id:'local',remote_project_id:'107',task_id:'1'},deferred=null;
  const calls=[];
- const context={document,state,els:{chatSessionList:document.getElementById('chatSessionList'),newChatButton:document.getElementById('newChatButton'),platformWorkInspector:document.getElementById('platformWorkInspector')},
+ const context={document,state,els:{chatSessionList:document.getElementById('chatSessionList'),newChatButton:document.getElementById('newChatButton'),platformWorkInspector:document.getElementById('platformWorkInspector'),chatTaskInspector:document.getElementById('chatTaskInspector')},
+  chatWorkSurface:{paintSidebars(){}},renderAutoChat(){},
   consultationSurface:{mountTaskLinks:(target,task)=>{target.mountedTask=task.id;}},taskInspectorRenders:new WeakMap(),chatTaskPanelMode:'detail',chatTaskDetailOwner:'',chatTaskDetailStatus:'idle',chatTaskDetailError:'',chatGitSurface:{render:()=>{}},
   selectedChatSession:()=>session,refreshSnapshot:()=>deferred?new Promise((resolve,reject)=>{deferred.resolve=resolve;deferred.reject=reject}):Promise.resolve(),
   chatStateCoordinator:{flushDraft:async()=>calls.push('flush'),selectSession:async id=>calls.push(['select',id])},api:{chatNativeOpen:async input=>{calls.push(input);return {session_id:'s1'}}},
@@ -33,11 +34,12 @@ test('Work opens the bound task in Chat using its own workspace; missing binding
  h.state.page='work';h.state.platform.product_workspaces=[];
  await assert.rejects(h.context.openWorkTaskChat(h.task),/绑定本地工作区/);assert.equal(h.state.page,'work');
 });
-test('both hosts render identical complete details and preserve their own editors across updates and tab switches',async()=>{
+test('both hosts share task details and retain editors while mounting their contextual sections',async()=>{
  const h=fixture();h.context.renderPlatformWorkInspector(h.task);h.context.renderChatTaskPanel();await tick();
  const chat=h.document.getElementById('chatTaskInspector'),work=h.document.getElementById('platformWorkInspector');
- assert.equal(chat.innerHTML,work.innerHTML);
- assert.equal(chat.querySelector('[data-task-consultations]').mountedTask,h.task.id);
+ assert.equal(chat.querySelector('article').textContent,work.querySelector('article').textContent);
+ assert.ok(chat.querySelector('.work-inspector-content [data-chat-brief-history]'));
+ assert.equal(chat.querySelector('[data-task-consultations]'),null);
  assert.equal(work.querySelector('[data-task-consultations]').mountedTask,h.task.id);
  const editor=chat.querySelector('textarea');editor.value='unsent comment';chat.scrollTop=120;
  h.context.setChatTaskPanel('files');assert.equal(chat.hidden,true);h.context.setChatTaskPanel('detail');
