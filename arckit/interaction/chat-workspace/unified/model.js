@@ -75,6 +75,8 @@
     s = JSON.parse(localStorage.getItem(key));
   } catch {}
   if (!s?.tasks) s = initial();
+  const linkedTask = s.tasks.find((item) => item.id === query.get("task"));
+  if (linkedTask) s.selected = linkedTask.id;
   for (const t of s.tasks)
     if (["auto", "pausing"].includes(t.mode)) {
       t.mode = "paused";

@@ -1,5 +1,6 @@
 import {executionItems,belongsToAutoChat} from './auto-chat-context.mjs';
 import { createChatWorkSurface } from './chat-work-surface.mjs';
+import { createAutomationDecisionReviews } from './automation-decision-reviews.mjs';
 import { createChatConsultationSurface } from './chat-consultation-surface.mjs';
 import { createNetworkSettingsForm } from './network-settings-form.mjs';
 import { createStallDiagnostics } from './stall-diagnostics.mjs';
@@ -341,6 +342,7 @@ async function performGlobalScopeChange(projectId, worksetId = '', {skipProduct 
   if (worksetId) await api.setActiveWorkset(worksetId);
   if (epoch !== globalScopeEpoch) return;
   state.selectedProjectId = String(projectId || 'all');
+  automationDecisionReviews.update();
   state.selectedTaskId = ''; setPlatformTaskSelectionIntent(''); state.selectedFeedbackId = '';
   state.workQueryOffset = 0; workQueryState.clear();
   state.workQuery = {key:'', projection:null, loading:false, error:''};
@@ -395,6 +397,15 @@ const engineeringSurface = createEngineeringSurface({root: document.getElementBy
 document.getElementById('chatSidebarTask').addEventListener('click', () => setChatTaskPanel('detail'));
 chatNativeSurface=createChatNativeSurface({api,coordinator:chatStateCoordinator,getProject:selectedChatProject,getSession:selectedChatSession,render:renderChat,performAction:runAction,closeList:()=>setChatSessionsOpen(false),onTaskOpened:()=>setChatTaskPanel("detail")});
 chatWorkSurface=createChatWorkSurface({api,coordinator:chatStateCoordinator,getSession:selectedChatSession,render:renderChat});
+const automationDecisionReviews = createAutomationDecisionReviews({
+  root: document.getElementById('automationDecisionReviews'), api,
+  getScope: () => {
+    if (state.page !== 'command' || state.acceptanceFeedbackOnly || !state.authentication.authenticated || !api.automationDecisionReviews) return null;
+    const scope = globalScope();
+    return { projectIds: scope.projectIds, key: JSON.stringify([taskAttachmentIdentityKey(state), scope.key, scope.projectIds]) };
+  },
+  openChat: (task, isCurrent) => openWorkTaskChat(task, '', { existingOnly: true, isCurrent })
+});
 const consultationSurface = createChatConsultationSurface({
   api, getSession: selectedChatSession,
   getAccount: () => state.authentication.authenticated ? String(state.platform.user?.id || state.authentication.masked_identity || 'workshop') : '',
@@ -530,6 +541,12 @@ async function boot() {
   });
   api.onWorkSyncEvent((event) => {
     if (event?.type === 'consultation.changed') { void consultationSurface?.refresh(); return; }
+    if (event?.type === 'decision.changed') {
+      void automationDecisionReviews.refresh();
+      if (state.page === 'chat') chatWorkSurface?.refresh();
+      return;
+    }
+    if (event?.type === 'work.changed' && state.page === 'command') void automationDecisionReviews.refresh();
     if (event?.type === "work.error" && event.remote_committed === true) {
       showToast(event.message || "远端写入已成功，本地同步失败，请勿重复提交。");
     }
@@ -2672,13 +2689,18 @@ function workInspectorRuntimeNavigation(task, automationTask, workspace) {
     : { destination: "recovery", execution: null };
 }
 
-async function openWorkTaskChat(task, initialDraft = "") {
+async function openWorkTaskChat(task, initialDraft = "", { existingOnly = false, isCurrent = () => true } = {}) {
   const workspace = state.platform.product_workspaces.find(item => String(item.id) === String(task.project_id));
   if (!workspace?.local_project_id) throw new Error("请先为该待办所属项目绑定本地工作区，再打开 Chat。");
   await chatStateCoordinator.flushDraft();
-  const result = await api.chatNativeOpen({ project_id: workspace.local_project_id, task_id: String(task.id) });
+  if (!isCurrent()) return;
+  const result = await api.chatNativeOpen({ project_id: workspace.local_project_id, task_id: String(task.id),
+    ...(existingOnly ? { existing_only: true, remote_project_id: String(task.project_id) } : {}) });
+  if (!isCurrent()) return;
   await chatStateCoordinator.selectSession(result.session_id);
+  if (!isCurrent()) return;
   if(initialDraft) {const prior=chatState().draft;chatStateCoordinator.setDraft(prior ? `${prior}\n\n${initialDraft}` : initialDraft);await chatStateCoordinator.flushDraft();}
+  if (existingOnly) globalThis.arcorbitChatFiles?.showChat();
   chatTaskPanelMode = 'detail';
   showPage('chat');
   setChatSessionsOpen(true);
@@ -5104,6 +5126,7 @@ function renderCommandSyncSummary() {
 }
 
 function renderCommandCenter() {
+  automationDecisionReviews.update();
   const snapshot = state.snapshot;
   renderRecovery(els.recoveryList, (snapshot.recovery_items || []).filter(item => !item.task_id || !autoWorkspace(item)));
   const worksetProjects = automationProjectsInActiveWorkset();
@@ -5837,6 +5860,7 @@ function showPage(page, autoTarget=null) {
   document.body.classList.remove('page-navigation-open');
   document.getElementById('legacyPagesButton').setAttribute('aria-expanded','false');
   state.page = page;
+  automationDecisionReviews.update();
   if (["product", "product-detail", "idea", "idea-add"].includes(page)) {
     renderPageVisibility(); renderNavigation(); renderCommandBar();
     productSurface.show(page).catch(error => showToast(error.message));
@@ -5905,6 +5929,7 @@ function routeAuthentication() {
 
 function showLoginGate() {
   state.loginGate = true;
+  automationDecisionReviews.update();
   renderSettingsForm();
   renderSettingsSurface();
   els.settingsOverlay.classList.remove("hidden");

@@ -308,6 +308,11 @@ app.whenReady().then(async () => {
     setupReadinessPreflight: async root => { await codexSetupManager.assertReady(); return skillProvisioningManager.assertReady(root); },
     resolveSceneSkills: root => sceneSkillManager.resolveScene('chat', root)
   });
+  projectWorkbench.onEvent(event => {
+    if (event.type === 'decision.changed' && mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('arckit:work-sync-event', event);
+    }
+  });
   chatConsultations=createChatConsultations({
     platform: workshopService.platform, runManager, getAccountScope: workbenchAccountScope,
     onChange: notifyConsultationChange,
@@ -632,6 +637,10 @@ function registerIpc() {
     return projectWorkbench.detail(String(id), { chatControls: options?.view === 'chat-controls' });
   });
   handle('arckit:project-workbench-command', (event,action,input) => { assertMainRenderer(event); return projectWorkbench.command(action,input); });
+  handle('arckit:automation-decision-reviews', (event, projectIds) => {
+    assertMainRenderer(event);
+    return projectWorkbench.pendingDecisionReviews(projectIds);
+  });
   handle('arckit:engineering-snapshot', event => { assertMainRenderer(event); return sceneSkillManager.snapshot(); });
   handle('arckit:engineering-update', (event, input) => { assertMainRenderer(event); return sceneSkillManager.update(input); });
   handle("arckit:release-snapshot", async event => { assertMainRenderer(event); return releaseCoordinator.snapshot(); });

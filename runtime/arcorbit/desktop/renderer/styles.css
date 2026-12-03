@@ -290,6 +290,12 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .compact-row small { margin-top: 3px; color: var(--ink-500); font-size: var(--type-micro); }
 .compact-row > em:not(.status-pill) { color: var(--ink-400); font-family: "SFMono-Regular", monospace; font-size: var(--type-micro); font-style: normal; }
 .compact-row.attention { border-left: 2px solid var(--amber-600); background: var(--colors-warning-soft); }
+.automation-decision-row { display: flex; flex-wrap: wrap; justify-content: space-between; }
+.automation-decision-row > div:first-child { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
+.automation-decision-row h3 { margin: 3px 0; font-size: var(--type-body); }
+.automation-decision-row p, .automation-decision-status { margin: 0; color: var(--ink-600); font-size: var(--type-label); }
+.automation-decision-status { padding: 12px 14px; overflow-wrap: anywhere; }
+.automation-decision-row .row-actions button { min-height: 36px; }
 .feedback-action { width: 100%; cursor: pointer; }
 .feedback-action:hover { background: var(--ink-50); }
 .platform-empty { grid-column: 1 / -1; border: 1px dashed var(--ink-200); border-radius: var(--radius-md); background: color-mix(in srgb, var(--semantic-canvas) 55.00000000000001%, transparent); }

@@ -91,6 +91,43 @@ export function createProjectWorkbench({ dataDir, runManager, workSync, platform
     const local = store.projects.find(p=>p.id===localId);
     return {scope,task,work,store,view,local,scene:db.scenes[task.id] || emptyScene(task.id)};
   }
+  async function pendingDecisionReviews(projectIds) {
+    const view = await runManager.captureDesktopStateView?.();
+    const scope = await authority(view);
+    const requested = new Set(list(projectIds).map(String));
+    const records = (await decisions.listPending(scope)).filter(record => requested.has(record.binding.project_id));
+    if (!records.length) return [];
+    const taskKeys = new Set(records.map(({ binding }) => JSON.stringify([binding.project_id, binding.task_id])));
+    const projectKeys = new Set(records.map(({ binding }) => binding.project_id));
+    const selectProjects = (work, readProject) => {
+      const catalog = work.project_catalog?.length ? work.project_catalog : work.projects;
+      return list(catalog).filter(project => projectKeys.has(String(project.id))).map(project => ({
+        id: String(project.id),
+        name: project.name,
+        tasks: list(readProject ? readProject(project.id)?.tasks : work.tasks)
+          .filter(task => String(task.project_id) === String(project.id) && taskKeys.has(JSON.stringify([String(task.project_id), String(task.id)])))
+          .map(task => ({ id: String(task.id), title: taskDisplayTitle(task.display_title || task.content, `#${task.id}`) }))
+      }));
+    };
+    const projects = workSync.querySnapshot ? await workSync.querySnapshot(selectProjects, {}, view)
+      : selectProjects(await workSync.getSnapshot({}, view));
+    if (await authority() !== scope) throw Error('账号已变化，请刷新决策。');
+    const visibleProjects = new Map(projects.map(project => [project.id, {
+      name: project.name,
+      tasks: new Map(project.tasks.map(task => [task.id, task.title]))
+    }]));
+    return records.sort((a, b) => b.updated_at.localeCompare(a.updated_at)).flatMap(record => {
+      const { project_id, task_id } = record.binding;
+      const project = visibleProjects.get(project_id);
+      const taskTitle = project?.tasks.get(task_id);
+      if (!taskTitle) return [];
+      return [{
+        id: record.id, revision: record.revision, reason: record.reason,
+        project_id, project_name: project.name, task_id, task_title: taskTitle,
+        selected_label: record.options.find(option => option.id === record.selected_option)?.label || ''
+      }];
+    });
+  }
   async function detail(taskId, { chatControls = false } = {}) {
     const ctx = await taskContext(taskId);
     const {task, scene, local, store} = ctx;
@@ -338,7 +375,13 @@ export function createProjectWorkbench({ dataDir, runManager, workSync, platform
     const key=`${scope}:${input.task_id || 'create'}`;
     const operation=(commandQueues.get(key)||Promise.resolve()).then(()=>execute(action,input,actor,grant));
     commandQueues.set(key,operation.catch(()=>{}));
-    try {return await operation;} finally {changed();}
+    try {
+      const result = await operation;
+      if (['decision.create', 'decision.execution', 'decision.feedback', 'decision.feedback_result'].includes(action)) {
+        emitter.emit('event', { type: 'decision.changed' });
+      }
+      return result;
+    } finally {changed();}
   }
   async function decisionBinding(ctx, grant) {
     if(grant.mode!=='auto' || !grant.runId || grant.scope!==ctx.scope || grant.projectId!==ctx.local?.id) throw Error('决策操作需要当前 Auto 执行授权。');
@@ -541,7 +584,7 @@ export function createProjectWorkbench({ dataDir, runManager, workSync, platform
       } else throw new Error(`未知事情操作：${action}`);
     });
   }
-  return {snapshot,detail,command,invokeTool,agentScene,
+  return {snapshot,detail,command,invokeTool,agentScene,pendingDecisionReviews,
     settleChat,
     capabilities:()=>capabilities,
     async agentEnvironment({projectId,taskId,mode='auto',brief_snapshot,sessionId,requestId}) {if(!taskId)return null;const ctx=await taskContext(taskId);if(ctx.local?.id!==projectId)throw new Error('Agent 工作区与事情不匹配。');return {taskId:String(taskId),scope:ctx.scope,projectId,workspace:ctx.local.path,mode:mode==='chat'?'chat':'auto',sessionId,requestId,brief_snapshot:brief_snapshot||briefSnapshot(ctx.task.content)};},

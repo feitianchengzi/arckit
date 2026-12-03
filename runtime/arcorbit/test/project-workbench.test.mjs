@@ -456,8 +456,16 @@ test('late decision feedback remains recoverable and prevents acceptance',async 
  f.options.runManager.getRun=async()=>run;f.options.runManager.isRunActive=()=>true;
  const grant={...(await f.c.agentEnvironment({projectId:'local',taskId:'1'})),runId:'r'};
  const record=await f.c.invokeTool('1',{tool:'arcorbit_call',arguments:{action:'decision.create',request_id:'late-create',input:{expected_revision:0,input:{reason:'Choose',authorization_basis:'Task',rationale:'Reversible',options:[{id:'a',label:'A',description:'A'}],recommended_option:'a',selected_option:'a',assumptions:[],missing_information:[],evidence:[],impact:'Local',correction:'Revert',execution_status:'proposed'}}}},grant);
+ assert.deepEqual(await f.c.pendingDecisionReviews(['p']), [{
+  id:record.id,revision:1,reason:'Choose',project_id:'p',project_name:'Project',task_id:'1',task_title:'目标',selected_label:'A'
+ }]);
+ assert.deepEqual(await f.c.pendingDecisionReviews(['wrong-project']), []);
+ f.setAccount('account:other');
+ assert.deepEqual(await f.c.pendingDecisionReviews(['p']), []);
+ f.setAccount('account:7');
  f.options.runManager.isRunActive=()=>false;f.work.tasks[0].state='completed';
  await f.command('decision.feedback',{decision_id:record.id,expected_revision:1,input:{kind:'constraint',text:'Revise implementation'}});
+ assert.deepEqual(await f.c.pendingDecisionReviews(['p']), []);
  assert.equal((await f.c.detail('1')).decisions[0].feedback_delivery,'recovery');
  await assert.rejects(f.command('acceptance.accept'),/待处理的决策反馈/);
  assert.equal(f.work.tasks[0].state,'completed');

@@ -136,6 +136,22 @@ test('Work opening is idempotent and preserves the task thread for versioned Age
  await assert.rejects(f.native.openTask({project_id:'local',task_id:'foreign'}),/项目/);
 });
 
+test('Automation can reveal the existing task Chat without creating another conversation', async t => {
+ const f = await fixture(t);
+ const request = {project_id:'local',remote_project_id:'p',task_id:'1',existing_only:true};
+ await assert.rejects(f.native.openTask(request), /找不到.*Chat/);
+ f.bindings.set('1', {threadId:'ORIGINAL-AUTO'});
+ const {session_id} = await f.native.openTask({project_id:'local',task_id:'1'});
+ await f.chat.delete({session_id});
+ const {session_id:opened} = await f.native.openTask(request);
+ assert.equal(opened, session_id);
+ assert.equal((await f.db.readStore()).sessions.local.find(session=>session.id===session_id).thread_id, 'ORIGINAL-AUTO');
+ assert.ok((await f.chat.getSnapshot()).sessions.some(session=>session.id===session_id));
+ await assert.rejects(f.native.openTask({...request,remote_project_id:'other'}), /可访问项目/);
+ f.setAccount('account:8');
+ await assert.rejects(f.native.openTask(request), /其他账号/);
+});
+
 test('opening a task writes only Chat metadata when the store supports it', async t => {
  const f = await fixture(t);
  f.runManager.updateDesktopStoreWithMessages = async () => { throw new Error('unexpected transcript write'); };

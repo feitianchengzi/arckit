@@ -21,7 +21,7 @@ export function createChatNative({runManager,workSync,workbench,automation,chat,
  const queryWork=(select,view)=>workSync.querySnapshot ? workSync.querySnapshot(select,{},view) : workSync.getSnapshot().then(snapshot=>select(snapshot));
  const projectCatalog=work=>work.project_catalog?.length?work.project_catalog:work.projects||[];
  const updateStore=fn=>runManager.updateDesktopStoreWithMessages?.(fn) || runManager.updateDesktopStore(fn);
- async function projectContext(projectId,sessionId='',taskId=null){
+ async function projectContext(projectId,sessionId='',taskId=null,remoteProjectId=''){
   const view=await runManager.captureDesktopStateView?.();
   const [scope,store]=await Promise.all([getAccountScope(view),view?.state || readStore()]);
   if(!scope)throw Error('请先登录 Workshop 后使用待办能力。');
@@ -31,7 +31,8 @@ export function createChatNative({runManager,workSync,workbench,automation,chat,
   if(session?.workbench_account_scope&&session.workbench_account_scope!==scope)throw Error('会话属于另一个账号。');
   const {project,work}=await queryWork((snapshot,readProject)=>{
    const remote=projectCatalog(snapshot).filter(p=>store.automation.project_bindings?.[p.id]===projectId);
-   const project=session?.remote_project_id?remote.find(p=>String(p.id)===String(session.remote_project_id)):remote.length===1?remote[0]:null;
+   const boundProjectId = session?.remote_project_id || remoteProjectId;
+   const project=boundProjectId?remote.find(p=>String(p.id)===String(boundProjectId)):remote.length===1?remote[0]:null;
    if(!project)throw Error('请为当前工作区绑定唯一的可访问项目。');
    if(taskId==='')return {project,work:{tasks:[],tags:[]}};
    const record=readProject?.(project.id);
@@ -112,9 +113,16 @@ export function createChatNative({runManager,workSync,workbench,automation,chat,
  }
  async function openTask(input){
   return serial('bind:'+input.project_id,async()=>{
-   let ctx=await projectContext(input.project_id,'','');ctx=await sync(ctx,String(input.task_id || ''));const task=taskIn(ctx,input.task_id);
+   const taskId = String(input.task_id || '');
+   const existingOnly = input.existing_only === true;
+   let ctx = await projectContext(input.project_id, '', existingOnly ? taskId : '', existingOnly ? input.remote_project_id : '');
+   if (!existingOnly) ctx = await sync(ctx, taskId);
+   const task = taskIn(ctx, taskId);
    let session=Object.values(ctx.store.sessions||{}).flat().find(s=>s.project_id===ctx.local.id&&String(s.task_id)===String(task.id));
    if(session?.workbench_account_scope&&session.workbench_account_scope!==ctx.scope)throw Error('该待办会话属于其他账号。');
+   if (existingOnly && (!session || (session.remote_project_id && String(session.remote_project_id) !== String(task.project_id)))) {
+    throw Error('找不到该待办对应的本机 Chat 对话。');
+   }
    if(Object.values(ctx.store.sessions||{}).flat().some(s=>s.project_id===ctx.local.id&&s.pending_task_binding?.task_id===String(task.id)))throw Error('待办有未完成的绑定请求，请先重试原请求。');
    const binding=await runManager.getTaskThreadBinding(ctx.local.id,task.id);
    if(!session)session=await runManager.createSession(ctx.local.id,{kind:'automation-task',task_id:String(task.id),remote_project_id:String(task.project_id),title:publicTask(ctx,task).title});

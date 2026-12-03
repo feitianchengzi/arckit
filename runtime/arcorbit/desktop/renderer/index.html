@@ -250,6 +250,14 @@
 
               <div class="command-grid">
                 <div class="command-main">
+                  <section id="automationDecisionReviews" class="panel-card" aria-labelledby="automationDecisionHeading">
+                    <div class="section-title-row">
+                      <h2 id="automationDecisionHeading" tabindex="-1">待复核的 Auto 决策</h2>
+                      <button class="text-button" type="button" data-decision-refresh>刷新</button>
+                    </div>
+                    <p class="automation-decision-status" role="status" data-decision-status hidden></p>
+                    <div data-decision-list></div>
+                  </section>
                   <section class="panel-card current-run-card">
                     <div class="section-title-row"><div><span class="section-icon">▶</span><div><h2>当前运行</h2><p>Runtime、Codex thread、Agent Loop 与 ledger 的收束状态</p></div></div><div id="currentRunActions"></div></div>
                     <div id="currentRunPanel" class="current-run-panel"></div>

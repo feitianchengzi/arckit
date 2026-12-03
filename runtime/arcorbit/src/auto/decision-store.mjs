@@ -9,6 +9,11 @@ export function createDecisionStore({dataDir, now, storage = createSceneStore({d
       return structuredClone((db.decisions || emptyDecisionState()).records.filter(r =>
         r.binding.account_scope === scope && r.binding.project_id === String(projectId) && r.binding.task_id === String(taskId)));
     },
+    async listPending(scope) {
+      const db = await storage.read(scope);
+      return (db.decisions || emptyDecisionState()).records.filter(record =>
+        record.binding.account_scope === scope && record.review_status === 'pending');
+    },
     async inbox(binding) {
       const identity = decisionIdentity(binding);
       const db = await storage.read(identity.account_scope);
