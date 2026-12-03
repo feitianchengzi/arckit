@@ -168,7 +168,9 @@ export function createAutomationCoordinator(options) {
   async function sync({ dispatch = true, resumeRecoverable = false } = {}) {
     if (syncPromise) return syncPromise;
     syncPromise = (async () => {
-      await sharedWorkSync.reconcile({ dispatch: false, reason: "automation-request" });
+      const reconcileOptions = { dispatch: false, reason: "automation-request" };
+      if (sharedWorkSync.reconcileStatus) await sharedWorkSync.reconcileStatus(reconcileOptions);
+      else await sharedWorkSync.reconcile(reconcileOptions);
       await ensureKnownLanes();
       await Promise.all([...laneCoordinators.values()].map((coordinator) => coordinator.sync({ dispatch: false, resumeRecoverable })));
       if (dispatch) await maybeStartNext();
@@ -184,10 +186,12 @@ export function createAutomationCoordinator(options) {
 
   async function handleTaskProjectionChanged(input = {}) {
     await ensureKnownLanes();
-    await Promise.all([...laneCoordinators.values()].map((coordinator) => coordinator.handleTaskProjectionChanged({ ...input, dispatch: false })));
+    await Promise.all([...laneCoordinators.values()].map((coordinator) => coordinator.handleTaskProjectionChanged({
+      ...input, dispatch: false, includeSnapshot: false
+    })));
     if (input.dispatch !== false) await maybeStartNext();
     emit("automation.changed", { reason: input.reason || "local-task-state" });
-    return getSnapshot();
+    if (input.includeSnapshot !== false) return getSnapshot();
   }
 
   async function maybeStartNext() {
@@ -425,7 +429,9 @@ export function createAutomationCoordinator(options) {
 
   async function refreshProject(projectId, { dispatch = true } = {}) {
     const remoteId = requiredId(projectId, "Remote project");
-    await sharedWorkSync.refreshProject(remoteId, { reason: "automation-request" });
+    const options = { reason: "automation-request" };
+    if (sharedWorkSync.refreshProjectState) await sharedWorkSync.refreshProjectState(remoteId, options);
+    else await sharedWorkSync.refreshProject(remoteId, options);
     return handleTaskProjectionChanged({ reason: "project-refresh", projectId: remoteId, dispatch });
   }
 
@@ -965,7 +971,7 @@ function createLaneAutomationCoordinator({
 		return handleTaskProjectionChanged({ type: "work.changed", reason: "project-refresh", projectId: remoteId, dispatch });
 	}
 
-  async function handleTaskProjectionChanged({ reason = "local-task-state", dispatch = true, resumeRecoverable = false } = {}) {
+  async function handleTaskProjectionChanged({ reason = "local-task-state", dispatch = true, resumeRecoverable = false, includeSnapshot = true } = {}) {
     await patchAutomation((automation) => {
       for (const project of automation.snapshot.projects) {
         const id = String(project.id);
@@ -986,7 +992,7 @@ function createLaneAutomationCoordinator({
     if (resumeRecoverable) await resumeRecoverableTaskOnStartup();
     emit("automation.changed", { reason });
     if (dispatch) await maybeStartNext();
-    return getSnapshot();
+    if (includeSnapshot) return getSnapshot();
   }
 
   async function setEnabled(enabled) {

@@ -21,7 +21,7 @@ export function createChatWorkSurface({api,coordinator,getSession,render}) {
         detailRefreshPending=false;
         const session=getSession(),id=detailGeneration;
         if(!session?.task_id){detail=null;paintControls();continue;}
-        try{const next=await api.projectWorkbenchDetail(session.task_id);if(id!==detailGeneration||owner()!==session.id)continue;detail=next;detailError='';}
+        try{const next=await api.projectWorkbenchDetail(session.task_id,{view:'chat-controls'});if(id!==detailGeneration||owner()!==session.id)continue;detail=next;detailError='';}
         catch(e){if(id!==detailGeneration||owner()!==session.id)continue;detail=null;detailError=e.message;}
         paintControls();
       }

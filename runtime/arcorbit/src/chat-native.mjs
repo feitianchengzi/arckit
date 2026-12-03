@@ -18,35 +18,48 @@ export function createChatNative({runManager,workSync,workbench,automation,chat,
  const leases=new Map(),turns=new Map(),queues=new Map();
  // Catalog, authorization and task context use metadata only. Receipts still update messages.
  const readStore=()=>runManager.readDesktopChatMetadata?.() || runManager.readDesktopStore();
- const queryWork=select=>workSync.querySnapshot ? workSync.querySnapshot(select) : workSync.getSnapshot().then(select);
+ const queryWork=(select,view)=>workSync.querySnapshot ? workSync.querySnapshot(select,{},view) : workSync.getSnapshot().then(snapshot=>select(snapshot));
  const projectCatalog=work=>work.project_catalog?.length?work.project_catalog:work.projects||[];
  const updateStore=fn=>runManager.updateDesktopStoreWithMessages?.(fn) || runManager.updateDesktopStore(fn);
- async function projectContext(projectId,sessionId=''){
-  const [scope,store]=await Promise.all([getAccountScope(),readStore()]);
+ async function projectContext(projectId,sessionId='',taskId=null){
+  const view=await runManager.captureDesktopStateView?.();
+  const [scope,store]=await Promise.all([getAccountScope(view),view?.state || readStore()]);
   if(!scope)throw Error('请先登录 Workshop 后使用待办能力。');
   const local=store.projects.find(p=>p.id===projectId);if(!local)throw Error('本地工作区不可用。');
   const session=sessionId?findSessionById(store,sessionId)?.session:null;
   if(sessionId&&(!session||session.project_id!==projectId))throw Error('会话与工作区不匹配。');
   if(session?.workbench_account_scope&&session.workbench_account_scope!==scope)throw Error('会话属于另一个账号。');
-  const {project,work}=await queryWork(snapshot=>{
+  const {project,work}=await queryWork((snapshot,readProject)=>{
    const remote=projectCatalog(snapshot).filter(p=>store.automation.project_bindings?.[p.id]===projectId);
    const project=session?.remote_project_id?remote.find(p=>String(p.id)===String(session.remote_project_id)):remote.length===1?remote[0]:null;
    if(!project)throw Error('请为当前工作区绑定唯一的可访问项目。');
-   return {project,work:{tasks:(snapshot.tasks||[]).filter(t=>String(t.project_id)===String(project.id)),tags:(snapshot.tags||[]).filter(t=>String(t.project_id)===String(project.id))}};
-  });
+   if(taskId==='')return {project,work:{tasks:[],tags:[]}};
+   const record=readProject?.(project.id);
+   const tasks=(readProject ? record?.tasks || [] : snapshot.tasks || []).filter(t=>String(t.project_id)===String(project.id)&&(taskId===null||String(t.id)===taskId));
+   const tags=taskId===null?(readProject ? record?.tags || [] : snapshot.tags || []).filter(t=>String(t.project_id)===String(project.id)):[];
+   return {project,work:{tasks,tags}};
+  },view);
   return {scope,store,work,local,project,session};
  }
  async function authorizeSession(session,accessContext){
   if(!session.workbench_account_scope)return true;
   if(accessContext){
-   accessContext.nativeScope ||= Promise.all([getAccountScope(),queryWork(snapshot=>({project_catalog:projectCatalog(snapshot)}))]);
+   accessContext.nativeScope ||= Promise.all([accessContext.accountScope ?? getAccountScope(),queryWork(snapshot=>({project_catalog:projectCatalog(snapshot)}))]);
    const [scope,work]=await accessContext.nativeScope,store=accessContext.store;
    return scope===session.workbench_account_scope&&(work.project_catalog?.length?work.project_catalog:work.projects||[]).some(p=>String(p.id)===String(session.remote_project_id)&&store.automation.project_bindings?.[p.id]===session.project_id);
   }
-  try{await projectContext(session.project_id,session.id);return true}catch{return false}
+  try{await projectContext(session.project_id,session.id,'');return true}catch{return false}
  }
  function taskIn(ctx,id){const t=(ctx.work.tasks||[]).find(t=>String(t.id)===String(id)&&String(t.project_id)===String(ctx.project.id));if(!t)throw Error('待办不存在、不可访问或不属于当前项目。');return t}
- async function sync(ctx){const result=await workSync.reconcile({reason:'chat-native',allProjects:false,projectIds:[String(ctx.project.id)]});const errors=(result?.errors||[]).filter(e=>!e.project_id||String(e.project_id)===String(ctx.project.id));if(errors.length)throw Error('待办同步失败：'+errors.map(e=>e.message).join('；'));return projectContext(ctx.local.id,ctx.session?.id)}
+ async function sync(ctx,taskId=null){
+  const reconcile=workSync.reconcileStatus || workSync.reconcile;
+  const result=await reconcile({reason:'chat-native',allProjects:false,projectIds:[String(ctx.project.id)]});
+  const errors=(result?.errors||[]).filter(e=>!e.project_id||String(e.project_id)===String(ctx.project.id));
+  if(errors.length)throw Error('待办同步失败：'+errors.map(e=>e.message).join('；'));
+  const next=await projectContext(ctx.local.id,ctx.session?.id,taskId);
+  if(next.scope!==ctx.scope||String(next.project.id)!==String(ctx.project.id))throw Error('账号或项目绑定已变化，请重试。');
+  return next;
+ }
  function sourceKey(ctx,id){return JSON.stringify([ctx.scope,String(id)])}
  function publicTask(ctx,t){const s=Object.values(ctx.store.sessions||{}).flat().find(s=>String(s.task_id)===String(t.id)&&s.project_id===ctx.local.id&&(!s.workbench_account_scope||s.workbench_account_scope===ctx.scope));return {id:String(t.id),project_id:ctx.local.id,remote_project_id:String(t.project_id),content:t.content,title:String(t.content||'待办').split('\n')[0].replace(/^#+\s*/, '').slice(0,100),brief_origin:s?.brief_curated_version===briefVersion(t.content)?'curated':s?.main_task_creation?.content===t.content?'seed':'unknown',state:t.state,is_mine:String(t.executor_id)===String(ctx.project.current_user_id),version:version(t),session_id:s?.id||'',source_session_id:ctx.store.chat?.task_sources?.[sourceKey(ctx,t.id)]||''}}
  async function ensureMainTask(projectId,sessionId,content){
@@ -99,13 +112,14 @@ export function createChatNative({runManager,workSync,workbench,automation,chat,
  }
  async function openTask(input){
   return serial('bind:'+input.project_id,async()=>{
-   let ctx=await projectContext(input.project_id);ctx=await sync(ctx);const task=taskIn(ctx,input.task_id);
+   let ctx=await projectContext(input.project_id,'','');ctx=await sync(ctx,String(input.task_id || ''));const task=taskIn(ctx,input.task_id);
    let session=Object.values(ctx.store.sessions||{}).flat().find(s=>s.project_id===ctx.local.id&&String(s.task_id)===String(task.id));
    if(session?.workbench_account_scope&&session.workbench_account_scope!==ctx.scope)throw Error('该待办会话属于其他账号。');
    if(Object.values(ctx.store.sessions||{}).flat().some(s=>s.project_id===ctx.local.id&&s.pending_task_binding?.task_id===String(task.id)))throw Error('待办有未完成的绑定请求，请先重试原请求。');
    const binding=await runManager.getTaskThreadBinding(ctx.local.id,task.id);
    if(!session)session=await runManager.createSession(ctx.local.id,{kind:'automation-task',task_id:String(task.id),remote_project_id:String(task.project_id),title:publicTask(ctx,task).title});
-   await updateStore(store=>{const s=findSessionById(store,session.id).session;if(s.workbench_account_scope&&s.workbench_account_scope!==ctx.scope)throw Error('该待办会话属于其他账号。');s.workbench_account_scope=ctx.scope;s.chat_hidden=false;s.thread_id=binding?.threadId||s.thread_id||'';s.source_session_id=store.chat?.task_sources?.[sourceKey(ctx,task.id)]||'';return store});
+   const updateMetadata = runManager.updateDesktopChatMetadata || updateStore;
+   await updateMetadata(store=>{const s=findSessionById(store,session.id).session;if(s.workbench_account_scope&&s.workbench_account_scope!==ctx.scope)throw Error('该待办会话属于其他账号。');s.workbench_account_scope=ctx.scope;s.chat_hidden=false;s.thread_id=binding?.threadId||s.thread_id||'';s.source_session_id=store.chat?.task_sources?.[sourceKey(ctx,task.id)]||'';return store});
    // Opening only selects the shared identity; reading never starts an Agent turn.
    return {session_id:session.id,task:publicTask(ctx,task)};
   });

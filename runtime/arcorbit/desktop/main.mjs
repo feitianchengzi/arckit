@@ -257,7 +257,7 @@ app.whenReady().then(async () => {
   workshopRealtimeAdapter = createWorkshopRealtimeAdapter({
     getSocketOptions: async () => ({ agent: networkContext.websocketAgent }),
     taskSource: workshopService,
-    readProjectState: (projectId) => workSyncCoordinator.getRealtimeProjectState(projectId),
+    readProjectState: (projectId) => workSyncCoordinator.getRealtimeCursor(projectId),
     writeProjectState: (projectId, update) => workSyncCoordinator.updateRealtimeProjectState(projectId, update),
     onInvalidate: async (projectId, { event_types: eventTypes = [] } = {}) => {
       if (eventTypes.some(type => type === 'consultation.changed' || type.startsWith('system.'))) {
@@ -265,7 +265,7 @@ app.whenReady().then(async () => {
       }
       const taskEvents = eventTypes.filter(type => type !== 'consultation.changed');
       if (!eventTypes.length || taskEvents.length) {
-        await workSyncCoordinator.invalidateProject(projectId, { event_types: taskEvents });
+        await workSyncCoordinator.invalidateProjectState(projectId, { event_types: taskEvents });
       }
     },
     // 桥3：客户反馈消息经硬关联门控注入同一线程；派发失败由适配器内部消化。
@@ -286,13 +286,15 @@ app.whenReady().then(async () => {
     workSync: workSyncCoordinator,
     automationCoordinator
   });
-  const workbenchAccountScope = async () => {
+  const workbenchAccountScope = async (view) => {
     const auth = await workshopService.getAuthStatus();
     if (!auth.authenticated) return '';
     const settings = await runManager.getTaskSourceSettings();
-    const projection = await workSyncCoordinator.getSnapshot();
-    if(settings.user_id && String(settings.user_id)!==String(projection.user?.id))return '';
-    return projection.user?.id ? `${settings.base_url}:${projection.user.id}` : '';
+    const captured = view?.state?.settings?.task_source;
+    if (captured && ["base_url", "user_id", "session_id", "auth_state"].some(key => captured[key] !== settings[key])) return "";
+    const userId = await workSyncCoordinator.querySnapshot(work => work.user?.id, {}, view);
+    if (!userId || (settings.user_id && String(settings.user_id) !== String(userId))) return "";
+    return `${settings.base_url}:${userId}`;
   };
   const softwareCapabilities=createSoftwareCapabilities({platform:()=>platformCoordinator,release:()=>releaseCoordinator,product:()=>productCoordinator,engineering:()=>sceneSkillManager,getAccountScope:workbenchAccountScope,
     confirm:async request=>(await dialog.showMessageBox(mainWindow,{type:'question',title:'Agent 请求调用软件能力',message:`${request.name} · 事情 #${request.task_id}`,detail:JSON.stringify(request.input,null,2),buttons:['取消','允许一次'],defaultId:0,cancelId:0})).response===1});
@@ -414,7 +416,7 @@ app.whenReady().then(async () => {
   workSyncCoordinator.onEvent((event) => {
     if (!mainWindow?.isDestroyed()) mainWindow.webContents.send("arckit:work-sync-event", event);
     if (event.type === "work.changed") {
-      automationCoordinator.handleTaskProjectionChanged(event).catch((error) => console.error("Automation local projection handling failed:", error));
+      automationCoordinator.handleTaskProjectionChanged({ ...event, includeSnapshot: false }).catch((error) => console.error("Automation local projection handling failed:", error));
     }
     scheduleRealtimeSubscriptions();
   });
@@ -625,7 +627,10 @@ function registerIpc() {
     const minimum=surface!=='legacy'?[390,640]:[1100,720];mainWindow.setMinimumSize(...minimum);
     const [width,height]=mainWindow.getSize();if(width<minimum[0]||height<minimum[1])mainWindow.setSize(Math.max(width,minimum[0]),Math.max(height,minimum[1]));
   });
-  handle('arckit:project-workbench-detail', (event,id) => { assertMainRenderer(event); return projectWorkbench.detail(String(id)); });
+  handle('arckit:project-workbench-detail', (event,id,options) => {
+    assertMainRenderer(event);
+    return projectWorkbench.detail(String(id), { chatControls: options?.view === 'chat-controls' });
+  });
   handle('arckit:project-workbench-command', (event,action,input) => { assertMainRenderer(event); return projectWorkbench.command(action,input); });
   handle('arckit:engineering-snapshot', event => { assertMainRenderer(event); return sceneSkillManager.snapshot(); });
   handle('arckit:engineering-update', (event, input) => { assertMainRenderer(event); return sceneSkillManager.update(input); });
@@ -792,7 +797,7 @@ function registerIpc() {
     const authentication = await workshopService.loginWithCode(input);
     chatFiles?.close();
     chatGit?.close();
-    await workSyncCoordinator.reconcile({ reason: "login" });
+    await workSyncCoordinator.reconcileStatus({ reason: "login" });
     productFeedbackService.refreshUnread().catch(() => {});
     return authentication;
   });
@@ -824,7 +829,7 @@ function registerIpc() {
   handle("arckit:run-activity-snapshot", async (_event, runId) => runManager.getRunActivitySnapshot(runId));
   handle("arckit:automation-select-execution", async (_event, executionId) => automationCoordinator.selectExecution(executionId));
   handle("arckit:automation-sync", async () => {
-    await workSyncCoordinator.reconcile({ dispatch: false, reason: "explicit-sync" });
+    await workSyncCoordinator.reconcileStatus({ dispatch: false, reason: "explicit-sync" });
     await reconcileRealtimeSubscriptions();
     await automationCoordinator.maybeStartNext();
     return automationCoordinator.getSnapshot();
@@ -1109,15 +1114,15 @@ function workAttachmentMimeType(fileName, kind) {
 function startAutomation() {
   if (automationStarted) return;
   automationStarted = true;
-  workSyncCoordinator.reconcile({ dispatch: false, reason: "startup" })
+  workSyncCoordinator.reconcileStatus({ dispatch: false, reason: "startup" })
     .then(async () => {
-      await automationCoordinator.handleTaskProjectionChanged({ type: "work.changed", reason: "startup", resumeRecoverable: true });
+      await automationCoordinator.handleTaskProjectionChanged({ type: "work.changed", reason: "startup", resumeRecoverable: true, includeSnapshot: false });
       await reconcileRealtimeSubscriptions();
       await automationCoordinator.maybeStartNext();
     })
     .catch((error) => console.error("Initial task sync failed:", error));
   syncTimer = setInterval(() => {
-    workSyncCoordinator.reconcile({ dispatch: true, reason: "periodic-reconciliation" })
+    workSyncCoordinator.reconcileStatus({ dispatch: true, reason: "periodic-reconciliation" })
       .then(() => reconcileRealtimeSubscriptions())
       .catch((error) => console.error("Periodic reconciliation failed:", error));
   }, 15 * 60_000);
@@ -1146,7 +1151,7 @@ async function reconcileRealtimeSubscriptions() {
 
 function handleSystemResume() {
   workshopRealtimeAdapter?.reconnectAll();
-  workSyncCoordinator?.reconcile({ dispatch: true, reason: "system-resume" })
+  workSyncCoordinator?.reconcileStatus({ dispatch: true, reason: "system-resume" })
     .then(() => reconcileRealtimeSubscriptions())
     .catch((error) => console.error("Resume reconciliation failed:", error));
 }

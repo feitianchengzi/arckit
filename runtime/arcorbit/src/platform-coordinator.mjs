@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { normalizeWorkset } from "./desktop/desktop-store.mjs";
 import { normalizeWorkInspectorWidth } from "./desktop/work-inspector-preference.mjs";
 import { taskAttachmentHasObjectKey } from "./work-task-attachment-content.mjs";
+import { traceStallOperation } from "./desktop/stall-operations.mjs";
 
 const SECTION_NAMES = new Set(["overview", "organizations", "members", "tasks", "feedback", "tags"]);
 const TASK_STATES = ["pending_review", "pending", "in_progress", "completed", "accepted", "cancelled", "blocked"];
@@ -12,6 +13,7 @@ export function createPlatformCoordinator({ runManager, platformSource, workSync
   if (!runManager || !platformSource || !workSync || !automationCoordinator) {
     throw new TypeError("Platform coordinator requires run manager, platform source, Work Sync, and automation coordinator.");
   }
+  const reconcileWork = options => workSync.reconcileStatus ? workSync.reconcileStatus(options) : workSync.reconcile(options);
   const feedbackV2Health = new Map();
 
   function feedbackV2Enabled(projectId) {
@@ -356,7 +358,7 @@ export function createPlatformCoordinator({ runManager, platformSource, workSync
       store.platform.active_workset_id = workset.id;
       return store;
     });
-    await workSync.reconcile({ dispatch: false, reason: "workset-created" });
+    await reconcileWork({ dispatch: false, reason: "workset-created" });
     return workset;
   }
 
@@ -375,7 +377,7 @@ export function createPlatformCoordinator({ runManager, platformSource, workSync
       store.platform.worksets[index] = updated;
       return store;
     });
-    await workSync.reconcile({ dispatch: false, reason: "workset-updated" });
+    await reconcileWork({ dispatch: false, reason: "workset-updated" });
     return updated;
   }
 
@@ -389,7 +391,7 @@ export function createPlatformCoordinator({ runManager, platformSource, workSync
       if (store.platform.active_workset_id === id) store.platform.active_workset_id = store.platform.worksets[0].id;
       return store;
     });
-    await workSync.reconcile({ dispatch: false, reason: "workset-deleted" });
+    await reconcileWork({ dispatch: false, reason: "workset-deleted" });
     return { id, deleted: true };
   }
 
@@ -400,7 +402,7 @@ export function createPlatformCoordinator({ runManager, platformSource, workSync
       store.platform.active_workset_id = id;
       return store;
     });
-    await workSync.reconcile({ dispatch: false, reason: "workset-activated" });
+    await reconcileWork({ dispatch: false, reason: "workset-activated" });
     return { id };
   }
 
@@ -1110,7 +1112,7 @@ function validateTaskParentChange(tasks, taskId, parentId) {
 
 async function capture(section, action, projectId = "") {
   try {
-    return { value: await action(), error: null };
+    return { value: await traceStallOperation(`platform:remote:${section}`, action), error: null };
   } catch (error) {
     return {
       value: null,

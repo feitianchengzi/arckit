@@ -5,6 +5,7 @@ import { TASK_STATES, TaskSourceError, normalizeTask } from "./task-source-adapt
 
 const INVALIDATION_DEBOUNCE_MS = 300;
 const scalarIdCollator = new Intl.Collator(undefined, { numeric: true });
+const taskIndexes = new WeakMap();
 
 export function createWorkSyncCoordinator({
   runManager,
@@ -59,13 +60,13 @@ export function createWorkSyncCoordinator({
       recoveryTimer = null;
       if (stopped || epoch !== sessionEpoch) return;
       // Realtime recovery may already have repaired these collections.
-      getSnapshot().then(current => {
+      queryStatus().then(current => {
         if (stopped || epoch !== sessionEpoch || generation !== recoveryGeneration) return;
         const remaining = current.errors.filter(e => e.code === "rate_limited");
         if (!remaining.length) return;
         const ids = projectIds.filter(id => remaining.some(e => String(e.project_id) === id));
         if (projectIds.length && !ids.length) return;
-        return reconcile({ reason: "rate-limit-recovery", projectIds: ids });
+        return reconcileStatus({ reason: "rate-limit-recovery", projectIds: ids });
       }).catch(() => {});
     }, delay);
     recoveryTimer?.unref?.();
@@ -79,8 +80,27 @@ export function createWorkSyncCoordinator({
     // Internal selectors run synchronously against one committed revision.
     // Copy only their result; neither the selector nor its result owns the source.
     const state = stateView?.state || await traceStallOperation("work-query:read", readState);
-    const selected = traceStallOperation("work-query:select", () => select(lazySnapshotFromStore(state, options)));
+    const selected = traceStallOperation("work-query:select", () => select(
+      lazySnapshotFromStore(state, options),
+      id => state?.platform?.task_sync?.projects?.[String(id)]
+    ));
     return traceStallOperation("work-query:clone", () => structuredClone(selected));
+  }
+
+  async function getTaskContext(taskId, stateView = null) {
+    const state = stateView?.state || await traceStallOperation("work-query:read", readState);
+    return traceStallOperation("work-query:task-context", () => {
+      const task = findLocalTask(state, taskId);
+      if (!task) return null;
+      const sync = state.platform.task_sync;
+      const project = sync.project_catalog?.length
+        ? sync.project_catalog.find(item => String(item.id) === String(task.project_id))
+        : sync.projects[String(task.project_id)]?.project;
+      if (sync.project_catalog?.length && !project) return null;
+      const children = (sync.projects[String(task.project_id)]?.tasks || [])
+        .filter(item => String(item.father_id) === String(taskId));
+      return structuredClone({ task, children, user: sync.user || null, project_catalog: project ? [project] : [] });
+    });
   }
 
   async function getProjectTasks(projectId, stateView = null) {
@@ -110,7 +130,12 @@ export function createWorkSyncCoordinator({
     return store;
   }
 
-  async function reconcile({ dispatch = true, reason = "reconcile", allProjects = false, projectIds = [] } = {}) {
+  async function reconcile(options) {
+    await reconcileStatus(options);
+    return getSnapshot();
+  }
+
+  async function reconcileStatus({ dispatch = true, reason = "reconcile", allProjects = false, projectIds = [] } = {}) {
     requestedReconcileGeneration += 1;
     pendingReconcileDispatch ||= dispatch;
     pendingAllProjects ||= allProjects;
@@ -118,7 +143,7 @@ export function createWorkSyncCoordinator({
     pendingReconcileReasons.add(reason);
     if (!reconcilePromise) {
       reconcilePromise = (async () => {
-        let snapshot = null;
+        let status;
         while (completedReconcileGeneration < requestedReconcileGeneration) {
           const targetGeneration = requestedReconcileGeneration;
           const nextDispatch = pendingReconcileDispatch;
@@ -129,15 +154,20 @@ export function createWorkSyncCoordinator({
           pendingProjectIds.clear();
           pendingReconcileDispatch = false;
           pendingReconcileReasons.clear();
-          snapshot = await reconcileOnce({ dispatch: nextDispatch, reason: nextReason, allProjects: nextAllProjects, additionalProjectIds: nextProjectIds });
+          await reconcileOnce({ dispatch: nextDispatch, reason: nextReason, allProjects: nextAllProjects, additionalProjectIds: nextProjectIds });
+          status = await queryStatus();
           completedReconcileGeneration = targetGeneration;
         }
-        return snapshot || getSnapshot();
+        return status;
       })().then(scheduleRecovery).finally(() => {
         reconcilePromise = null;
       });
     }
     return reconcilePromise;
+  }
+
+  function queryStatus() {
+    return querySnapshot(({ source_status, errors }) => ({ source_status, errors }));
   }
 
   async function reconcileOnce({ dispatch, reason, allProjects, additionalProjectIds }) {
@@ -148,7 +178,7 @@ export function createWorkSyncCoordinator({
       emit("work.syncing", { reason });
       try {
         const authentication = await taskSource.getAuthStatus();
-        if (epoch !== sessionEpoch) return getSnapshot();
+        if (epoch !== sessionEpoch) return;
         if (!authentication.authenticated) {
           directoryCache = null;
           await patchTaskSync((sync) => {
@@ -160,29 +190,29 @@ export function createWorkSyncCoordinator({
             }
           });
           emit("work.changed", { reason: "requires-login" });
-          return getSnapshot();
+          return;
         }
         // Explicit full reconciliation refreshes permissions/catalog immediately;
         // ordinary project sync reuses the short-lived directory independently.
         const identity = await taskSource.getDirectoryCacheKey?.();
-        if (epoch !== sessionEpoch) return getSnapshot();
+        if (epoch !== sessionEpoch) return;
         const clock = Date.parse(now());
         if (!identity || allProjects || !directoryCache || directoryCache.identity !== identity
           || directoryCache.expiresAt <= clock) {
           const [user, projects] = await Promise.all([
             taskSource.getCurrentUser(), taskSource.listProjects()
           ]);
-          if (epoch !== sessionEpoch) return getSnapshot();
+          if (epoch !== sessionEpoch) return;
           directoryCache = { user, projects, identity, expiresAt: clock + 60_000 };
         }
         const { user, projects } = directoryCache;
-        if (epoch !== sessionEpoch) return getSnapshot();
+        if (epoch !== sessionEpoch) return;
         const store = await readState();
         const accessibleProjectIds = new Set(projects.map((project) => String(project.id)));
         const projectIds = allProjects ? [...accessibleProjectIds]
           : [...new Set(additionalProjectIds.length ? additionalProjectIds : demandedProjectIds(store, projects))].filter((id) => accessibleProjectIds.has(id));
         const results = await mapWithConcurrency(projectIds, 4, async (projectId) => loadProject(projectId, projects));
-        if (epoch !== sessionEpoch) return getSnapshot();
+        if (epoch !== sessionEpoch) return;
         const accessibleIds = new Set(projects.map((project) => String(project.id)));
         const identityKey = stableIdentityKey(user, authentication);
         await patchTaskSync((sync) => {
@@ -238,43 +268,46 @@ export function createWorkSyncCoordinator({
             || sync.errors.some(error => error.section === "tasks");
         });
         emit("work.changed", { reason, projectIds, dispatch });
-        return getSnapshot();
       } catch (error) {
-        if (epoch !== sessionEpoch) return getSnapshot();
+        if (epoch !== sessionEpoch) return;
         await patchTaskSync((sync) => {
           sync.source_status = error?.code === "unauthenticated" ? "unauthenticated"
             : error?.code === "unconfigured" ? "unconfigured" : "error";
           sync.errors = [errorRecord(error)];
         });
         emit("work.error", { reason, message: String(error?.message || error) });
-        return getSnapshot();
       }
   }
 
-  async function refreshProject(projectId, { reason = "project-refresh", tasksOnly = false, tagsOnly = false } = {}) {
+  async function refreshProject(projectId, options) {
+    await refreshProjectState(projectId, options);
+    return getSnapshot();
+  }
+
+  async function refreshProjectState(projectId, { reason = "project-refresh", tasksOnly = false, tagsOnly = false } = {}) {
     const id = requiredId(projectId, "Project");
     if (projectRefreshes.has(id)) {
       const active = projectRefreshes.get(id);
       if ((!tasksOnly && active.tasksOnly) || (!tagsOnly && active.tagsOnly)) {
         const epoch = sessionEpoch;
         await active;
-        if (epoch !== sessionEpoch) return getSnapshot();
-        return refreshProject(id, { reason, tasksOnly, tagsOnly });
+        if (epoch !== sessionEpoch) return;
+        return refreshProjectState(id, { reason, tasksOnly, tagsOnly });
       }
       return active;
     }
     const promise = (async () => {
       const epoch = sessionEpoch;
       const store = await readState();
-      if (epoch !== sessionEpoch) return getSnapshot();
+      if (epoch !== sessionEpoch) return;
       const sync = store.platform.task_sync;
       const project = sync.project_catalog.find((item) => String(item.id) === id)
         || sync.projects[id]?.project;
-      if (!project) return reconcile({ reason });
+      if (!project) return reconcileStatus({ reason });
       let loaded;
       try {
         loaded = await loadProject(id, sync.project_catalog, tasksOnly, tagsOnly);
-        if (epoch !== sessionEpoch) return getSnapshot();
+        if (epoch !== sessionEpoch) return;
         await patchTaskSync((next, currentStore) => {
           if (!isCurrentLoad(loaded)) return;
           if (loaded.taskError) throw loaded.taskError;
@@ -294,13 +327,12 @@ export function createWorkSyncCoordinator({
           next.rehydration_required = demandedProjectIds(currentStore, next.project_catalog)
             .some((projectId) => next.projects[projectId]?.trusted !== true);
         });
-        emit("work.changed", { reason, projectIds: [id] });
+        emit("work.changed", { reason, projectIds: [id], projectScoped: true });
         // Realtime recovery may advance its cursor only after every requested
         // collection was refreshed. Keep committed tasks, but retry failed tags.
         if (loaded.tagError) throw loaded.tagError;
-        return getSnapshot();
       } catch (error) {
-        if (epoch !== sessionEpoch) return getSnapshot();
+        if (epoch !== sessionEpoch) return;
         await patchTaskSync((next) => {
           if (loaded && !isCurrentLoad(loaded)) return;
           const section = loaded?.tagError === error ? "tags"
@@ -331,12 +363,17 @@ export function createWorkSyncCoordinator({
   }
 
   async function invalidateProject(projectId, input = {}) {
+    await invalidateProjectState(projectId, input);
+    return getSnapshot();
+  }
+
+  async function invalidateProjectState(projectId, input = {}) {
     const id = requiredId(projectId, "Project");
     // Feedback messages are consumed by the realtime feedback dispatcher;
     // they do not invalidate the task or tag collections.
     const eventTypes = input.event_types || [];
     if (eventTypes.length && eventTypes.every(type => type === "feedback.message.created")) {
-      return getSnapshot();
+      return;
     }
     const taskEvents = eventTypes.length > 0 && eventTypes.every(type => ["task.created", "task.updated", "task.deleted", "feedback.message.created"].includes(type));
     const tagEvents = eventTypes.length > 0 && eventTypes.every(type => ["tag.created", "tag.updated", "tag.deleted", "feedback.message.created"].includes(type));
@@ -348,11 +385,11 @@ export function createWorkSyncCoordinator({
       current.promise = (async () => {
         await wait(INVALIDATION_DEBOUNCE_MS);
         invalidations.delete(id);
-        if (invalidationEpoch !== sessionEpoch) return getSnapshot();
+        if (invalidationEpoch !== sessionEpoch) return;
         const types = [...current.eventTypes];
         const tasksOnly = types.length > 0 && types.every(type => ["task.created", "task.updated", "task.deleted", "feedback.message.created"].includes(type));
         const tagsOnly = types.length > 0 && types.every(type => ["tag.created", "tag.updated", "tag.deleted", "feedback.message.created"].includes(type));
-        return refreshProject(id, { reason: input.reason || "realtime-invalidation", tasksOnly, tagsOnly });
+        return refreshProjectState(id, { reason: input.reason || "realtime-invalidation", tasksOnly, tagsOnly });
       })();
       invalidations.set(id, current);
     }
@@ -382,7 +419,7 @@ export function createWorkSyncCoordinator({
     }
     if (epoch !== sessionEpoch) return structuredClone(created);
     try {
-      await refreshProject(projectId, { reason: "task-created", tasksOnly: true });
+      await refreshProjectState(projectId, { reason: "task-created", tasksOnly: true });
     } catch {
       // The remote create already succeeded. Work keeps the response projection and
       // its degraded sync state instead of inviting a duplicate create retry.
@@ -541,7 +578,7 @@ export function createWorkSyncCoordinator({
     }
     if (epoch !== sessionEpoch) return unconfirmed("登录会话已变化");
     try {
-      await refreshProject(task.project_id, { reason: refreshReason, tasksOnly: true });
+      await refreshProjectState(task.project_id, { reason: refreshReason, tasksOnly: true });
     } catch (error) {
       // The remote mutation succeeded. refreshProject retains the sync error;
       // do not turn it into a mutation failure that invites another submission.
@@ -592,9 +629,9 @@ export function createWorkSyncCoordinator({
       return response;
     }
     if (epoch !== sessionEpoch) return response;
-    emit("work.changed", { reason: "task-deleted-response", projectIds: [String(task.project_id)], taskId: String(task.id) });
+    emit("work.changed", { reason: "task-deleted-response", projectIds: [String(task.project_id)], taskId: String(task.id), projectScoped: true });
     try {
-      await refreshProject(task.project_id, { reason: "task-deleted", tasksOnly: true });
+      await refreshProjectState(task.project_id, { reason: "task-deleted", tasksOnly: true });
     } catch {
       // Deletion is already acknowledged; refreshProject retains the sync error.
     }
@@ -620,6 +657,10 @@ export function createWorkSyncCoordinator({
   async function getRealtimeProjectState(projectId) {
     const store = await readState();
     return structuredClone(store.platform.task_sync.projects[String(projectId)] || {});
+  }
+
+  function getRealtimeCursor(projectId) {
+    return querySnapshot((_snapshot, readProject) => ({ cursor: readProject(projectId)?.cursor }));
   }
 
   async function updateRealtimeProjectState(projectId, update) {
@@ -670,7 +711,8 @@ export function createWorkSyncCoordinator({
       do {
         const generation = { ...(projectGenerations.get(String(projectId)) || { tasks: 0, tags: 0 }) };
         const sequence = ++loadSequence;
-        result = { ...await loadProjectOnce(projectId, projects, tasksOnly, tagsOnly), epoch, generation, sequence, tasksOnly, tagsOnly };
+        const loaded = await traceStallOperation("work-sync:remote-project", () => loadProjectOnce(projectId, projects, tasksOnly, tagsOnly));
+        result = { ...loaded, epoch, generation, sequence, tasksOnly, tagsOnly };
         // An event or write that arrived after the request started requires a
         // subsequent read. All overlapping callers remain on this one queue.
       } while (epoch === sessionEpoch && !isCurrentLoad(result));
@@ -752,7 +794,7 @@ export function createWorkSyncCoordinator({
       project.updated_at = project.synced_at;
     });
     if (epoch !== sessionEpoch) return;
-    emit("work.changed", { reason, projectIds: [String(task.project_id)], taskId: String(task.id) });
+    emit("work.changed", { reason, projectIds: [String(task.project_id)], taskId: String(task.id), projectScoped: true });
   }
 
   async function recordPostWriteFailure(projectId, error, epoch) {
@@ -803,10 +845,14 @@ export function createWorkSyncCoordinator({
     getSnapshot,
     querySnapshot,
     getProjectTasks,
+    getTaskContext,
     attachLocalProjection,
     reconcile,
+    reconcileStatus,
     refreshProject,
+    refreshProjectState,
     invalidateProject,
+    invalidateProjectState,
     updateTaskState,
     createTask,
     replaceTaskProject,
@@ -817,6 +863,7 @@ export function createWorkSyncCoordinator({
     clearSession,
     stop() { stopped = true; cancelRecovery(); },
     getRealtimeProjectState,
+    getRealtimeCursor,
     updateRealtimeProjectState,
     realtimeProjectIds
   };
@@ -916,10 +963,26 @@ function commitProject(sync, project, tasks, tags, { trusted, timestamp }) {
 
 function findLocalTask(store, taskId, { trustedOnly = false } = {}) {
   const id = String(taskId);
-  return Object.values(store?.platform?.task_sync?.projects || {})
-    .filter((project) => !trustedOnly || project.trusted)
-    .flatMap((project) => project.tasks || [])
-    .find((task) => String(task.id) === id) || null;
+  for (const project of Object.values(store?.platform?.task_sync?.projects || {})) {
+    if (trustedOnly && !project.trusted) continue;
+    const tasks = project.tasks || [];
+    const task = Object.isFrozen(tasks) ? indexedTask(tasks, id) : tasks.find(item => String(item.id) === id);
+    if (task) return task;
+  }
+  return null;
+}
+
+function indexedTask(tasks, id) {
+  let index = taskIndexes.get(tasks);
+  if (!index) {
+    index = new Map();
+    for (const task of tasks) {
+      const key = String(task.id);
+      if (!index.has(key)) index.set(key, task);
+    }
+    taskIndexes.set(tasks, index);
+  }
+  return index.get(id);
 }
 
 function clearTaskSyncIdentity(sync, status) {

@@ -210,6 +210,21 @@ test('task detail reads summaries and hydrates only its latest activity',async t
  assert.equal(fullReads,0);assert.deepEqual(hydrated,['latest']);assert.deepEqual(detail.runs.map(r=>r.id),['latest','older']);
 });
 
+test('Chat controls keep the task and Auto state available without fetching attachments or conversation history', async t => {
+  const f = await fixture(t);
+  let historyReads = 0;
+  f.options.runManager.listRunSummaries = async () => { historyReads++; return []; };
+  const controls = await f.c.detail('1', { chatControls: true });
+  assert.equal(controls.task.state, 'pending_review');
+  assert.equal(historyReads, 0);
+  assert.ok(!f.calls.some(call => call.action === 'task.attachments.list'));
+  const detail = await f.c.detail('1');
+  assert.deepEqual(controls.auto_control, detail.auto_control);
+  assert.equal(controls.scene.revision, detail.scene.revision);
+  assert.equal(historyReads, 1);
+  assert.ok(f.calls.some(call => call.action === 'task.attachments.list'));
+});
+
 // Drive a real Chat turn while all Auto side effects remain isolated mocks.
 async function autoRequestFixture(t,{state='pending_review',operation='start',message='请启动 Auto',history=[]}={}) {
  let release,started,closed=false;

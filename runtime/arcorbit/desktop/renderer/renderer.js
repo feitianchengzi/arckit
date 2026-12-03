@@ -257,6 +257,8 @@ const codexSettingsForm = createCodexSettingsForm({
   onSaved: (settings, patch) => { state.settings = normalizeSettings(patch ? { ...state.settings, codex: { ...state.settings.codex, ...Object.fromEntries(Object.keys(patch.codex).map(key => [key, settings.codex[key]])) } } : settings); }
 });
 let refreshQueued = false;
+let refreshRunning = false;
+let refreshPending = false;
 let automationRefreshQueued = false;
 let chatRefreshTimer = null;
 let chatRefreshPromise = null;
@@ -569,7 +571,14 @@ async function boot() {
       const actor = event?.actor?.username ? `${event.actor.username} ` : "";
       showToast(`${actor}在${label}有新消息`);
     }
-    if (state.page === "chat") { void chatNativeSurface?.refresh(false); chatWorkSurface?.refresh(); }
+    if (state.page === "chat") {
+      const projectId = String(selectedChatSession()?.remote_project_id || "");
+      if (!projectId || !event?.projectScoped || !event.projectIds?.length
+        || event.projectIds.some(id => String(id) === projectId)) {
+        void chatNativeSurface?.refreshAfterWorkChange();
+        chatWorkSurface?.refresh();
+      }
+    }
     scheduleRefresh();
   });
   api.onChatEvent((event) => {
@@ -1639,12 +1648,26 @@ function mergeWorkPlatformSnapshot(current, incoming) {
 }
 
 function scheduleRefresh(delay = 80) {
-  if (refreshQueued) return;
+  if (refreshQueued) {
+    if (refreshRunning) refreshPending = true;
+    return;
+  }
   refreshQueued = true;
   window.setTimeout(async () => {
-    refreshQueued = false;
-    const refresh = state.page === "work" ? refreshWorkQuery({ quiet: true }) : refreshSnapshot({ quiet: true, afterMutation: state.page === "chat" });
-    await refresh.catch((error) => showToast(error.message));
+    refreshRunning = true;
+    try {
+      if (state.page === "work") await refreshWorkQuery({ quiet: true });
+      else await refreshSnapshot({ quiet: true, afterMutation: state.page === "chat" });
+    } catch (error) {
+      showToast(error.message);
+    } finally {
+      refreshRunning = false;
+      refreshQueued = false;
+      if (refreshPending) {
+        refreshPending = false;
+        scheduleRefresh(0);
+      }
+    }
   }, delay);
 }
 

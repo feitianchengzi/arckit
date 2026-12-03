@@ -51,6 +51,20 @@ test('native rendering is read-only and identical in-flight catalog requests are
  assert.match(h.document.querySelector('.chat-native-identity').textContent,/latest/);
  for(let i=0;i<10;i++)h.surface.render();assert.equal(h.calls.length,count);
 });
+test('catalog invalidations arriving during a read share one trailing request', async () => {
+ const h = setup();
+ await h.startLoad();
+ const trailing = h.surface.refreshAfterWorkChange();
+ assert.equal(h.surface.refreshAfterWorkChange(), trailing);
+ assert.equal(h.calls.length, 1);
+ h.calls[0].resolve(h.result('before change'));
+ await tick();
+ assert.equal(h.calls.length, 2);
+ assert.equal(h.calls[1].query.refresh, false);
+ h.calls[1].resolve(h.result('after change'));
+ await trailing;
+ assert.match(h.document.querySelector('.chat-native-identity').textContent, /after change/);
+});
 test('task identity stays in the detail host while organize remains a Composer capability',async()=>{
  const h=setup();await h.startLoad();
  assert.equal(h.document.querySelector('.chat-native-tabs,.chat-native-task-list,.chat-task-filter-dialog'),null);

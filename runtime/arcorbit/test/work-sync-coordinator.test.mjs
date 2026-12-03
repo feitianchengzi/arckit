@@ -1156,9 +1156,12 @@ for (const operation of ['create', 'update']) {
     const sync = createWorkSyncCoordinator({ runManager: state.runManager, taskSource: authenticatedTaskSource([{ id: '1' }], platform), platformSource: platform });
     await sync.refreshProject('1');
     const read = state.runManager.readDesktopStore;
-    let readsAfterRefresh = 0, armed = false;
+    let armed = false;
     state.runManager.readDesktopStore = async () => {
-      if (armed && ++readsAfterRefresh === 2) throw new Error('final read unavailable');
+      if (armed) {
+        armed = false;
+        throw new Error('final read unavailable');
+      }
       return read();
     };
     const events = [];
@@ -1278,4 +1281,44 @@ test("project queries avoid unrelated records, isolate results and observe subse
   assert.deepEqual(await coordinator.getProjectTasks('missing'), []);
   store.platform.task_sync = {};
   assert.deepEqual(await coordinator.getProjectTasks('1'), []);
+});
+
+test("scoped Workbench and Chat reads avoid copying unrelated tasks and honor the captured catalog", async () => {
+  const otherTask = { id: "other", project_id: "2", get content() { throw new Error("unrelated task copied"); } };
+  const syncState = {
+    user: { id: "user" },
+    project_catalog: [{ id: "1", current_user_id: "17" }, { id: "2" }],
+    projects: {
+      "1": { tasks: Object.freeze([
+        Object.freeze({ id: "target", project_id: "1", content: "example" }),
+        Object.freeze({ id: "child", project_id: "1", father_id: "target" })
+      ]) },
+      "2": { tasks: [otherTask], cursor: 41 }
+    }
+  };
+  let view = { state: { platform: { task_sync: syncState } } };
+  const coordinator = createWorkSyncCoordinator({
+    runManager: { captureDesktopStateView: async () => view },
+    taskSource: {},
+    platformSource: {}
+  });
+  assert.deepEqual(await coordinator.getRealtimeCursor("2"), { cursor: 41 });
+  assert.deepEqual(await coordinator.querySnapshot((_snapshot, readProject) => readProject("1").tasks.map(task => task.id)),
+    ["target", "child"]);
+  const context = await coordinator.getTaskContext("target");
+  assert.equal(context.project_catalog[0].current_user_id, "17");
+  assert.equal(context.children[0].id, "child");
+  context.task.content = "caller mutation";
+  assert.equal((await coordinator.getTaskContext("target")).task.content, "example");
+  view = { state: { platform: { task_sync: { ...syncState, project_catalog: [{ id: "2" }] } } } };
+  assert.equal(await coordinator.getTaskContext("target"), null);
+});
+
+test("feedback-only invalidation with a commit-only caller leaves the task view unread", async () => {
+  const coordinator = createWorkSyncCoordinator({
+    runManager: { captureDesktopStateView() { throw new Error("task view read"); } },
+    taskSource: {},
+    platformSource: {}
+  });
+  await coordinator.invalidateProjectState("1", { event_types: ["feedback.message.created"] });
 });

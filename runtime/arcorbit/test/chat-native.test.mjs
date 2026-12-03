@@ -11,7 +11,7 @@ import {createProjectWorkbench} from '../src/workbench/coordinator.mjs';
 import {acquireTaskTurn} from '../src/workbench/task-turn-lock.mjs';
 import {listWorkspaceFiles} from '../src/release/workspace-files.mjs';
 async function fixture(t,{autoAssociate=false,accountId=7,consultationPlatform,confirm=async()=>true}={}){
- const root=await mkdtemp(join(tmpdir(),'chat-native-'));t.after(()=>rm(root,{recursive:true,force:true}));await writeFile(join(root,'README.md'),'file context');
+ const root=await mkdtemp(join(tmpdir(),'chat-native-'));await writeFile(join(root,'README.md'),'file context');
  const db=createDesktopStore({dataDir:root,runsDir:join(root,'runs'),storePath:join(root,'store.json')});
  await db.updateStore(s=>{s.projects.push({id:'local',name:'Project',path:root});s.automation.project_bindings={p:'local'};return s});
  const bindings=new Map(),calls=[];let account='account:'+accountId,counter=0,operation=async()=>{},result,turnError,latestOptions;
@@ -31,7 +31,7 @@ async function fixture(t,{autoAssociate=false,accountId=7,consultationPlatform,c
   consultations=createChatConsultations({platform:consultationPlatform,runManager,getAccountScope:async()=>account,confirm});
  }
  native=createChatNative({autoAssociate,consultations,runManager,workSync,workbench,automation,chat,getAccountScope:async()=>account,resolveSceneSkills:scene});
- t.after(async()=>{await chat.close();await native.close();await workbench.close()});
+ t.after(async()=>{await chat.close();await native.close();await workbench.close();await rm(root,{recursive:true,force:true})});
  async function send(session_id,fn,extra={}){operation=fn;result=turnError=undefined;const snapshot=await chat.send({session_id,project_id:'local',text:'request',client_request_id:'request-'+(++counter),...extra});const id=snapshot.selected_session_id;for(let i=0;i<100;i++){await new Promise(r=>setTimeout(r,10));const s=(await chat.getSnapshot({session_id:id})).sessions.find(s=>s.id===id);if(!['starting','running'].includes(s?.status))return {id,result,error:turnError,snapshot:await chat.getSnapshot({session_id:id})}}throw Error('turn timeout')}
  const call=(options,args)=>options.dynamicToolProvider({tool:'arcorbit_todo',arguments:args});
  return {chat,native,workbench,consultations,runManager,db,work,runtime,automation,bindings,calls,send,call,setAccount:v=>account=v,getOptions:()=>latestOptions};
@@ -134,6 +134,18 @@ test('Work opening is idempotent and preserves the task thread for versioned Age
  assert.equal(f.work.tasks[0].content,'Updated from Work-bound Chat');
  assert.equal((await f.native.openTask({project_id:'local',task_id:'1'})).session_id,id);
  await assert.rejects(f.native.openTask({project_id:'local',task_id:'foreign'}),/项目/);
+});
+
+test('opening a task writes only Chat metadata when the store supports it', async t => {
+ const f = await fixture(t);
+ f.runManager.updateDesktopStoreWithMessages = async () => { throw new Error('unexpected transcript write'); };
+ f.runManager.updateDesktopChatMetadata = f.db.updateChatMetadata;
+ const first = await f.native.openTask({ project_id: 'local', task_id: '1' });
+ const second = await f.native.openTask({ project_id: 'local', task_id: '1' });
+ assert.equal(first.session_id, second.session_id);
+ const session = (await f.runManager.listSessions('local')).find(item => item.id === first.session_id);
+ assert.equal(session.workbench_account_scope, 'account:7');
+ assert.equal(session.chat_hidden, false);
 });
 
 test('first Chat turn creates exactly one main todo, preserves its thread, and never grants Auto',async t=>{

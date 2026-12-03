@@ -43,6 +43,46 @@ test('production sync subscription handles health without scheduling data reads'
   listener({ type: 'work.changed' }); listener({ type: 'work.error' }); assert.equal(reads, 2);
 });
 
+test('project-scoped changes refresh Chat only for the selected session or a global change', async () => {
+  const source = await readFile(new URL('../desktop/renderer/renderer.js', import.meta.url), 'utf8');
+  const subscription = source.slice(source.indexOf('  api.onWorkSyncEvent('), source.indexOf('  api.onChatEvent('));
+  let notify, catalog = 0, detail = 0;
+  const context = { api: { onWorkSyncEvent(fn) { notify = fn; } }, state: { page: 'chat', snapshot: {} },
+    applyWorkSyncHealth, selectedChatSession: () => ({ remote_project_id: '1' }), scheduleRefresh() {},
+    chatNativeSurface: { refreshAfterWorkChange() { catalog++; } }, chatWorkSurface: { refresh() { detail++; } } };
+  vm.runInNewContext(subscription, context);
+  notify({ type: 'work.changed', projectScoped: true, projectIds: ['2'] });
+  assert.deepEqual([catalog, detail], [0, 0]);
+  notify({ type: 'work.changed', projectScoped: true, projectIds: ['1'] });
+  notify({ type: 'work.changed', projectIds: ['2'] });
+  assert.deepEqual([catalog, detail], [2, 2]);
+});
+
+test('scheduled snapshot refreshes keep a single trailing read during an event burst', async () => {
+  const source = await readFile(new URL('../desktop/renderer/renderer.js', import.meta.url), 'utf8');
+  const schedule = source.slice(source.indexOf('function scheduleRefresh('), source.indexOf('function scheduleAutomationRefresh('));
+  const timers = [];
+  let finishRead, reads = 0;
+  const context = { window: { setTimeout(callback) { timers.push(callback); } }, state: { page: 'chat' },
+    refreshQueued: false, refreshRunning: false, refreshPending: false,
+    refreshSnapshot() { reads++; return new Promise(resolve => { finishRead = resolve; }); } };
+  vm.runInNewContext(schedule, context);
+  context.scheduleRefresh();
+  context.scheduleRefresh();
+  assert.equal(timers.length, 1);
+  const first = timers.shift()();
+  for (let index = 0; index < 20; index++) context.scheduleRefresh();
+  assert.equal(timers.length, 0);
+  finishRead();
+  await first;
+  assert.equal(timers.length, 1);
+  const trailing = timers.shift()();
+  finishRead();
+  await trailing;
+  assert.equal(reads, 2);
+  assert.equal(timers.length, 0);
+});
+
 test('a delayed work query cannot replace health received while awaiting its response', async () => {
   const source = await readFile(new URL('../desktop/renderer/renderer.js', import.meta.url), 'utf8');
   const query = source.slice(source.indexOf('async function refreshWorkQuery('), source.indexOf('\nfunction mergeWorkPlatformSnapshot('));

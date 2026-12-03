@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 import { createDesktopStore } from "../src/desktop/desktop-store.mjs";
 import { createRunActivityPatch } from "../src/projection/run-activity-patch.mjs";
 import { applyRunActivityPatch } from "../desktop/renderer/run-activity-sync.mjs";
+import { createWorkSyncCoordinator } from "../src/work-sync-coordinator.mjs";
 
 const HISTORY_BYTES = 50 * 1024 * 1024;
 const STREAM_DURATION_SECONDS = 30 * 60;
@@ -86,6 +87,7 @@ export async function runStateKernelBenchmark() {
 
     globalThis.gc?.();
     const streaming = await benchmarkStreamingProjection();
+    const workbench_reads = await benchmarkWorkbenchReads();
     return {
       schema_version: "arcorbit-state-kernel-benchmark/v1",
       generated_at: new Date().toISOString(),
@@ -100,7 +102,8 @@ export async function runStateKernelBenchmark() {
         warm_capture_p99_us: percentile(captureDurations, 99),
         control_snapshot_bytes: (await stat(storePath)).size
       },
-      streaming
+      streaming,
+      workbench_reads
     };
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -177,6 +180,59 @@ async function benchmarkStreamingProjection() {
     heap_delta_bytes: heapAfter - heapBefore,
     final_revisions: runs.map((run) => run.activity.projection_revision)
   };
+}
+
+export async function benchmarkWorkbenchReads() {
+  const results = [];
+  for (const tasksPerProject of [40, 160]) {
+    const project_catalog = Array.from({ length: 13 }, (_, index) => ({ id: String(index + 1) }));
+    const projects = Object.fromEntries(project_catalog.map(project => {
+      const tasks = Array.from({ length: tasksPerProject }, (_, index) => {
+        const id = `${project.id}-${index}`;
+        const content = `${id} ${'example task content '.repeat(21)}`;
+        const raw = Object.freeze({ id, content, attachments: Object.freeze([{ name: 'fixture.md', size: 928 }]) });
+        return Object.freeze({ id, content, project_id: project.id, raw });
+      });
+      return [project.id, { project, tasks: Object.freeze(tasks), tags: [] }];
+    }));
+    const state = { platform: { task_sync: { user: { id: 'fixture' }, projects, project_catalog } } };
+    const sync = createWorkSyncCoordinator({
+      runManager: { captureDesktopStateView: async () => ({ state, revision: 1 }) },
+      taskSource: {}, platformSource: {}
+    });
+    const snapshot = () => sync.getSnapshot();
+    const scoped = [
+      () => sync.querySnapshot(work => work.user.id),
+      () => sync.getTaskContext('9-0'),
+      () => sync.getProjectTasks('9'),
+      () => sync.querySnapshot(work => work.errors)
+    ];
+    const full = [
+      async () => (await snapshot()).user.id,
+      async () => (await snapshot()).tasks.find(task => task.id === '9-0'),
+      async () => (await snapshot()).tasks.filter(task => task.project_id === '9'),
+      async () => (await snapshot()).errors
+    ];
+    results.push({
+      tasks: tasksPerProject * project_catalog.length,
+      requests_per_burst: 60,
+      full_snapshot: await measureReadBursts(full),
+      scoped: await measureReadBursts(scoped)
+    });
+  }
+  return results;
+}
+
+async function measureReadBursts(queries) {
+  await Promise.all(queries.map(query => query()));
+  const durations = [];
+  for (let index = 0; index < 10; index++) {
+    const start = performance.now();
+    const nextTurn = new Promise(resolve => setImmediate(() => resolve(performance.now() - start)));
+    await Promise.all(Array.from({ length: 15 }, () => queries.map(query => query())).flat());
+    durations.push(await nextTurn);
+  }
+  return { next_event_loop_turn_p95_ms: percentile(durations, 95) };
 }
 
 function percentile(values, target) {

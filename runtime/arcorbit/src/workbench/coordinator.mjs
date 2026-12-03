@@ -9,6 +9,7 @@ import { resolve, relative, basename, isAbsolute } from 'node:path';
 import { EventEmitter } from 'node:events';
 import { createChatCoordinator } from '../chat-coordinator.mjs';
 import { taskDisplayTitle } from '../task-display-title.mjs';
+import { traceStallOperation } from '../desktop/stall-operations.mjs';
 import { normalizeTaskAttachmentUrl } from '../work-task-attachment-content.mjs';
 import { createSceneStore, emptyScene, goalVersion } from './scene-store.mjs';
 import { acquireTaskTurn, taskTurnOwner } from './task-turn-lock.mjs';
@@ -58,14 +59,14 @@ export function createProjectWorkbench({ dataDir, runManager, workSync, platform
     onTurnSettled: settleChat
   });
   chat.onEvent(event => emitter.emit('event', { ...event, type: `workbench.${event.type}` }));
-  async function authority() {
-    const scope = await getAccountScope();
+  async function authority(view) {
+    const scope = await getAccountScope(view);
     if (!scope) throw new Error('请先登录 Workshop。');
     return scope;
   }
   async function snapshot() {
-    const scope = await authority();
     const view = runManager.captureDesktopStateView ? await runManager.captureDesktopStateView() : null;
+    const scope = await authority(view);
     const [work, runtime, store, local, db] = await Promise.all([workSync.getSnapshot({}, view), automation.getSnapshot({}, view), view?.state || runManager.readDesktopStore(), view && runManager.listProjectsFromStateView ? runManager.listProjectsFromStateView(view) : runManager.listProjects(), scenes.read(scope)]);
     const projects = (work.project_catalog?.length ? work.project_catalog : work.projects || []).map(project => ({ id:String(project.id), name:project.name, current_user_id:String(project.current_user_id || ''),
       local_project_id:store.automation.project_bindings?.[project.id] || '', participating:Boolean(store.automation.project_participation?.[project.id]), members:project.raw?.members || project.members || [],
@@ -77,52 +78,81 @@ export function createProjectWorkbench({ dataDir, runManager, workSync, platform
       source_status:work.source_status, synced_at:work.synced_at, realtime:work.realtime, errors:work.errors, settings:await runManager.getSettings() };
   }
   async function taskContext(taskId) {
-    const scope = await authority();
     const view = runManager.captureDesktopStateView ? await runManager.captureDesktopStateView() : null;
-    const [work, store, db] = await Promise.all([workSync.getSnapshot({}, view),view?.state || runManager.readDesktopStore(),scenes.read(scope)]);
-    const task = work.tasks.find(t=>String(t.id)===String(taskId));
+    const scope = await authority(view);
+    const [work, store, db] = await Promise.all([
+      workSync.getTaskContext ? workSync.getTaskContext(taskId, view) : workSync.getSnapshot({}, view),
+      view?.state || runManager.readDesktopStore(),
+      scenes.read(scope)
+    ]);
+    const task = work?.task || work?.tasks?.find(t=>String(t.id)===String(taskId));
     if (!task) throw new Error('事情不存在或当前账号无权访问，请同步后重试。');
     const localId = store.automation.project_bindings?.[task.project_id] || '';
     const local = store.projects.find(p=>p.id===localId);
-    return {scope,task,work,store,local,scene:db.scenes[task.id] || emptyScene(task.id)};
+    return {scope,task,work,store,view,local,scene:db.scenes[task.id] || emptyScene(task.id)};
   }
-  async function detail(taskId) {
+  async function detail(taskId, { chatControls = false } = {}) {
     const ctx = await taskContext(taskId);
     const {task, scene, local, store} = ctx;
-    const runtime = await automation.getSnapshot({});
-    const executions = list(runtime.active_executions).filter(e=>String(e.task_id)===String(task.id));
-    const history = list(runtime.execution_history).filter(e=>String(e.task_id || e.source_task_id)===String(task.id));
+    const byTask = item => String(item.task_id) === String(task.id);
+    const selectRuntime = runtime => ({
+      executions: list(runtime.active_executions).filter(byTask),
+      history: list(runtime.execution_history).filter(e=>String(e.task_id || e.source_task_id)===String(task.id)),
+      recovery: list(runtime.recovery_items).filter(byTask),
+      attention: list(runtime.attention_items).filter(byTask),
+      queued: list(runtime.queue).some(item=>String(item.id)===String(task.id)&&item.eligible!==false)
+    });
+    const filter = { include_tasks: false };
+    const runtime = await traceStallOperation('workbench:automation', async () => automation.querySnapshot
+      ? automation.querySnapshot(selectRuntime, filter, ctx.view)
+      : selectRuntime(await automation.getSnapshot(filter, ctx.view)));
+    const { executions, history, recovery, attention } = runtime;
     const sessions = local ? await runManager.listSessions(local.id) : [];
     const boundSession = sessions.find(s=>s.id===scene.session_id) || sessions.find(s=>s.kind==='automation-task' && String(s.task_id)===String(task.id));
     const otherAccount=boundSession?.workbench_account_scope && boundSession.workbench_account_scope!==ctx.scope;
     const session=otherAccount?null:boundSession;
-    const discussion = session ? await chat.getSnapshot({session_id:session.id}) : {messages:[],sessions:[]};
-    const runs = local && !otherAccount ? (await (runManager.listRunSummaries || runManager.listRuns).call(runManager,{projectId:local.id})).filter(r=>String(r.task_id)===String(task.id)) : [];
+    const discussion = session && !chatControls ? await chat.getSnapshot({session_id:session.id}) : {messages:[],sessions:[]};
+    const decisionRecords=await decisions.list(ctx.scope,task.project_id,task.id);
+    const needsDecisionActivity = decisionRecords.some(record => record.feedback.some(item => item.status !== 'handled'));
+    const runs = local && !otherAccount && (!chatControls || needsDecisionActivity)
+      ? (await (runManager.listRunSummaries || runManager.listRuns).call(runManager,{projectId:local.id})).filter(r=>String(r.task_id)===String(task.id)) : [];
     const latestRun = runs[0] || null;
     // Hydrate only the selected task's latest activity, never all historical transcripts.
     const activity = latestRun ? (await runManager.getRunActivitySnapshot(latestRun.id))?.run?.activity : null;
     let attachments = [], attachmentError = '';
-    try { attachments = await platform.executeAction('task.attachments.list',{task_id:task.id}); }
+    try {
+      if (!chatControls) attachments = await traceStallOperation('workbench:attachments', () => platform.executeAction('task.attachments.list',{task_id:task.id}));
+    }
     catch(error) { attachmentError=error.message; }
     await recoverAutoRequest(ctx);
     const effectiveScene = structuredClone(ctx.scene);
     if (effectiveScene.goal_version && effectiveScene.goal_version !== goalVersion(task.content)) effectiveScene.criteria = effectiveScene.criteria.map(c=>({...c,checked:false}));
     const results = activity?.agent_loop_result || null;
-    const queued=Boolean(store.automation.enabled || store.automation.requested_tasks?.[task.id]) && list(runtime.queue).some(item=>String(item.id)===String(task.id)&&item.eligible!==false);
-    const control=autoControl({task,executions,history,recovery:list(runtime.recovery_items).filter(r=>String(r.task_id)===String(task.id)),queued,request:effectiveScene.auto_request,discussion:Boolean(local&&taskTurnOwner(local.id,task.id)),local:Boolean(local),assigned:assignedToCurrentUser(ctx),workspaceId:local?.id,unavailable:otherAccount?'本机主会话属于另一个账号。':'',brief:briefReadiness(session,task.content)});
-    const decisionRecords=await decisions.list(ctx.scope,task.project_id,task.id);
+    const queued=Boolean(store.automation.enabled || store.automation.requested_tasks?.[task.id]) && runtime.queued;
+    const control=autoControl({task,executions,history,recovery,queued,request:effectiveScene.auto_request,discussion:Boolean(local&&taskTurnOwner(local.id,task.id)),local:Boolean(local),assigned:assignedToCurrentUser(ctx),workspaceId:local?.id,unavailable:otherAccount?'本机主会话属于另一个账号。':'',brief:briefReadiness(session,task.content)});
     const activeBinding=activity?.auto_binding;
     const decisionProjection=decisionRecords.map(record=>({...record,feedback_delivery:record.feedback.some(f=>f.status!=='handled') ? (latestRun && runManager.isRunActive?.(latestRun.id) && ['execution_id','goal_version'].every(k=>record.binding[k]===activeBinding?.[k]) && record.binding.capability_id===activeBinding?.id && record.binding.capability_fingerprint===activeBinding?.fingerprint && record.binding.thread_id===activity?.thread_id ? 'pending' : 'recovery') : 'idle'}));
+    if (chatControls) return {
+      task: { id: task.id, state: task.state },
+      decisions: decisionProjection,
+      auto_control: control,
+      scene: {
+        revision: effectiveScene.revision,
+        auto_request: effectiveScene.auto_request,
+        pause_requested: effectiveScene.pause_requested,
+        content_history: effectiveScene.content_history
+      }
+    };
     return { task, decisions:decisionProjection, auto_control:control, scene:effectiveScene, local_project:local ? {id:local.id,name:local.name} : null,
       session:discussion.sessions.find(s=>s.id===session?.id) || null, thread_bound:Boolean(session?.thread_id || latestRun?.thread_id),
       messages:discussion.messages, runs:runs.map(r=>({id:r.id,status:r.status,started_at:r.started_at,finished_at:r.finished_at,run_summary:r.run_summary})),
       brief:briefReadiness(session,task.content), brief_snapshot:scene.brief_snapshot||null, activity, result:results, executions, history, queued, attachments:list(attachments), attachment_error:attachmentError,
       feedback:list(store.automation.acceptance_feedback_items).filter(i=>String(i.source_task_id)===String(task.id)),
-      recovery:list(runtime.recovery_items).filter(i=>String(i.task_id)===String(task.id)),
-      attention:list(runtime.attention_items).filter(i=>String(i.task_id)===String(task.id)),
+      recovery,
+      attention,
       conversation_unavailable:otherAccount?'本机主会话属于另一个账号，需要原账号移交。':'',
       current_turn_owner:local ? taskTurnOwner(local.id,task.id) : '',
-      children:ctx.work.tasks.filter(t=>String(t.father_id)===String(task.id)),
+      children:ctx.work.children || ctx.work.tasks.filter(t=>String(t.father_id)===String(task.id)),
       user:ctx.work.user, members:(ctx.work.project_catalog || []).find(p=>String(p.id)===String(task.project_id))?.raw?.members || [] };
   }
   async function recoverAutoRequest(ctx) {
@@ -273,7 +303,9 @@ export function createProjectWorkbench({ dataDir, runManager, workSync, platform
   async function create(input) {
     const scope=await authority(), requestId=text(input.request_id,200);
     if(!requestId || !text(input.content)) throw new Error('请填写事情内容。');
-    const work=await workSync.getSnapshot();
+    const work=workSync.querySnapshot
+      ? await workSync.querySnapshot(work => ({project_catalog:work.project_catalog || work.projects}))
+      : await workSync.getSnapshot();
     if(!(work.project_catalog || work.projects).some(p=>String(p.id)===String(input.project_id))) throw new Error('请选择可访问的项目。');
     const executorId=input.executor_id || projectExecutorId(work,input.project_id);
     if(!Number.isSafeInteger(Number(executorId)) || Number(executorId)<=0) throw new Error('执行人 ID 无效，请刷新项目后重试。');
@@ -313,7 +345,8 @@ export function createProjectWorkbench({ dataDir, runManager, workSync, platform
     if(actor==='agent' && !capabilities.some(c=>c.name===action) && !softwareCapabilities().some(c=>c.name===action)) throw new Error('该操作需要用户主动执行。');
     if(action==='task.create') return create(input);
     if(action==='sync') {
-      const work=await workSync.reconcile({reason:'project-workbench',allProjects:!input.project_id,projectIds:input.project_id?[String(input.project_id)]:[]});
+      const options={reason:'project-workbench',allProjects:!input.project_id,projectIds:input.project_id?[String(input.project_id)]:[]};
+      const work=await (workSync.reconcileStatus ? workSync.reconcileStatus(options) : workSync.reconcile(options));
       const failures=(work.errors||[]).map(error=>error.message||'项目同步失败');
       if(failures.length)throw new Error(failures.join('；'));
       return snapshot();

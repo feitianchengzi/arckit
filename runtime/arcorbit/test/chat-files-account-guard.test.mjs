@@ -6,7 +6,7 @@ const main=readFileSync(new URL('../desktop/main.mjs',import.meta.url),'utf8');
 const source=main.slice(main.indexOf('  handle("arckit:auth-login"'),main.indexOf('  handle("arckit:automation-snapshot"'));
 function fixture(allowed){const handlers=new Map(),calls=[];const context={handle:(key,fn)=>handlers.set(key,fn),chatFilesLeave:{request:async()=>{calls.push('file-guard');return allowed;}},chatFiles:{close:()=>calls.push('files-close')},chatGit:{close:()=>calls.push('git-close')},
  workshopService:{loginWithCode:async()=>{calls.push('login');return {};},logout:async()=>{calls.push('logout');return {};},getAuthStatus:async()=>({})},
- workSyncCoordinator:{reconcile:async()=>{},clearSession:async()=>{}},productFeedbackService:{refreshUnread:async()=>{},resetSession:()=>{}},
+ workSyncCoordinator:{reconcileStatus:async()=>{},clearSession:async()=>{}},productFeedbackService:{refreshUnread:async()=>{},resetSession:()=>{}},
  automationCoordinator:{getSnapshot:async()=>({active_executions:[{id:'run'}]}),stopAll:async()=>calls.push('stop'),clearRemoteSession:async()=>{}},releaseCoordinator:{closeScope:async()=>calls.push('release-close')},projectWorkbench:{close:async()=>calls.push('workbench-close')}};
  vm.createContext(context);vm.runInContext(source,context);return {handlers,calls};}
 test('actual account handlers cancel before credentials, scope disposal or running work changes',async()=>{const f=fixture(false);await assert.rejects(f.handlers.get('arckit:auth-login')({},{}),/取消/);await assert.rejects(f.handlers.get('arckit:auth-logout')({},{confirm_active_task:true}),/取消/);assert.deepEqual(f.calls,['file-guard','file-guard']);});

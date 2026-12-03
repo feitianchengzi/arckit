@@ -57,7 +57,7 @@ contextBridge.exposeInMainWorld("arckitDesktop", {
   setAppearance: preference => ipcRenderer.invoke("arckit:appearance-set", preference),
   onAppearanceChanged: listener => { const handler = (_event, value) => listener(value); ipcRenderer.on("arckit:appearance-changed", handler); return () => ipcRenderer.removeListener("arckit:appearance-changed", handler); },
   setWorkspaceSurface: surface => ipcRenderer.invoke('arckit:workspace-surface',surface),
-  projectWorkbenchDetail: id => ipcRenderer.invoke('arckit:project-workbench-detail',id),
+  projectWorkbenchDetail: (id, options) => ipcRenderer.invoke('arckit:project-workbench-detail',id,options),
   projectWorkbenchCommand: (action,input) => ipcRenderer.invoke('arckit:project-workbench-command',action,input),
   engineeringSnapshot: () => ipcRenderer.invoke('arckit:engineering-snapshot'),
   engineeringUpdate: input => ipcRenderer.invoke('arckit:engineering-update', input),

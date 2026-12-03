@@ -42,12 +42,17 @@ export function createChatNativeSurface({api,coordinator,getProject,getSession,r
  function candidates(){return catalog?[...(catalog.capabilities||[]).filter(x=>x.kind==='native'),...(catalog.skills||[]).filter(x=>x.kind==='skill')]:[]}
  function options(){const query=picker.querySelector('input').value.toLowerCase(),items=candidates().filter(x=>(x.label+' '+x.kind).toLowerCase().includes(query));const host=picker.querySelector('.chat-native-options');host.innerHTML=(catalog?.error?`<p role="status">${esc(catalog.error)}</p>`:'')+(items.length?`<section><h3>调用能力</h3>${items.map((x)=>`<button type="button" data-pick="${esc(x.kind+':'+x.id)}">${esc(x.label)}<small>${x.kind==='native'?'原生能力':'Skill'}</small></button>`).join('')}</section>`:'<p>没有匹配项。</p>');host.querySelectorAll('[data-pick]').forEach(b=>b.onclick=()=>{const item=items.find(x=>x.kind+':'+x.id===b.dataset.pick);choose(item)});}
  // Rendering is read-only. Fetch only for owner changes, explicit actions or source events.
- function load(force=false){
+ function load(force=false, invalidated=false){
   const o=owner(),ownerKey=JSON.stringify(o);
   if(!o.project_id){request++;inFlight=null;return Promise.resolve()}
   const query={...o};
   const key=JSON.stringify(query);
-  if(inFlight?.key===key&&inFlight.id===request)return inFlight.promise;
+  if(inFlight?.key===key&&inFlight.id===request){
+   const active=inFlight;
+   if(!invalidated)return active.promise;
+   active.next ||= active.promise.then(()=>active.id===request&&ownerKey===JSON.stringify(owner()) ? load() : undefined);
+   return active.next;
+  }
   const id=++request;
   const pending={key,id,promise:null};
   inFlight=pending;
@@ -102,5 +107,5 @@ export function createChatNativeSurface({api,coordinator,getProject,getSession,r
   paint();if(ownerChanged)void load();
  }
  const active=s=>['starting','running','waiting_approval','interrupting'].includes(s?.status);
- return {render:update,refresh:(force=true)=>load(force)};
+ return {render:update,refresh:(force=true)=>load(force),refreshAfterWorkChange:()=>load(false,true)};
 }
