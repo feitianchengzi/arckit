@@ -47,13 +47,80 @@ try {
     const visible=composer.getBoundingClientRect().width>0;
     document.querySelector('[data-page="chat"]').click();
     await until(()=>!document.querySelector('#chatView').classList.contains('auto-chat'));
-    return {target,visible,shared:composer===document.querySelector('#chatInput'),calls:await window.arckitDesktop.getTestCalls()};
+
+    const set=document.querySelector('#worksetSelect');
+    const scope=document.querySelector('#productScopeSelect');
+    scope.value='11';
+    scope.dispatchEvent(new Event('change'));
+    await until(()=>scope.value==='11');
+    const outside={task_id:'T-21',execution_id:'exec-outside',project_id:'21',phase:'running',task_title:'Outside Workset task'};
+    await window.arckitDesktop.setTestActiveExecutions([outside,...rows]);
+    await window.arckitDesktop.emitTestAutomationEvent();
+    await until(()=>document.querySelector('[data-global-task="T-21"]'));
+    const openOutsideChat=()=>{
+      document.querySelector('#globalRuntimeMenu').open=true;
+      document.querySelector('[data-global-task="T-21"]').click();
+    };
+    openOutsideChat();
+    const transcript=document.querySelector('#chatTranscript');
+    await until(()=>transcript.textContent.includes('Outside Workset transcript'));
+    for(let i=0;i<100;i++){
+      const calls=await window.arckitDesktop.getTestCalls();
+      if(calls.some(([name,input])=>name==='chatSnapshot' && input.session_id==='CHAT-T-21'))break;
+      await new Promise(r=>setTimeout(r,30));
+    }
+    await new Promise(r=>setTimeout(r,80));
+    const direct={
+      workset:set.value,scope:scope.value,title:document.querySelector('#chatTitle').textContent,
+      project:document.querySelector('#chatWorkspaceFixedLabel').textContent,
+      transcript:transcript.textContent.includes('Outside Workset transcript'),
+      scopedList:!document.querySelector('[data-chat-project-group="local-21"]'),
+      menuClosed:!document.querySelector('#globalRuntimeMenu').open,
+      standardChat:!document.querySelector('#chatView').classList.contains('auto-chat')
+    };
+    await window.arcorbitChatFiles.openDocument({key:'diff:fixture',path:'fixture.txt',render:()=>'<p>Fixture diff</p>'});
+    if(!window.arcorbitChatFiles.fileActive())throw Error('Fixture file tab did not open');
+    scope.value='all';
+    scope.dispatchEvent(new Event('change'));
+    await until(()=>!transcript.textContent.includes('Outside Workset transcript'));
+    return {target,visible,direct,shared:composer===document.querySelector('#chatInput')};
+  })()`);
+  win.setContentSize(700,800);
+  const narrow=await win.webContents.executeJavaScript(`(async()=>{
+    await new Promise(resolve=>setTimeout(resolve,100));
+    document.querySelector('#globalRuntimeMenu').open=true;
+    document.querySelector('[data-global-task="T-21"]').click();
+    const transcript=document.querySelector('#chatTranscript');
+    const fileTab=()=>document.querySelector('[data-chat-file="tab"][data-path="diff:fixture"]');
+    for(let i=0;i<120;i++){
+      if(transcript.textContent.includes('Outside Workset transcript') && fileTab())break;
+      await new Promise(r=>setTimeout(r,50));
+    }
+    return {
+      narrow:matchMedia('(max-width: 760px)').matches,
+      workset:document.querySelector('#worksetSelect').value,
+      scope:document.querySelector('#productScopeSelect').value,
+      chatOverFile:transcript.textContent.includes('Outside Workset transcript') && !!fileTab() && !window.arcorbitChatFiles.fileActive(),
+      chatUsable:!document.body.classList.contains('chat-sessions-open')
+        && !document.querySelector('#chatView .chat-main').inert && !document.querySelector('#chatInput').disabled,
+      calls:await window.arckitDesktop.getTestCalls()
+    };
   })()`);
   assert.equal(result.target,'recovery1');assert.ok(result.visible && result.shared);
-  const send=result.calls.find(([name])=>name==='sendChatMessage');
+  const {calls,...narrowResult}=narrow;
+  const send=calls.find(([name])=>name==='sendChatMessage');
   assert.equal(send?.[1].session_id,'CHAT-W-11');
   assert.equal(send[1].text,'为什么停了？');
-  assert.deepEqual(result.calls.filter(([name])=>name==='chatNativeOpen').map(([,input])=>input.task_id),['W-RUNNING','W-11']);
+  assert.deepEqual(calls.filter(([name])=>name==='chatNativeOpen').map(([,input])=>[input.task_id,input.project_id]),[
+    ['W-RUNNING','local-11'],['W-11','local-11'],['T-21','local-21'],['T-21','local-21']
+  ]);
+  assert.ok(calls.some(([name,input])=>name==='chatSnapshot' && input.session_id==='CHAT-T-21'));
+  assert.equal(calls.some(([name])=>name==='setActiveWorkset'),false);
+  assert.deepEqual(narrowResult,{narrow:true,workset:'WORKSET-DEFAULT',scope:'all',chatOverFile:true,chatUsable:true});
+  assert.deepEqual(result.direct,{
+    workset:'WORKSET-DEFAULT',scope:'11',title:'Outside Workset Chat',project:'Personal Lab Local',
+    transcript:true,scopedList:true,menuClosed:true,standardChat:true
+  });
 } catch(error){console.error(error);process.exitCode=1;}
 finally{win.destroy();await rm(root,{recursive:true,force:true,maxRetries:4});app.exit(process.exitCode||0);}
 });

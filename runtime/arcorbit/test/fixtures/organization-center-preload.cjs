@@ -29,7 +29,8 @@ const chatStreamPerformanceTest = process.env.ARCORBIT_CHAT_STREAM_PERFORMANCE_F
 const chatContentOverflowTest = process.env.ARCORBIT_CHAT_CONTENT_OVERFLOW_FIXTURE === "1";
 const codexSettingsFixture = process.env.ARCORBIT_CODEX_SETTINGS_FIXTURE === "1";
 const scheduledTasksFixture = process.env.ARCORBIT_SCHEDULED_TASKS_FIXTURE === "1";
-const chatFixtureEnabled = process.env.ARCORBIT_AUTO_CHAT_FIXTURE === "1" || chatStreamPerformanceTest || chatContentOverflowTest || codexSettingsFixture || scheduledTasksFixture;
+const autoChatFixture = process.env.ARCORBIT_AUTO_CHAT_FIXTURE === "1";
+const chatFixtureEnabled = autoChatFixture || chatStreamPerformanceTest || chatContentOverflowTest || codexSettingsFixture || scheduledTasksFixture;
 const knowledgeRepos = [];
 let knowledgeRepoSequence = 0;
 let chatSnapshotDelayMs = 0;
@@ -202,12 +203,20 @@ if (todayCreateIdentityMode) {
   automation.acceptance_feedback_counts = { open: 0 };
 }
 
+if (autoChatFixture) {
+  projects[2].local_project_id = "local-21";
+  automation.projects[2].local_project_id = "local-21";
+  automation.local_projects.push({ id: "local-21", name: "Personal Lab Local", path: "/repo/personal-lab" });
+  platform.worksets.push({ id: "WORKSET-OTHER", name: "个人推进", project_ids: ["21"] });
+  chatSessions.push({ id: "CHAT-T-21", project_id: "local-21", remote_project_id: "21", task_id: "T-21", title: "Outside Workset Chat", status: "completed" });
+  chatMessages["CHAT-T-21"] = [{ id: "M-T-21", role: "assistant", content: "Outside Workset transcript", status: "completed" }];
+}
 if (process.env.ARCORBIT_CHAT_GIT_TEST === '1') { automation.projects[1].local_project_id='local-12'; automation.local_projects.push({id:'local-12',name:'无仓库项目',path:'/fixture/empty'}); }
 const noOp = async () => ({});
 const fileNavigationDrafts = new Map();
 const testChatSnapshotValue = (requested = selectedChatSessionId) => ({
   generated_at: new Date().toISOString(),
-  projects: chatFixtureEnabled ? [{ id: "local-11", name: "ArcOrbit Local" }, ...(process.env.ARCORBIT_CHAT_GIT_TEST === "1" ? [{id:"local-12",name:"无仓库项目"}] : [])] : [],
+  projects: chatFixtureEnabled ? automation.local_projects : [],
   sessions: chatSessions,
   selected_session_id: requested,
   messages: chatMessages[requested] || [],
@@ -225,6 +234,10 @@ contextBridge.exposeInMainWorld("arckitDesktop", {
   ...(scheduledTasksFixture ? { scheduledTasks: (action, input) => ipcRenderer.invoke("arckit:scheduled-tasks", action, input) } : {}),
   ...(process.env.ARCORBIT_CHAT_FILES_FIXTURE === "1" ? {
     chatFiles: (action,input) => ipcRenderer.invoke('arckit:chat-files',action,input)
+  } : autoChatFixture ? {
+    chatFiles: async (action, input) => ({
+      workspace: input?.project_id, name: input?.project_id, entries: [], directory_revision: "1"
+    })
   } : {}),
   ...(process.env.ARCORBIT_RELEASE_FIXTURE === "1" ? {
     releaseSnapshot: () => ipcRenderer.invoke("fixture:release-snapshot"),
@@ -268,7 +281,7 @@ contextBridge.exposeInMainWorld("arckitDesktop", {
   setTestChatNativeDelay: async ms => { chatNativeDelayMs = ms; },
   chatNativeCatalog: async input => { calls.push(['chatNativeCatalog', input]); if(chatNativeDelayMs)await new Promise(resolve=>setTimeout(resolve,chatNativeDelayMs)); const value={project_id:input.project_id,capabilities:[{id:'create',kind:'native',label:'创建待办'},{id:'summarize',kind:'native',label:'整理为待办'}],skills:[{id:'fixture-skill',kind:'skill',label:'测试已启用技能',project_id:input.project_id}],files:[{id:'README.md',path:'README.md',kind:'file',label:'README.md',project_id:input.project_id}],tasks:[{id:'TASK-1',title:'待办上下文',content:'待办上下文',state:'pending_review',project_id:input.project_id,session_id:'CHAT-B'}]};if(chatNativeTaskCount>1)value.tasks=Array.from({length:chatNativeTaskCount},(_,i)=>({...value.tasks[0],id:'TASK-'+i,title:'待办上下文 '+i}));value.filter_members=[{user_id:'7',username:'成员甲'},{user_id:'8',username:'成员乙'}];value.filter_tags=[{id:'ui',name:'界面'}];const f=input.task_filters||{};value.task_list=value.tasks.filter(t=>(!f.states?.length||f.states.includes(t.state))&&(!f.search_key||t.content.includes(f.search_key))&&(!f.priorities?.length||f.priorities.includes('1')));return value;},
   runActivitySnapshot:async id=>({run:{id,activity:{}}}),
-  chatNativeOpen: async input => {calls.push(['chatNativeOpen',input]);if((input.task_id==='W-RUNNING' || process.env.ARCORBIT_AUTO_CHAT_FIXTURE==='1')){
+  chatNativeOpen: async input => {calls.push(['chatNativeOpen',input]);if((input.task_id==='W-RUNNING' || autoChatFixture)){
     const id='CHAT-'+input.task_id; if(!chatSessions.some(s=>s.id===id))chatSessions.push({id,project_id:input.project_id,task_id:input.task_id,title:'Running work',status:'completed'});
     return {session_id:id};
   }return {session_id:'CHAT-B'}},
@@ -405,7 +418,7 @@ contextBridge.exposeInMainWorld("arckitDesktop", {
     chatListeners.add(listener);
     return () => chatListeners.delete(listener);
   }, onProductFeedbackUnread: () => () => {},
-  setActiveWorkset: noOp,
+  setActiveWorkset: async (id) => { calls.push(["setActiveWorkset", id]); },
   syncAutomation: async () => { calls.push(["syncAutomation", {}]); return automation; },
   setAutomationEnabled: noOp, setQueuePaused: noOp,
   getFeedbackV2Messages: async (input) => {

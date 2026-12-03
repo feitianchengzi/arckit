@@ -266,7 +266,7 @@ let verificationTimer;
 let workFilterTimer;
 const taskInspectorRenders = new WeakMap();
 let autoChatTarget = null;
-let autoChatOpenVersion = 0;
+let taskChatOpenVersion = 0;
 let autoChatListProject = "";
 let chatTaskPanelMode = "detail";
 let chatTaskDetailOwner = "";
@@ -1063,18 +1063,19 @@ function wireEvents() {
   });
   els.worksetSelect.addEventListener("change", () => runAction(() => changeGlobalScope('all', els.worksetSelect.value)));
   els.productScopeSelect.addEventListener("change", () => runAction(() => changeGlobalScope(els.productScopeSelect.value)));
-  document.getElementById('globalRuntimeObjects').addEventListener('click', event => {
-    const button=event.target.closest('[data-global-task]');if(!button)return;
-    void runAction(async()=>{
-      const projectId=button.dataset.globalProject;
-      if(!projectId)throw new Error('该运行记录缺少产品归属，请在 Automation 中核对。');
-      const workset=state.platform.worksets?.find(set=>set.project_ids.map(String).includes(projectId));
-      if(!includesProject(globalScope(),projectId)){
-        if(!workset)throw new Error('当前产品集不可访问该产品，请先调整产品集。');
-        await changeGlobalScope(projectId,workset.id===state.platform.active_workset?.id?'':workset.id);
-      }else if(state.selectedProjectId!==projectId)await changeGlobalScope(projectId);
-      document.getElementById('globalRuntimeMenu').open=false;
-      await openWorkTaskChat({ id: button.dataset.globalTask, project_id: projectId });
+  document.getElementById('globalRuntimeObjects').addEventListener('click', (event) => {
+    const button = event.target.closest('[data-global-task]');
+    if (!button) return;
+    const opening = ++taskChatOpenVersion;
+    const scopeEpoch = globalScopeEpoch;
+    const scopeKey = globalScope().key;
+    const isCurrent = () => opening === taskChatOpenVersion && scopeEpoch === globalScopeEpoch
+      && scopeKey === globalScope().key;
+    void runAction(async () => {
+      const projectId = button.dataset.globalProject;
+      if (!projectId) throw new Error('该运行记录缺少产品归属，请在 Automation 中核对。');
+      document.getElementById('globalRuntimeMenu').open = false;
+      await openWorkTaskChat({ id: button.dataset.globalTask, project_id: projectId }, '', { direct: true, isCurrent });
     });
   });
   document.getElementById('globalOpenAutomation').addEventListener('click', () => { document.getElementById('globalRuntimeMenu').open=false; showPage('command'); });
@@ -1880,15 +1881,20 @@ function scheduleChatRefresh(delay = 32) {
 
 function selectedChatSession() {
   const chat = chatState();
-  return chat.snapshot.sessions.find((session) => session.id === chat.owner.session_id && chatProjectsInScope().some(p=>p.id===session.project_id)) || null;
+  const session = chat.snapshot.sessions.find(item => item.id === chat.owner.session_id);
+  if (session && (chatScopeController.hasDirectSession(session.id)
+    || chatProjectsInScope().some(project => project.id === session.project_id))) return session;
+  return null;
 }
 
 function selectedChatProject() {
-  const chat=chatState(), projects=chatProjectsInScope();
+  const chat = chatState();
+  const projects = chatScopeController.hasDirectSession(chat.owner.session_id) ? chat.snapshot.projects : chatProjectsInScope();
   return projects.find(p=>p.id===chat.owner.project_id) || null;
 }
 function defaultChatDraftProject() {
-  return selectedChatProject() || chatProjectsInScope()[0] || null;
+  const projects = chatProjectsInScope();
+  return projects.find(project => project.id === chatState().owner.project_id) || projects[0] || null;
 }
 
 function renderChatSession(item, selectedSessionId) {
@@ -2736,21 +2742,25 @@ function workInspectorRuntimeNavigation(task, automationTask, workspace) {
     : { destination: "recovery", execution: null };
 }
 
-async function openWorkTaskChat(task, initialDraft = "", { existingOnly = false, isCurrent = () => true } = {}) {
-  const workspace = state.platform.product_workspaces.find(item => String(item.id) === String(task.project_id));
+async function openWorkTaskChat(task, initialDraft = "", { existingOnly = false, direct = false, isCurrent = () => true } = {}) {
+  const matchesProject = item => String(item.id) === String(task.project_id);
+  const workspace = state.platform.product_workspaces.find(matchesProject)
+    || (direct && state.platform.projects.find(matchesProject));
   if (!workspace?.local_project_id) throw new Error("请先为该待办所属项目绑定本地工作区，再打开 Chat。");
   await chatStateCoordinator.flushDraft();
   if (!isCurrent()) return;
   const result = await api.chatNativeOpen({ project_id: workspace.local_project_id, task_id: String(task.id),
     ...(existingOnly ? { existing_only: true, remote_project_id: String(task.project_id) } : {}) });
   if (!isCurrent()) return;
-  await chatStateCoordinator.selectSession(result.session_id);
+  if (direct) await chatScopeController.selectDirectSession(result.session_id, isCurrent);
+  else await chatStateCoordinator.selectSession(result.session_id);
   if (!isCurrent()) return;
   if(initialDraft) {const prior=chatState().draft;chatStateCoordinator.setDraft(prior ? `${prior}\n\n${initialDraft}` : initialDraft);await chatStateCoordinator.flushDraft();}
-  if (existingOnly) globalThis.arcorbitChatFiles?.showChat();
+  if (direct) globalThis.arcorbitChatFiles?.showChat({ followOwner: true });
+  else if (existingOnly) globalThis.arcorbitChatFiles?.showChat();
   chatTaskPanelMode = 'detail';
   showPage('chat');
-  setChatSessionsOpen(true);
+  if (!direct) setChatSessionsOpen(true);
 }
 
 function setChatTaskPanel(mode) {
@@ -5611,12 +5621,12 @@ async function openAutoChat(item) {
     els.recoveryList.scrollIntoView({block:'nearest'});
     return;
   }
-  const opening=++autoChatOpenVersion;
+  const opening=++taskChatOpenVersion;
   await chatStateCoordinator.flushDraft();
   const result=await api.chatNativeOpen({project_id:autoWorkspace(item),task_id:String(item.task_id)});
-  if(opening!==autoChatOpenVersion)return;
+  if(opening!==taskChatOpenVersion)return;
   await chatStateCoordinator.selectSession(result.session_id);
-  if(opening!==autoChatOpenVersion)return;
+  if(opening!==taskChatOpenVersion)return;
   chatTaskPanelMode='detail';
   globalThis.arcorbitChatFiles?.showChat();
   const target={...item,session_id:result.session_id,run:item.active_run || null};
@@ -5897,7 +5907,7 @@ function invalidatePlatformTaskSelectionContext() {
 }
 
 function showPage(page, autoTarget=null) {
-  autoChatOpenVersion++;
+  taskChatOpenVersion++;
   autoChatTarget=autoTarget;
   els.chatView.classList.toggle('auto-chat',Boolean(autoTarget));
   els.autoChatList.hidden=els.autoChatDetails.hidden=!autoTarget;

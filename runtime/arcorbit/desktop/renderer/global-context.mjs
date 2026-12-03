@@ -47,12 +47,30 @@ export function syncSummary(snapshot = {}, platform = {}, {authenticated = true,
 // Serialize owner transitions. A scope switch must not overwrite another object's draft.
 export function createChatScopeController({coordinator, getScope, getProjects, defaults, storage}) {
   let previousKey = '', tail = Promise.resolve();
+  let directSession = null;
   const selections = new Map(), drafts = new Map();
   function read(key) { try { return JSON.parse(storage?.getItem(key) || 'null'); } catch { return null; } }
   function write(key, value) { try { storage?.setItem(key, JSON.stringify(value)); } catch {} }
+  function hasDirectSession(sessionId, key = getScope().key) {
+    return directSession?.key === key && directSession.sessionId === sessionId;
+  }
+  function selectDirectSession(sessionId, isCurrent) {
+    const key = getScope().key;
+    tail = tail.catch(() => {}).then(async () => {
+      if (key !== getScope().key || !isCurrent()) return;
+      capture(key);
+      await coordinator.selectSession(sessionId);
+      const { owner } = coordinator.getState();
+      if (key !== getScope().key || !isCurrent()) return;
+      if (owner.session_id !== sessionId) throw new Error('无法打开对应的任务 Chat。');
+      directSession = getProjects().some(project => project.id === owner.project_id) ? null : { key, sessionId };
+    });
+    return tail;
+  }
   function capture(key = previousKey) {
     if (!key) return;
     const value = coordinator.getState(), owner = value.owner;
+    if (hasDirectSession(owner.session_id, key)) return;
     const selection = {...owner}; selections.set(key, selection); write(`arcorbit:chat-scope:${key}`, selection);
     if (!owner.session_id && owner.project_id) {
       const account = JSON.parse(key)[0], draftKey = `${account}:${owner.project_id}`;
@@ -68,6 +86,9 @@ export function createChatScopeController({coordinator, getScope, getProjects, d
       const validOwner = ids.has(String(value.owner.project_id));
       const accountChanged = previousKey && JSON.parse(previousKey)[0] !== JSON.parse(key)[0];
       previousKey = key;
+      if (!accountChanged && hasDirectSession(value.owner.session_id, key)
+        && value.snapshot.sessions.some(session => session.id === value.owner.session_id)) return;
+      directSession = null;
       if (validOwner && !accountChanged) { capture(); return; }
       const saved = selections.get(key) || read(`arcorbit:chat-scope:${key}`);
       const session = value.snapshot.sessions.find(s => s.id === saved?.session_id && ids.has(String(s.project_id)));
@@ -86,5 +107,5 @@ export function createChatScopeController({coordinator, getScope, getProjects, d
     });
     return tail;
   }
-  return {reconcile, capture};
+  return {reconcile, capture, selectDirectSession, hasDirectSession};
 }

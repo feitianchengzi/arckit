@@ -29,6 +29,7 @@ export function createChatFilesSurface({api, coordinator, getOwner, isVisible, g
   const menu = document.createElement('div'); menu.className = 'chat-file-menu'; menu.hidden = true; menu.role = 'menu'; document.body.append(menu);
   const dialog = createFileDialog();
   const model = createChatFilesState({api, changed: render});
+  let requestedChatOwner = null;
   let editor, monacoApi, attached, editorRequest = 0, menuSession, menuPath, menuAnchor, cursor = {start:0,end:0}, lastTabs = '', lastTree = '', lastGit = null, wasVisible = false;
   const active = () => {const s=model.current();return s?.tabs.find(t=>t.path===s.active);};
   const ownerMatches = s => model.current() === s && s.owner.project_id === getOwner().project_id;
@@ -56,7 +57,17 @@ export function createChatFilesSurface({api, coordinator, getOwner, isVisible, g
     return (state.error?`<p role="alert">${esc(state.error)}${button('load','重试',dir)}</p>`:'')+state.entries.map(e=>{const status=e.kind==='directory'?git?.directories.get(e.path):git?.files.get(e.path),gitLabel=status?`，${status.meaning.startsWith('Git：')?'':'Git：'}${status.meaning}`:'';return `<div class="chat-file-row" role="treeitem" tabindex="${s.selected===e.path?0:-1}" aria-level="${depth}" aria-selected="${s.selected===e.path}" ${e.kind==='directory'?`aria-expanded="${s.expanded.has(e.path)}"`:''} data-file-row="${esc(e.path)}" style="--depth:${depth}">${button('open',`${treeIcon(e.kind)}<span>${esc(e.name)}</span>${e.kind==='link'?'<small>链接</small>':''}${gitBadge(status)}`,e.path,`class="chat-file-name" tabindex="-1" aria-label="${esc(e.name+gitLabel)}"`)}${button('menu','⋯',e.path,`aria-label="${esc(e.name)} 更多操作" class="chat-file-more" tabindex="-1"`)}</div>${e.kind==='directory'&&s.expanded.has(e.path)?`<div role="group">${treeRows(s,git,e.path,depth+1)}</div>`:''}`;}).join('')+(state.loading?'<p role="status">正在读取…</p>':state.next_offset!=null?button('more',`加载更多（剩余 ${state.total-state.entries.length} 项）`,dir):!state.entries.length&&!state.error?'<p class="chat-file-empty">空文件夹</p>':'');
   }
   function render() {
-    const s=model.current(), t=active();
+    const s=model.current();
+    if (requestedChatOwner) {
+      const { project_id, session_id } = getOwner();
+      if (requestedChatOwner.project_id !== project_id || requestedChatOwner.session_id !== session_id) {
+        requestedChatOwner = null;
+      } else if (s?.owner.project_id === project_id && s.owner.session_id === session_id) {
+        s.active = '';
+        requestedChatOwner = null;
+      }
+    }
+    const t=active();
     if (!ownerMatches(s || {owner:{}})) hideMenu();
     treeHost.hidden=getPanel()!=='files';
     const git=s?gitView(s):{projection:null,notice:''}, rootGit=git.projection?.directories.get('');
@@ -187,5 +198,14 @@ export function createChatFilesSurface({api, coordinator, getOwner, isVisible, g
   window.addEventListener('focus',()=>{if(isVisible())void model.select(getOwner(),true).then(()=>{const s=model.current();if(s&&!s.invalid)for(const t of s.tabs)void model.check(s,t);});});
   window.addEventListener('beforeunload',e=>{if(model.dirty().length||model.pendingSaves().length){e.preventDefault();e.returnValue=false;}});
   async function prepareLeave(){await model.settleSaves();const dirty=model.dirty();if(!dirty.length)return true;return dialog.show({title:'保存文件修改后离开？',body:`<p>${dirty.map(({s,t})=>esc(s.name+' / '+t.path)).join('<br>')}</p>`,actions:[{label:'全部保存并继续',run:async()=>{for(const {s,t} of dirty)await model.save(s,t);if(model.dirty().length)throw Error('仍有未保存修改，请处理后继续。');}},{label:'放弃修改并继续',run:async()=>{model.reset();}}]});}
-  return {chats,async openFile(path){await model.select(getOwner());const s=model.current();if(!s||s.invalid)throw Error('工作区不可用。');await model.openFile(s,path);render();},async addGitReference(ref){const s=model.current();if(!s||s.owner.project_id!==ref.projectId)throw Error('请先打开该项目的 Chat。');let target=chats.current();const opened=chats.list();if(s.active&&opened.length>1){const chosen=await dialog.show({title:'添加到 Chat',body:`<label>选择对话<select name="chat">${opened.map(p=>`<option value="${esc(p.id)}">${esc(p.title)}</option>`).join('')}</select></label>`,actions:[{label:'添加',run:async form=>{target=form.get('chat');}}]});if(!chosen)return;}if(!target){await newChat();chats.sync();target=chats.current();}else if(target!==chats.current())await chats.select(target);const context=structuredClone(coordinator.getState().native_context||{capability:null,refs:[]});const id=`git:${ref.mode}:${ref.commit||''}:${ref.path}`;if(!context.refs.some(r=>r.id===id))context.refs.push({kind:'git',id,label:ref.path.split('/').at(-1),path:ref.path,project_id:ref.projectId,mode:ref.mode,commit:ref.commit||'',revision:ref.revision,content:ref.content.length>63000?ref.content.slice(0,63000)+'\n[内容过长，此引用已截断；请从工作区核对完整差异。]':ref.content});coordinator.setNativeContext(context);await coordinator.flushDraft();s.active='';render();onChatChanged();document.getElementById('chatInput').focus();},async openDocument(doc){await model.select(getOwner());const s=model.current();if(!s||!ownerMatches(s)||s.invalid)throw Error('工作区不可用。');let t=s.tabs.find(t=>t.path===doc.key);if(!t){for(const old of [...s.tabs])if(!old.retained){if(fileDirty(old)||old.saving)old.retained=true;else model.close(s,old);}t={path:doc.key,displayPath:doc.path,text:null,id:crypto.randomUUID(),external:doc};s.tabs.push(t);}else t.external=doc;s.active=t.path;render();},refreshDocument(){render();},showChat(){const s=model.current();if(s)s.active='';render();},sync(){const visible=isVisible();if(visible)void model.select(getOwner());else if(wasVisible)void model.deactivate();wasVisible=visible;render();},prepareLeave,reset(){chats.reset();lastGit=null;wasVisible=false;model.reset();},model,editor:()=>editor,fileActive:()=>Boolean(active())};
+  function showChat({ followOwner = false } = {}) {
+    if (followOwner) requestedChatOwner = getOwner();
+    else {
+      requestedChatOwner = null;
+      const state = model.current();
+      if (state) state.active = '';
+    }
+    render();
+  }
+  return {chats,async openFile(path){await model.select(getOwner());const s=model.current();if(!s||s.invalid)throw Error('工作区不可用。');await model.openFile(s,path);render();},async addGitReference(ref){const s=model.current();if(!s||s.owner.project_id!==ref.projectId)throw Error('请先打开该项目的 Chat。');let target=chats.current();const opened=chats.list();if(s.active&&opened.length>1){const chosen=await dialog.show({title:'添加到 Chat',body:`<label>选择对话<select name="chat">${opened.map(p=>`<option value="${esc(p.id)}">${esc(p.title)}</option>`).join('')}</select></label>`,actions:[{label:'添加',run:async form=>{target=form.get('chat');}}]});if(!chosen)return;}if(!target){await newChat();chats.sync();target=chats.current();}else if(target!==chats.current())await chats.select(target);const context=structuredClone(coordinator.getState().native_context||{capability:null,refs:[]});const id=`git:${ref.mode}:${ref.commit||''}:${ref.path}`;if(!context.refs.some(r=>r.id===id))context.refs.push({kind:'git',id,label:ref.path.split('/').at(-1),path:ref.path,project_id:ref.projectId,mode:ref.mode,commit:ref.commit||'',revision:ref.revision,content:ref.content.length>63000?ref.content.slice(0,63000)+'\n[内容过长，此引用已截断；请从工作区核对完整差异。]':ref.content});coordinator.setNativeContext(context);await coordinator.flushDraft();s.active='';render();onChatChanged();document.getElementById('chatInput').focus();},async openDocument(doc){await model.select(getOwner());const s=model.current();if(!s||!ownerMatches(s)||s.invalid)throw Error('工作区不可用。');let t=s.tabs.find(t=>t.path===doc.key);if(!t){for(const old of [...s.tabs])if(!old.retained){if(fileDirty(old)||old.saving)old.retained=true;else model.close(s,old);}t={path:doc.key,displayPath:doc.path,text:null,id:crypto.randomUUID(),external:doc};s.tabs.push(t);}else t.external=doc;s.active=t.path;render();},refreshDocument(){render();},showChat,sync(){const visible=isVisible();if(visible)void model.select(getOwner());else if(wasVisible)void model.deactivate();wasVisible=visible;render();},prepareLeave,reset(){chats.reset();lastGit=null;wasVisible=false;requestedChatOwner=null;model.reset();},model,editor:()=>editor,fileActive:()=>Boolean(active())};
 }

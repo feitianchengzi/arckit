@@ -47,15 +47,26 @@ test('Chat restores per-scope sessions and unsent drafts without interrupting or
  controller.capture();scope=productScope(platform,'C');await controller.reconcile();assert.equal(coordinator.getState().owner.project_id,'');assert.equal(coordinator.getState().draft,'');
  scope=productScope(platform,'B');await controller.reconcile();assert.equal(coordinator.getState().draft,'B unsent');await coordinator.flushDraft();
  assert.equal(sessions[0].status,'running');assert.deepEqual(sessions.map(s=>s.project_id),['local-A','local-B']);
+
+ await controller.selectDirectSession('a1',()=>true);
+ assert.equal(controller.hasDirectSession('a1'),true);
+ await coordinator.refresh();
+ await controller.reconcile();
+ assert.equal(coordinator.getState().owner.session_id,'a1');
+ assert.deepEqual(JSON.parse(storage.get('arcorbit:chat-scope:'+scope.key)),{session_id:'',project_id:'local-B'});
+ scope=productScope(platform,'C');await controller.reconcile();
+ assert.equal(controller.hasDirectSession('a1'),false);
+ scope=productScope(platform,'B');await controller.reconcile();
+ assert.equal(coordinator.getState().draft,'B unsent');
 });
 
-test('global runtime navigation changes workset and product before selecting the target task',async()=>{
+test('global runtime navigation opens the target Chat within the existing workset and scope',async()=>{
  const {readFile}=await import('node:fs/promises'),{default:vm}=await import('node:vm');
  const source=await readFile(new URL('../desktop/renderer/renderer.js',import.meta.url),'utf8');
  const start=source.indexOf("document.getElementById('globalRuntimeObjects').addEventListener");
  const code=source.slice(start,source.indexOf("  document.getElementById('globalOpenAutomation')",start));
- let listener,request;const calls=[],menu={open:true};const state={selectedProjectId:'A',platform:{active_workset:{id:'first'},worksets:[{id:'second',project_ids:['B']}]}};
- vm.runInNewContext(code,{state,document:{getElementById:id=>id==='globalRuntimeObjects'?{addEventListener:(_event,fn)=>listener=fn}:menu},runAction:fn=>(request=fn()),includesProject:()=>false,globalScope:()=>({}),changeGlobalScope:async(...args)=>calls.push(['scope',...args]),showPage:p=>calls.push(['page',p]),openWorkTaskChat:async task=>calls.push(['chat',task.id,task.project_id])});
+ let listener,request;const calls=[],menu={open:true};
+ vm.runInNewContext(code,{document:{getElementById:id=>id==='globalRuntimeObjects'?{addEventListener:(_event,fn)=>listener=fn}:menu},runAction:fn=>(request=fn()),globalScope:()=>({key:'first:A'}),globalScopeEpoch:1,taskChatOpenVersion:0,changeGlobalScope:async(...args)=>calls.push(['scope',...args]),openWorkTaskChat:async (task,_draft,options)=>calls.push(['chat',task.id,task.project_id,options.direct,options.isCurrent()])});
  listener({target:{closest:()=>({dataset:{globalProject:'B',globalTask:'task-B'}})}});await request;
- assert.deepEqual(calls,[['scope','B','second'],['chat','task-B','B']]);assert.equal(menu.open,false);
+ assert.deepEqual(calls,[['chat','task-B','B',true,true]]);assert.equal(menu.open,false);
 });
