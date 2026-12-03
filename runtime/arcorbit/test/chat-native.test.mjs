@@ -193,7 +193,7 @@ test('Chat brief review tracks the current message and content without rewriting
  assert.equal(session.brief_review.message_id,session.brief_pending_message);
  assert.equal((await f.workbench.detail(session.task_id)).brief.ready,true);
  await f.send(first.id,async o=>f.call(o,{action:'read'}));
- assert.equal((await f.workbench.detail(session.task_id)).brief.ready,false);
+ assert.equal((await f.workbench.detail(session.task_id)).brief.ready,true);
  const revised=await f.send(first.id,async o=>{
   const read=await f.call(o,{action:'read'});
   const updated=await f.call(o,{action:'update',version:read.task.version,content:'Confirmed goal and acceptance',reason:'User clarified the goal',request_id:'brief-update'});
@@ -207,6 +207,34 @@ test('Chat brief review tracks the current message and content without rewriting
  assert.equal((await f.workbench.detail(session.task_id)).brief.ready,false);
 });
 
+test('native Chat forwards a product decision to the waiting execution after updating the brief',async t=>{
+ const f=await fixture(t);
+ const {session_id}=await f.native.openTask({project_id:'local',task_id:'1'});
+ f.work.tasks[0].state='in_progress';
+ f.runtime.active_executions=[{phase:'awaiting_human',execution_id:'original',task_id:'1',local_project_id:'local',session_id,intervention_resume_condition:'是否修改后端？'}];
+ let resumed;
+ f.automation.manageExecution=async input=>{resumed=input;};
+ const turn=await f.send(session_id,async options=>{
+  assert.match(options.testPrompt,/是否修改后端/);
+  const {task}=await f.call(options,{action:'read'});
+  await f.call(options,{action:'update',version:task.version,content:'允许修改后端',reason:'用户决定'});
+  const invoke=options.dynamicToolProvider;
+  const scene=await invoke({tool:'arcorbit_scene_read'});
+  assert.equal(scene.auto_control.action,'auto.resume');
+  return invoke({tool:'arcorbit_call',arguments:{action:'auto.request',request_id:'decision',expected_revision:scene.revision,input:{operation:'resume',content_version:scene.content_version,authorization_quote:'按产品策略修改'}}});
+ },{text:'按产品策略修改'});
+ assert.equal(turn.error,undefined);
+ // Resume is dispatched before settleChat persists the final scene receipt.
+ let detail;
+ for(let n=0;n<100;n++){
+  detail=await f.workbench.detail('1');
+  if(detail.scene.auto_request?.status==='dispatched')break;
+  await new Promise(r=>setTimeout(r,10));
+ }
+ assert.equal(detail.scene.auto_request?.status,'dispatched');
+ assert.equal(resumed.history_id,'original');
+ assert.match(resumed.message,/允许修改后端/);
+});
 test('native Chat bridge exposes explicit deferred Auto, preserves source authorization and releases native lease first',async t=>{
  const f=await fixture(t),opened=await f.native.openTask({project_id:'local',task_id:'1'});
  const {taskTurnOwner}=await import('../src/workbench/task-turn-lock.mjs');

@@ -4,8 +4,8 @@ export function briefReadiness(session, content) {
   const pending=session?.brief_pending_message;
   if(!pending)return {ready:true,reason:''}; // Direct todos have no unsummarized discussion.
   const review=session.brief_review;
-  const ready=review?.message_id===pending && review.content_version===briefVersion(content);
-  return {ready,reason:ready?'':'最新讨论尚未核对。交给 Auto 前，请在授权回合读取待办，核对目标和执行范围后提交 review。'};
+  const ready=Boolean(review?.message_id) && review.content_version===briefVersion(content);
+  return {ready,reason:ready?'':'当前待办正文尚未核对。请在任务 Chat 中核对最新范围并继续 Auto。'};
 }
 export function briefSnapshot(content, session, at=new Date().toISOString()) {
   return {content:String(content??''),version:briefVersion(content),message_id:session?.brief_review?.message_id||'',at};

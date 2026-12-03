@@ -40,6 +40,13 @@ export function createRunInputQueue({ file, send, changed = () => {}, now = () =
     }); },
     turn(id) { return serial(async () => { turnId = id || ''; await pump(); }); },
     acknowledge,
+    currentChatInstruction() {
+      const latest = entries.at(-1);
+      if (!closed && turnId && latest?.turn_id === turnId && latest.source === 'task_chat' && latest.delivery_status === 'delivered') {
+        return {message_id: latest.client_request_id, content: latest.content};
+      }
+      return null;
+    },
     messages: () => entries.map(({prompt, ...entry}) => ({...entry})),
     close() { return serial(async () => {
       closed = true;

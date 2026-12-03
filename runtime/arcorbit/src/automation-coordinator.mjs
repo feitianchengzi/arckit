@@ -1,3 +1,4 @@
+import {projectExecutorId} from './project-executor.mjs';
 import {briefReadiness,briefSnapshot,briefChanged} from './workbench/brief-policy.mjs';
 import { resolveAutoCapability } from './auto/capability.mjs';
 import { taskTurnOwner } from './workbench/task-turn-lock.mjs';
@@ -339,7 +340,7 @@ export function createAutomationCoordinator(options) {
     const projection = await sharedWorkSync.getSnapshot();
     const task = projection.tasks.find(item => String(item.id) === String(taskId));
     if(task?.state==='in_progress' && Object.values((await readAutomationStore(runManager)).automation.active_executions || {}).some(e=>String(e.task_id)===String(taskId)))return getSnapshot();
-    if (!task || task.state !== 'pending' || String(task.executor_id) !== String(projection.user?.id)) throw new Error('只有分配给自己的待处理事情可以 Auto。');
+    if (!task || task.state !== 'pending' || String(task.executor_id) !== projectExecutorId(projection,task.project_id)) throw new Error('只有分配给自己的待处理事情可以 Auto。');
     const store = await readAutomationStore(runManager);
     if (!store.automation.project_bindings?.[task.project_id]) throw new Error('项目尚未绑定本地工作区。');
     await updateAutomation(automation => { automation.requested_tasks ||= {}; automation.requested_tasks[task.id] = String(task.project_id); });
@@ -441,7 +442,7 @@ export function createAutomationCoordinator(options) {
     const entry = Object.entries(automation.active_executions).find(([, execution]) => execution.execution_id === id);
     if (!entry) throw new Error(id ? `Unknown active execution: ${id}` : "No active Automation execution is selected.");
     const coordinator = ensureLane(entry[0]);
-    return coordinator[method](...args);
+    return method === "stopCurrent" ? coordinator.stopCurrent(id) : coordinator[method](...args);
   }
 
   async function stopAll() {
@@ -1091,7 +1092,7 @@ function createLaneAutomationCoordinator({
     return updated;
   }
 
-  async function submitIntervention({ taskId, message }) {
+  async function submitIntervention({ taskId, message, chatRequestId }) {
     const text = String(message || "").trim();
     if (!text) {
       throw new Error("Intervention message is required.");
@@ -1104,7 +1105,7 @@ function createLaneAutomationCoordinator({
     const run = await getRunDetail(runManager, [], active.run_id, { projectId: active.local_project_id });
     const attention = store.automation.attention_items.find((item) => String(item.task_id) === String(active.task_id));
     if (run?.status === "running") {
-      await runManager.controlRun(run.id, { type: "steer", message: text });
+      await runManager.controlRun(run.id, { type: "steer", message: text, ...(chatRequestId ? {source:"task_chat",request_id:chatRequestId} : {}) });
       await patchAutomation((automation) => {
         automation.active_task.phase = "running";
         automation.active_task.intervention_kind = "";
@@ -1377,10 +1378,11 @@ function createLaneAutomationCoordinator({
     return getSnapshot();
   }
 
-  async function stopCurrent() {
+  async function stopCurrent(expectedExecutionId) {
     const store = await readStore();
     const active = store.automation.active_task;
     if (!active) throw new Error("No active execution to stop.");
+    if (expectedExecutionId && active.execution_id !== expectedExecutionId) throw new Error("Auto 执行已变化，请刷新。");
     if (!active.run_id || !runManager.isRunActive?.(active.run_id)) {
       await applyExecutionDisposition(active, active.run_id, {
         state: "stopped", responsibility: "none", reason: "用户停止了执行，未完成事项已保留。"
@@ -3444,6 +3446,7 @@ function createStoreBackedTaskStateBoundary(runManager) {
   }
   return {
     attachLocalProjection,
+    async getSnapshot() { return attachLocalProjection(await runManager.readDesktopStore()).automation.snapshot; },
     async reconcile() { return attachLocalProjection(await runManager.readDesktopStore()).automation.snapshot; },
     async refreshProject() { return attachLocalProjection(await runManager.readDesktopStore()).automation.snapshot; },
     async updateTaskState({ taskId, state, expectedState = "" }) {

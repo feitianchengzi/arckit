@@ -8,7 +8,7 @@ const fixtureDir = dirname(fileURLToPath(import.meta.url));
 const userData = join(tmpdir(), `arcorbit-organization-${process.pid}`);
 app.setPath("userData", userData);
 app.disableHardwareAcceleration();
-
+app.on("window-all-closed", () => {});
 app.whenReady().then(async () => {
   const errors = [];
   const window = new BrowserWindow({ show: false, width: 1440, height: 900, webPreferences: { preload: join(fixtureDir, "organization-center-preload.cjs"), contextIsolation: true, sandbox: false } });
@@ -16,7 +16,7 @@ app.whenReady().then(async () => {
   try {
     await window.loadFile(join(fixtureDir, "../../desktop/renderer/index.html"));
     await new Promise((resolve) => setTimeout(resolve, 250));
-    const result = await window.webContents.executeJavaScript(`(async () => {
+    const result = await window.webContents.executeJavaScript(`(async () => { try {
       const rendererErrors = [];
       const originalConsoleError = console.error;
       console.error = (value) => { rendererErrors.push(value?.stack || String(value)); originalConsoleError(value?.stack || value); };
@@ -36,7 +36,7 @@ app.whenReady().then(async () => {
       document.querySelector('#productScopeSelect').value = '11';
       document.querySelector('#productScopeSelect').dispatchEvent(new Event('change', { bubbles: true })); await wait();
       const automationFeedbackIds = [...document.querySelectorAll('#feedbackQueueTable [data-feedback-id]')].map((item) => item.dataset.feedbackId);
-      const hasGlobalRecoveryAction = Boolean(document.querySelector('#openRecoveryButton'));
+      const hasGlobalRecoveryAction = Boolean(document.querySelector('#recoveryList [data-recovery-action]'));
       const currentRunText = document.querySelector('#currentRunPanel').textContent;
       const ordinaryQueueInitiallyVisible = !document.querySelector('#ordinaryQueueCard').classList.contains('hidden');
       click('#acceptanceFeedbackOnlyButton'); await wait();
@@ -45,7 +45,7 @@ app.whenReady().then(async () => {
       const feedbackQueueVisible = !document.querySelector('#feedbackQueueCard').classList.contains('hidden');
       const automationNavCount = document.querySelector('#automationNavCount').textContent;
       const feedbackQueueNavCount = document.querySelector('#feedbackQueueNavCount').textContent;
-      const attentionNavCount = document.querySelector('#attentionNavCount').textContent;
+      const attentionNavCount = document.querySelectorAll('#recoveryList [data-recovery-item]').length.toString();
       click('[data-page="work"]'); await wait();
       document.querySelector('#productScopeSelect').value = '12';
       document.querySelector('#productScopeSelect').dispatchEvent(new Event('change', { bubbles: true })); await wait();
@@ -151,15 +151,15 @@ app.whenReady().then(async () => {
       const runningInspectorRuntime = [...document.querySelectorAll('#platformWorkInspector .fact-row')].find((row) => row.querySelector('small')?.textContent === '关联 Runtime')?.querySelector('strong')?.textContent || '';
       const runningInspectorAction = document.querySelector('[data-work-task-action="review"]')?.textContent || '';
       click('[data-work-task-action="review"]'); await wait();
-      const runningWorkbenchActive = document.querySelector('#workbenchView').classList.contains('is-active');
-      const runningWorkbenchRun = [...document.querySelectorAll('#workbenchEvidence .fact-row')].find((row) => row.querySelector('small')?.textContent === 'Run')?.querySelector('strong')?.textContent || '';
+      const runningWorkbenchActive = document.querySelector('#chatView').matches('.is-active.auto-chat');
+      const runningWorkbenchRun = [...document.querySelectorAll('#autoChatFacts .fact-row')].find((row) => row.querySelector('small')?.textContent === 'Run')?.querySelector('strong')?.textContent || '';
       click('[data-page="work"]'); await wait();
       click('[data-work-state="in_progress"]'); await wait();
       await window.arckitDesktop.setTestActiveExecutions([]);
       await window.arckitDesktop.emitTestAutomationEvent(); await wait(); await wait();
       const missingRuntimeAction = document.querySelector('[data-work-task-action="review"]')?.textContent || '';
       click('[data-work-task-action="review"]'); await wait();
-      const missingRuntimeRecoveryActive = document.querySelector('#recoveryView').classList.contains('is-active');
+      const missingRuntimeRecoveryActive = document.querySelector('#chatView').matches('.is-active.auto-chat');
       click('[data-page="work"]'); await wait();
       click('[data-work-state="in_progress"]'); await wait();
       await window.arckitDesktop.setTestActiveExecutions([
@@ -169,7 +169,7 @@ app.whenReady().then(async () => {
       await window.arckitDesktop.emitTestAutomationEvent(); await wait(); await wait();
       const multipleRuntimeAction = document.querySelector('[data-work-task-action="review"]')?.textContent || '';
       click('[data-work-task-action="review"]'); await wait();
-      const multipleRuntimeRecoveryActive = document.querySelector('#recoveryView').classList.contains('is-active');
+      const multipleRuntimeRecoveryActive = document.querySelector('#chatView').matches('.is-active.auto-chat');
       click('[data-page="work"]'); await wait();
       click('[data-work-state="in_progress"]'); await wait();
       await window.arckitDesktop.setTestActiveExecutions([
@@ -179,7 +179,7 @@ app.whenReady().then(async () => {
       await window.arckitDesktop.emitTestAutomationEvent(); await wait(); await wait();
       const invalidWorkspaceAction = document.querySelector('[data-work-task-action="review"]')?.textContent || '';
       click('[data-work-task-action="review"]'); await wait();
-      const invalidWorkspaceRecoveryActive = document.querySelector('#recoveryView').classList.contains('is-active');
+      const invalidWorkspaceRecoveryActive = document.querySelector('#chatView').matches('.is-active.auto-chat');
       click('[data-page="work"]'); await wait();
       click('[data-work-state="in_progress"]'); await wait();
       await window.arckitDesktop.setTestWorkRuntimeWorkspaceValid(true);
@@ -276,11 +276,13 @@ app.whenReady().then(async () => {
       document.querySelector('[name="invite_code"]').value = 'JOIN-CODE';
       document.querySelector('#platformActionForm').requestSubmit(); await wait();
       return { accountName, authIdentity, productScopeProjectIds, automationBindingProjectIds, automationFeedbackIds, hasGlobalRecoveryAction, currentRunText, ordinaryQueueInitiallyVisible, acceptanceOnlyPressed, ordinaryQueueHidden, feedbackQueueVisible, selectedProductTaskDefault, selectedProductExecutorOptions, initialExecutorAutomationHelp, currentUserReviewAutomationHelp, currentUserPendingAutomationHelp, otherUserPendingAutomationHelp, productSwitchAutomationHelp, executorGuidanceCallCountBefore, executorGuidanceCallCountAfter, selectedProductTagLabels, priorityOptionLabels, switchedProductExecutorOptions, switchedProductParentIds, switchedProductTagLabels, createdTaskTagId, editedTaskTagVisible, deletedTaskTagAbsent, allProductsTaskDefault, workStateIds, pendingStatusCount, scopePersistedInWork, workInspectorTitle, workInspectorText, workInspectorProduct, workInspectorRuntime, workInspectorHasProductProperty, workExecutorCells, workInspectorExecutor, selectedWorkRows, editExecutorOptions, editPriorityValue, editSelectedTagIds, completedHasAcceptanceComposer, completedInspectorText, completedInspectorRuntime, acceptanceFeedbackLayout, runningInspectorRuntime, runningInspectorAction, runningWorkbenchActive, runningWorkbenchRun, missingRuntimeAction, missingRuntimeRecoveryActive, multipleRuntimeAction, multipleRuntimeRecoveryActive, invalidWorkspaceAction, invalidWorkspaceRecoveryActive, interleavedRefreshInitialAction, interleavedRefreshFinalAction, acceptedHasAcceptanceComposer, acceptedInspectorText, todayProductIds, todayTaskMeta, ordinaryFeedbackIds, scopePersistedInFeedback, feedbackHasCreateButton, feedbackHasVersionText, feedbackInspectorText, feedbackImageLoaded, feedbackDetailScrollsInternally, singleFeedbackRowHeight, selectedFeedbackRows, searchedFeedbackIds, convertedFeedbackIds, linkedFeedbackHasTaskAction, oldestFeedbackIds, feedbackActionLabels, feedbackTaskContent, feedbackExecutorOptions, automationNavCount, feedbackQueueNavCount, attentionNavCount, hasAddLocalOption, initialHeading, matrixRows, memberText, memberProjectHasInvite, memberProjectHasBindingAction, memberProjectHasParticipationAction, inviteFormTitle, inviteResultTitle, inviteResultLead, inviteResultText, editHasOrganizationMutation, editScopeIsReadonly, worksetChoices, rendererErrors, calls: await window.arckitDesktop.getTestCalls() };
-    })()`);
+    } catch(error) {console.error(error.stack);throw error;} })()`);
     process.stdout.write(`${JSON.stringify({ ...result, errors })}\n`);
+  } catch(error) {
+    throw new Error([error.stack,...errors].join("\n"),{cause:error});
   } finally {
     window.destroy();
-    await rm(userData, { recursive: true, force: true });
-    app.exit(0);
+    await rm(userData, { recursive: true, force: true, maxRetries: 4 });
   }
+  app.exit(0);
 }).catch((error) => { process.stderr.write(`${error.stack || error.message}\n`); app.exit(1); });

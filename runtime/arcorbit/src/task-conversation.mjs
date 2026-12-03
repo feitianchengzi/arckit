@@ -35,7 +35,7 @@ export function createTaskConversation({ runManager, automation, validateInput =
       const run = runManager.taskConversationRun(session);
       if (!run) return false;
       const prompt = await validateInput(input, session);
-      await runManager.controlRun(run.id, { type: 'steer', request_id: input.client_request_id, message: input.text, prompt, native_context: input.native_context });
+      await runManager.controlRun(run.id, { type: 'steer', source: 'task_chat', request_id: input.client_request_id, message: input.text, prompt, native_context: input.native_context });
       await runManager.updateDesktopChatMetadata(store => {
         const s = findSessionById(store, session.id)?.session;
         if (s) { s.chat_has_messages=true; s.last_message_at=new Date().toISOString(); }

@@ -21,7 +21,7 @@ test('the production renderer rebuilds only the visible workspace', async () => 
   const source = await readFile(new URL('../desktop/renderer/renderer.js', import.meta.url), 'utf8');
   const render = source.slice(source.indexOf('function render() {'), source.indexOf('\nfunction renderWorkSurface()'));
   const shared = ['updateTaskCreationAutomation', 'dismissStaleMemberAddSheet', 'renderPageVisibility', 'renderNavigation', 'renderCommandBar', 'renderWorkset', 'renderSyncStatusText'];
-  const pages = { chat: 'renderChat', organization: 'renderOrganization', work: 'renderPlatformWork', feedback: 'renderPlatformFeedback', command: 'renderCommandCenter', tasks: 'renderTaskBrowser', workbench: 'renderWorkbench', recovery: 'renderRecovery' };
+  const pages = { chat: 'renderChat', organization: 'renderOrganization', work: 'renderPlatformWork', feedback: 'renderPlatformFeedback', command: 'renderCommandCenter', tasks: 'renderTaskBrowser' };
   for (const page of [...Object.keys(pages), 'today', 'project-workbench']) {
     const calls = [];
     const context = { state: { page }, ...Object.fromEntries([...shared, ...Object.values(pages)].map(name => [name, () => calls.push(name)])) };

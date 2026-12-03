@@ -1131,7 +1131,7 @@ export function createDesktopRunManager({
       if (!message) throw new Error('Steer message is required.');
       const receipt = await active.inputs.enqueue({
         client_request_id: control.request_id || randomUUID(), content: message,
-        prompt: control.prompt || message, native_context: control.native_context,
+        source: control.source, prompt: control.prompt || message, native_context: control.native_context,
         run_id: runId, session_id: active.run.session_id, task_id: active.run.task_id
       });
       return { ok: true, delivery: receipt };
@@ -1384,6 +1384,7 @@ export function createDesktopRunManager({
     warmRunSummaryIndex,
     readRunResult,
     taskConversationHistory,
+    currentRunChatInstruction: runId => activeRuns.get(runId)?.inputs.currentChatInstruction(),
     taskConversationRun,
     getTaskThreadBinding,
     bindTaskThread,

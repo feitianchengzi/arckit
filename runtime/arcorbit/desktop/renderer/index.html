@@ -183,9 +183,11 @@
           <section id="chatView" class="app-view" data-page-view="chat">
 
             <div class="chat-workspace">
+              <aside id="autoChatList" class="auto-chat-side" aria-label="Auto 执行列表" hidden><label class="auto-chat-project">项目队列<select id="autoChatProject"></select></label><button id="autoChatBack" class="text-button" type="button">← 返回 Auto</button><label><input id="autoChatFilter" type="checkbox"> 需要处理</label><div id="autoChatRows"></div></aside>
+              <aside id="autoChatDetails" class="auto-chat-side" aria-label="执行详情" hidden><h3>执行详情</h3><div id="autoChatFacts"></div><div id="autoChatRecovery"></div><button id="autoChatResume" class="secondary-button" type="button" hidden>恢复此执行</button><details id="autoChatEvidence"><summary>查看运行证据</summary><div id="autoChatEvidenceBody"></div></details></aside>
               <main class="chat-main">
                 <header class="chat-header"><div class="chat-header-copy"><h2 id="chatTitle">新对话</h2></div><div class="chat-header-actions"><button id="chatSessionsToggle" class="secondary-button" type="button" aria-controls="chatSessionsPanel" aria-expanded="false">会话</button><button id="chatDetailsToggle" class="secondary-button" type="button" aria-controls="chatDetailsPanel">详情</button><div class="chat-header-project"><div id="chatWorkspaceLabel" class="chat-project-fixed" hidden><svg class="chat-project-icon" viewBox="0 0 18 18" fill="none" stroke="currentColor" aria-hidden="true"><path d="M2.5 4.5h5l1.5 2h6.5v7.5h-13z"></path><path d="M2.5 6.5h13"></path></svg><span id="chatWorkspaceFixedLabel" class="chat-project-label">Product Workspace</span></div><button id="chatProjectMenuButton" class="chat-project-menu-button" type="button" aria-label="选择项目" aria-haspopup="listbox" aria-controls="chatProjectMenu" aria-expanded="false"><svg class="chat-project-icon" viewBox="0 0 18 18" fill="none" stroke="currentColor" aria-hidden="true"><path d="M2.5 4.5h5l1.5 2h6.5v7.5h-13z"></path><path d="M2.5 6.5h13"></path></svg><span id="chatProjectMenuLabel" class="chat-project-label">Product Workspace</span><span class="chat-project-chevron" aria-hidden="true">⌄</span></button><div id="chatProjectMenu" class="chat-project-menu-popover" role="listbox" aria-label="新会话所属项目" hidden></div></div><div class="chat-session-menu"><button id="chatSessionMenuButton" class="text-button chat-session-menu-button" type="button" aria-label="会话操作" aria-haspopup="menu" aria-controls="chatSessionMenu" aria-expanded="false">•••</button><div id="chatSessionMenu" class="chat-session-menu-popover" role="menu" hidden><button id="renameChatButton" type="button" role="menuitem">重命名</button><button id="deleteChatButton" class="danger" type="button" role="menuitem">删除会话</button></div></div></div></header>
-                <div id="chatErrorHost"></div>
+                <div id="autoChatQuestion" role="status" hidden></div><div id="chatErrorHost"></div>
                 <div id="chatTranscript" class="conversation-surface chat-transcript" aria-live="polite" aria-label="Chat 消息"></div>
                 <button id="chatJumpLatestButton" class="chat-jump-latest hidden" type="button">回到最新 ↓</button>
                 <footer class="chat-composer"><div id="chatComposerResize" class="chat-composer-resize" role="separator" tabindex="0" aria-label="调整输入框高度" aria-orientation="horizontal"></div><textarea id="chatInput" rows="3" placeholder="向 Codex 提问或说明希望它在当前项目中完成什么…"></textarea><div class="chat-composer-foot"><button id="chatSkillsButton" class="secondary-button" type="button" title="配置 Chat 可用技能">技能</button><div class="chat-composer-config" aria-label="当前对话 Codex 配置"><label class="chat-composer-setting"><span>Model</span><select id="chatCodexModel" aria-label="Model"></select></label><label class="chat-composer-setting"><span>Level</span><select id="chatCodexEffort" aria-label="Level"></select></label></div><small id="chatComposerHint">Enter 发送 · Shift+Enter 换行</small><button id="chatStopButton" class="secondary-button hidden" type="button"><svg class="ui-icon" aria-hidden="true"><use href="#icon-stop"></use></svg>停止</button><button id="chatSendButton" class="primary-button" type="button">发送</button></div></footer>
@@ -244,7 +246,7 @@
               </div>
 
               <div id="metricGrid" class="metric-grid"></div>
-              <div id="attentionHost"></div>
+              <div id="attentionHost"></div><div id="recoveryList" class="recovery-list"></div>
 
               <div class="command-grid">
                 <div class="command-main">
@@ -300,17 +302,9 @@
             </div>
           </section>
 
-          <section id="workbenchView" class="app-view" data-page-view="workbench">
-            <div class="workbench-layout">
-              <aside class="workbench-context"><button id="backFromWorkbenchButton" class="text-button" type="button">← 返回自动化</button><div class="workbench-side-controls"><span id="workbenchMode" class="status-pill pending_review">只读审查</span><button id="interveneCurrentButton" class="secondary-button hidden" type="button">介入当前运行</button></div><div id="workbenchExecutionActions"></div><div id="workbenchContext"></div></aside>
-              <section class="workbench-transcript"><div class="workbench-heading"><div><p class="eyebrow">INTERVENTION WORKBENCH</p><h1 id="workbenchTitle">人工介入</h1></div></div><div class="transcript-scroll-area"><div id="transcriptList" class="conversation-surface chat-transcript" aria-live="polite" aria-label="Automation 对话消息"></div><button id="jumpToLatestButton" class="chat-jump-latest hidden" type="button">回到最新 ↓</button></div><div id="interventionComposer" class="intervention-composer hidden"><textarea id="interventionInput" rows="4" placeholder="提供授权、事实或决策，并说明恢复条件…"></textarea><button id="submitInterventionButton" class="primary-button" type="button">提交并恢复自动化</button></div></section>
-              <aside class="workbench-evidence"><h3>执行全貌与证据</h3><div id="workbenchEvidence"></div></aside>
-            </div>
-          </section>
 
-          <section id="recoveryView" class="app-view" data-page-view="recovery">
-            <div class="page recovery-page"><div class="page-heading split-heading"><div><p class="eyebrow">AUTOMATION RECOVERY CENTER</p><h1>恢复一致性</h1><p>对齐服务器任务、本地 Runtime 和 ledger 证据后再恢复队列。</p></div><button id="backFromRecoveryButton" class="secondary-button" type="button">返回自动化</button></div><div id="recoveryList" class="recovery-list"></div></div>
-          </section>
+
+
         </div>
       </main>
     </div>

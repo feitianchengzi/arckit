@@ -723,8 +723,8 @@ test("Chat Renderer separates stream patches from coalesced structural refreshes
 
 test("Chat Git activation avoids focus-wide refresh and batches local status rendering", async () => {
   const [source, main] = await Promise.all([readFile(rendererPath, "utf8"), readFile(desktopMainPath, "utf8")]);
-  const binding = source.slice(source.indexOf("globalThis.arcorbitChatGit ="), source.indexOf("const workbenchConversationSurface"));
-  const localRender = source.slice(source.indexOf("function scheduleChatGitRender"), source.indexOf("const workbenchConversationSurface"));
+  const binding = source.slice(source.indexOf("globalThis.arcorbitChatGit ="), source.indexOf("initializeWindowControls({"));
+  const localRender = source.slice(source.indexOf("function scheduleChatGitRender"), source.indexOf("initializeWindowControls({"));
   const createWindow = main.slice(main.indexOf("async function createWindow"), main.indexOf("async function runRendererLoadSmoke"));
 
   assert.match(binding, /onChange: scheduleChatGitRender/);
@@ -738,7 +738,7 @@ test("Chat Git activation avoids focus-wide refresh and batches local status ren
 
 test("Chat navigation renders the cached page before starting its background refresh", async () => {
   const source = await readFile(rendererPath, "utf8");
-  const start = source.indexOf("function showPage(page)");
+  const start = source.indexOf("function showPage(page,");
   const end = source.indexOf("\nasync function openSettings", start);
   const chatBranch = source.slice(start, end);
 
@@ -847,7 +847,7 @@ test("Automation activity invalidation refreshes only the visible Run surface", 
   assert.match(activityRefresh, /activityEventOwnerIsVisible/);
   assert.match(activityRefresh, /renderCurrentRun\(/);
   assert.doesNotMatch(activityRefresh, /renderCommandCenter\(/);
-  assert.match(activityRefresh, /renderWorkbench\(\)/);
+  assert.match(activityRefresh, /renderAutoChat\(\)/);
   assert.doesNotMatch(activityRefresh, /automationSnapshot|platformSnapshot|getAuthStatus|render\(\)|routeAuthentication/);
 });
 
@@ -1682,7 +1682,7 @@ test("ADVANCE owns one top product-set scope while Work and Automation own their
   assert.doesNotMatch(html.slice(html.indexOf('id="feedbackView"'), html.indexOf('id="commandView"')), /验收问题队列|验收反馈|acceptanceFeedbackPlatformTable/);
   assert.match(source, /state\.platform\.feedback_v1 \|\| \[\]\)\.filter\(platformItemMatchesSelectedProject\)\.length/);
   assert.match(source, /function activeExecutionMatchesSelectedProject\(active\) \{\s+return Boolean\(active\);/);
-  assert.match(source, /snapshot\.recovery_items\.length/);
+  assert.match(source, /snapshot\.recovery_items\.filter/);
   assert.match(source, /state\.acceptanceFeedbackOnly = !state\.acceptanceFeedbackOnly/);
   assert.match(source, /els\.ordinaryQueueCard\.classList\.toggle\("hidden", state\.acceptanceFeedbackOnly\)/);
   assert.match(source, /platform\.product_workspaces \|\| \[\]\)\.filter\(platformItemMatchesSelectedProject\)/);
@@ -1765,7 +1765,7 @@ test("Work exposes local-projection filters, task hierarchy, complete detail, su
   assert.match(source, /function workInspectorRuntimeNavigation\(task, automationTask, workspace\)/);
   assert.match(source, /activeExecutions\.length === 1 && workspaceValid/);
   assert.match(source, /function workInspectorActions\(task, automationTask, workspace, canManage\)/);
-  assert.match(source, /runtimeNavigation\.destination === "runtime" \? "打开运行" : "进入恢复中心"/);
+  assert.match(source, /label: "打开 Auto 对话"/);
   assert.match(source, /async function executeWorkTaskAction\(task, automationTask, workspace, action\)[\s\S]+api\.selectAutomationExecution\(target\.execution\.execution_id\)[\s\S]+openWorkbench\("review", target\.execution\.run_id/);
   assert.match(source, /async function executeWorkTaskAction\(task, automationTask, workspace, action\)[\s\S]+executeManagedAction\("task\.update",[\s\S]+expected_state: transition\[1\]/);
   assert.match(source, /const acceptanceSelection = action === "accept" \? workAcceptanceSelectionTarget\(task\.id\) : ""/);
@@ -1867,22 +1867,12 @@ test("desktop exposes Task Browser, on-demand Workbench, and Recovery Center as 
   assert.doesNotMatch(source, /els\.searchButton|event\.key\.toLowerCase\(\) === "k"/);
   assert.match(source, /data-feedback-task[\s\S]*else openTaskBrowser\(task\?\.state \|\| "completed", task\?\.id \|\| row\.dataset\.feedbackTask\)/);
   assert.match(source, /data-queue-task[\s\S]*openTaskBrowser\("pending", row\.dataset\.queueTask\)/);
-  assert.match(html, /INTERVENTION WORKBENCH/);
-  assert.match(html, /data-page-view="workbench"/);
-  assert.match(html, /AUTOMATION RECOVERY CENTER/);
-  assert.match(html, /data-page-view="recovery"/);
-  assert.match(source, /openWorkbench\("intervention"\)/);
-  assert.match(source, /els\.interventionComposer\.classList\.toggle\("hidden", !canSend\)/);
-  assert.match(html, /id="interveneCurrentButton"/);
-  assert.match(source, /state\.interventionSubmitting = true/);
-  assert.match(source, /api\.manageAutomationExecution/);
+  assert.doesNotMatch(html, /data-page-view="(?:workbench|recovery)"/);
+  assert.match(html, /id="autoChatRows"/);
+  assert.match(html, /id="autoChatRecovery"/);
+  assert.match(source, /await api.chatNativeOpen/);
+  assert.match(source, /await chatStateCoordinator.selectSession/);
   assert.match(source, /api\.resolveAutomationRecovery/);
-  assert.match(source, /api\.updateAutomationTaskState/);
-  assert.match(source, /state\.workbenchRun \|\| active\?\.active_run/);
-  assert.match(source, /state\.workbenchCompletion\?\.local_project_id/);
-  assert.match(source, /api\.listMessages\(localProjectId, run\.session_id\)/);
-  assert.match(source, /message\.task_id/);
-  assert.match(source, /Task Session/);
   assert.match(source, /import \{ taskDisplayTitle \} from "\.\.\/\.\.\/src\/task-display-title\.mjs"/);
   assert.match(source, /const inspectorHtml = `<section class="work-inspector-section work-inspector-identity">[\s\S]+<section class="work-inspector-section work-inspector-content">[\s\S]+<article class="task-markdown-detail">\$\{renderRestrictedMarkdown\(task\.content\)\}/);
   assert.match(source, /taskInspector\.innerHTML = `<h2>待办 \$\{escapeHtml\(task\.id\)\}<\/h2><p>\$\{escapeHtml\(task\.content/);
@@ -1902,19 +1892,18 @@ test("desktop exposes Task Browser, on-demand Workbench, and Recovery Center as 
   assert.match(source, /上下文压缩/);
   assert.match(source, /context_compactions/);
   assert.match(source, /Git 收尾/);
-  assert.match(source, /api\.listMessages\(localProjectId, run\.session_id\)/);
-  assert.equal((source.match(/createConversationSurface\(\{/g) || []).length, 2);
-  assert.equal((source.match(/performAction: runAction/g) || []).length, 6);
+  assert.match(source, /api\.runActivitySnapshot/);
+  assert.equal((source.match(/createConversationSurface\(\{/g) || []).length, 1);
+  assert.equal((source.match(/performAction: runAction/g) || []).length, 5);
   assert.match(source, /chatConversationSurface\.render/);
-  assert.match(source, /workbenchConversationSurface\.render/);
+  assert.doesNotMatch(source, /workbenchConversationSurface/);
   assert.match(conversationSurface, /renderConversationSurfaceMessage/);
   assert.match(source, /run\.activity_changed/);
   assert.match(source, /artifact_paths\?\.messages_file/);
   assert.doesNotMatch(source, /renderRunPlan\(activity\)|renderExecutionEvidence\(activity\)|raw_events/);
-  assert.match(source, /artifact_ownership_scan\?\.implementation_evidence/);
-  assert.equal((html.match(/class="conversation-surface chat-transcript"/g) || []).length, 3);
-  assert.match(html, /class="transcript-scroll-area"/);
-  assert.match(html, /id="jumpToLatestButton"/);
+  assert.match(source, /renderAutoEvidence/);
+  assert.equal((html.match(/class="conversation-surface chat-transcript"/g) || []).length, 2);
+  assert.match(html, /id="chatJumpLatestButton"/);
   assert.doesNotMatch(source, /transcriptFollowingLatest|chatFollowingLatest/);
   assert.match(conversationSurface, /isNearBottom/);
   assert.match(source, /renderLoopStatus/);

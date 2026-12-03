@@ -176,7 +176,7 @@ export function deriveAutomationGuidance({ automation = {}, platform = {}, selec
   const queue = (automation.queue || []).filter((task) => inScope(task, selectedProjectId));
   const tasks = (automation.tasks || []).filter((task) => inScope(task, selectedProjectId));
   const errors = platform.errors || [];
-  const recovery = (automation.recovery_items || [])[0];
+  const recovery = (automation.recovery_items || []).find(item=>inScope(item,selectedProjectId) || !projectId(item));
   const attention = (automation.attention_items || []).find((item) => inScope(item, selectedProjectId));
   if (recovery || attention) return action("human_attention", { title: recovery ? "恢复当前自动化" : "处理当前人工事项", reason: text(recovery?.message || attention?.question || attention?.reason), action_id: recovery ? "open_recovery" : "open_attention", action_label: "立即处理" });
   if (platform.source_status === "degraded" || errors.length || ["error", "degraded"].includes(automation.source_status)) return action("unknown", { title: "队列状态部分未知", reason: "同步未完成，不能把未知候选报告为空队列。", action_id: "retry_refresh", action_label: "重新读取" });

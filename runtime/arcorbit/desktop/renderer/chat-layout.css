@@ -127,6 +127,20 @@ html:has(body.chat-active), body.chat-active { min-width:0; min-height:0; }
  #chatView .chat-header-actions { flex-wrap:wrap; }
 }
 
+#chatView.auto-chat .chat-workspace { display:grid; grid-template-columns:minmax(145px,19%) minmax(0,1fr) minmax(180px,23%); }
+#chatView.auto-chat :is(#chatSessionsPanel,#chatDetailsPanel,#chatDetailsToggle,#chatSessionsToggle,#chatSessionMenuButton) { display:none; }
+.auto-chat-side {grid-row:1;overflow:auto;padding:12px;background:var(--semantic-elevated);}
+#autoChatList {grid-column:1;border-right:1px solid var(--semantic-divider);}
+#autoChatDetails {grid-column:3;border-left:1px solid var(--semantic-divider);}
+.auto-chat-project {display:grid;gap:4px;margin-bottom:8px;}
+#autoChatProject {width:100%;min-width:0;}
+#autoChatRows strong {overflow:hidden;text-overflow:ellipsis;}
+#autoChatRows button {display:grid;grid-template-columns:minmax(0,1fr) auto;white-space:nowrap;align-items:center;width:100%;gap:6px;text-align:left;margin:2px 0;padding:5px 4px;border:0;background:transparent;color:inherit;cursor:pointer;}
+#autoChatRows button[aria-current=true] {background:var(--semantic-nav-selected);}
+#autoChatRows small {color:var(--semantic-muted);}
+#autoChatQuestion:not([hidden]) {padding:8px 16px;border-bottom:1px solid var(--semantic-divider);}
+@media(max-width:900px){#chatView.auto-chat .chat-workspace{grid-template-columns:minmax(100px,20%) minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto;}#autoChatDetails{grid-column:1/-1;grid-row:2;max-height:24vh;}}
+
 .chat-consultation-entry { flex: 0 0 auto; }
 .chat-consultation-linked {
   display: flex;

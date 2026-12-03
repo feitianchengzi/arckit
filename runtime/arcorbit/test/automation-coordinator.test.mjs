@@ -47,6 +47,21 @@ test("queue remains deterministic and excludes ineligible tasks", () => {
   assert.deepEqual(queue.map((item) => item.id), ["1", "2"]);
 });
 
+test('explicit enqueue uses project membership with a UUID account identity', async t=>{
+  const store=multiProjectStore(1);
+  store.automation.queue_paused=true;
+  const snapshot=store.automation.snapshot;
+  snapshot.user={id:'account-uuid'};
+  snapshot.projects[0].current_user_id='42';
+  snapshot.tasks[0].executor_id='other';
+  const coordinator=createAutomationCoordinator({runManager:fakeRunManager(store,[])});
+  t.after(()=>coordinator.dispose());
+  await assert.rejects(coordinator.enqueueTask('task-1'),/分配给自己/);
+  snapshot.tasks[0].executor_id=42;
+  await coordinator.enqueueTask('task-1');
+  assert.equal(store.automation.requested_tasks['task-1'],'remote-1');
+});
+
 test("Automation projects come from the Catalog even before task readiness exists", async () => {
   const store = normalizeStore({
     version: DESKTOP_STORE_VERSION,

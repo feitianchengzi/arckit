@@ -18,13 +18,16 @@ test('input outbox persists before sending, deduplicates retries, queues turn ga
   const dir=await mkdtemp(join(tmpdir(),'arcorbit-input-'));const file=join(dir,'inputs.json');const sent=[];
   const queue=createRunInputQueue({file,send:packet=>sent.push(packet)});
   try {
-    await queue.enqueue({client_request_id:'a',content:'first'});
+    await queue.enqueue({client_request_id:'a',content:'first',source:'task_chat'});
     assert.equal(sent.length,0);assert.equal(JSON.parse(await readFile(file))[0].delivery_status,'queued');
     await queue.turn('turn-1');assert.equal(sent.length,1);
     await queue.enqueue({client_request_id:'a',content:'first'});assert.equal(sent.length,1);
     await queue.acknowledge({request_id:'a',status:'queued'});
     await queue.turn('turn-2');assert.equal(sent.length,2);
     await queue.acknowledge({request_id:'a',status:'delivered'});
+    assert.deepEqual(queue.currentChatInstruction(),{message_id:'a',content:'first'});
+    await queue.turn('turn-3');
+    assert.equal(queue.currentChatInstruction(),null);
     assert.equal(queue.messages()[0].delivery_status,'delivered');
     await queue.enqueue({client_request_id:'b',content:'uncertain'});
     assert.equal((await readRunInputs(file))[1].delivery_status,'unknown');

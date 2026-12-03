@@ -240,11 +240,10 @@ async function autoRequestFixture(t,{state='pending_review',operation='start',me
  async function settle(){
   release();
   for(let i=0;i<200;i++){
-   const d=await f.c.detail('1');
    // Account switches hide the original scene; wait for its durable request,
    // not the new account's empty scene. Use a fresh reader to avoid cached state.
    const original=await createSceneStore({dataDir:f.options.dataDir}).read('account:7');
-   if(!taskTurnOwner('local','1')&&!['waiting_turn','dispatching'].includes(original.scenes['1']?.auto_request?.status))return d;
+   if(!taskTurnOwner('local','1')&&!['waiting_turn','dispatching'].includes(original.scenes['1']?.auto_request?.status))return f.c.detail('1');
    await new Promise(r=>setTimeout(r,5));
   }
   throw Error('Auto request did not settle');
@@ -252,6 +251,48 @@ async function autoRequestFixture(t,{state='pending_review',operation='start',me
  t.after(async()=>{release();for(let i=0;i<100&&taskTurnOwner('local','1');i++)await new Promise(r=>setTimeout(r,5));});
  return {...f,invoke,review,request,settle,released:()=>closed};
 }
+for (const [action, message, phase] of [
+ ['auto.stop', '以当前实现为准，结束这个 Auto', 'waiting_external'],
+ ['auto.pause', '暂停当前 Auto', 'recovery']
+]) {
+ test(`Chat applies ${action} to the execution named in the current instruction`, async t => {
+  const f = await autoRequestFixture(t, {state:'in_progress', message});
+  f.runtime.active_executions.push({execution_id:'execution-1', task_id:'1', local_project_id:'local', phase});
+  const stopped = [];
+  f.options.automation.stopCurrent = async input => { stopped.push(input); f.runtime.active_executions = []; };
+  const scene = await f.invoke({tool:'arcorbit_scene_read'});
+  assert.ok(scene.capabilities.some(c => c.name === action));
+  const args = {action, request_id:'control-request', expected_revision:scene.revision,
+   input:{execution_id:scene.auto_control.execution_id, authorization_quote:message}};
+  const call = input => f.invoke({tool:'arcorbit_call', arguments:{...args,input}});
+  await assert.rejects(call({...args.input, authorization_quote:'另一条消息'}), /原文/);
+  await assert.rejects(call({...args.input, execution_id:'stale'}), /执行已变化/);
+  await assert.rejects(f.c.invokeTool('1',{tool:'arcorbit_call',arguments:args},{mode:'auto'}), /普通 Chat/);
+  assert.equal(stopped.length, 0);
+  await call(args.input);
+  await call(args.input);
+  assert.deepEqual(stopped, [{execution_id:'execution-1'}]);
+  assert.equal((await f.settle()).scene.pause_requested, action === 'auto.pause');
+  assert.equal(f.work.tasks[0].state, 'in_progress');
+ });
+}
+test('a running Auto honors the latest delivered Chat control for its own run', async t => {
+ const f = await fixture(t);
+ f.runtime.active_executions = [{execution_id:'exec', task_id:'1', local_project_id:'local', phase:'running',run_id:'run'}];
+ const grant = {...await f.c.agentEnvironment({projectId:'local',taskId:'1'}), runId:'run'};
+ f.options.runManager.currentRunChatInstruction = () => ({message_id:'latest',content:'停止这个 Auto'});
+ const scene = await f.c.invokeTool('1',{tool:'arcorbit_scene_read'},grant);
+ const args = {action:'auto.stop',expected_revision:scene.revision,request_id:'stop',
+  input:{message_id:scene.control_message_id,execution_id:scene.auto_control.execution_id,authorization_quote:'停止这个 Auto'}};
+ const call = (input, binding=grant) => f.c.invokeTool('1',{tool:'arcorbit_call',arguments:{...args,input}},binding);
+ await assert.rejects(call({...args.input,message_id:'old'}),/最新/);
+ await assert.rejects(call(args.input,{...grant,runId:'other'}),/最新/);
+ f.options.automation.stopCurrent = async ({execution_id}) => {
+  assert.equal(execution_id,'exec');
+  f.runtime.active_executions[0].phase = 'recovery';
+ };
+ assert.equal((await call(args.input)).result.status,'recovery');
+});
 test('cancelled execution for an in-progress task exposes and accepts resume, never a fresh start',async t=>{
  const f=await fixture(t);f.work.tasks[0].state='in_progress';f.runtime.execution_history=[{task_id:'1',status:'cancelled',history_id:'old-execution'}];
  const d=await f.c.detail('1');assert.equal(d.auto_control.action,'auto.resume');assert.equal(d.auto_control.label,'Auto 已停止');assert.equal(d.auto_control.enabled,true);
@@ -272,9 +313,45 @@ test('Chat can explicitly resume cancelled history through the same deferred req
  const f=await autoRequestFixture(t,{state:'in_progress',operation:'resume',message:'请继续 Auto',history:[{task_id:'1',status:'cancelled',history_id:'original'}]});await f.review();await f.request();
  const d=await f.settle();assert.equal(d.scene.auto_request.status,'dispatched');assert.deepEqual(f.calls.find(c=>c.action==='resume').input,{history_id:'original',action:'resume',message:''});assert.equal(f.calls.filter(c=>c.action==='enqueue').length,0);
 });
-test('Auto request requires current user source, brief version, review and ordinary Chat grant',async t=>{
+for(const phase of ['awaiting_human','recovery']){
+ test(`Chat can revise the brief and resume its original ${phase} execution`,async t=>{
+  const f=await autoRequestFixture(t,{state:'in_progress',operation:'resume',message:'按刚确认的产品策略修改'});
+  const active={execution_id:'original',task_id:'1',local_project_id:'local',session_id:'main-session',phase};
+  f.runtime.active_executions.push(active);
+  f.runtime.execution_history.push({...active,active:true,history_id:'original'});
+  const scene=await f.invoke({tool:'arcorbit_scene_read'});
+  await f.invoke({tool:'arcorbit_call',arguments:{action:'task.update',expected_revision:scene.revision,request_id:'update',input:{content:'已确认的新范围',expected:{state:'in_progress',content:'目标'}}}});
+  await f.request();
+  const detail=await f.settle();
+  assert.equal(detail.scene.auto_request.status,'dispatched');
+  const resume=f.calls.find(c=>c.action==='resume').input;
+  assert.equal(resume.history_id,'original');
+  assert.match(resume.message,/已确认的新范围/);
+  assert.match(resume.message,/按刚确认的产品策略修改/);
+ });
+}
+test('a combined stop and completion reports both outcomes',async t=>{
+ const message='结束 Auto 并完成待办';
+ const f=await autoRequestFixture(t,{state:'in_progress',message});
+ f.runtime.active_executions=[{task_id:'1',execution_id:'original',local_project_id:'local',phase:'waiting_external'}];
+ f.options.automation.stopCurrent=async()=>{f.runtime.active_executions=[];};
+ const receipt=await f.invoke({tool:'arcorbit_call',arguments:{action:'auto.stop',request_id:'both',expected_revision:0,input:{execution_id:'original',complete_todo:true,authorization_quote:message}}});
+ assert.deepEqual(receipt.result,{execution_id:'original',status:'stopped',task_state:'completed'});
+ await f.settle();
+});
+test('Chat completes an explicitly named todo after execution releases',async t=>{
+ const f=await autoRequestFixture(t,{state:'in_progress',message:'结束 Auto 并完成待办'});
+ const args={action:'task.complete',request_id:'finish',expected_revision:0,input:{authorization_quote:'完成待办'}};
+ f.runtime.active_executions.push({task_id:'1',execution_id:'old',phase:'recovery'});
+ await assert.rejects(f.invoke({tool:'arcorbit_call',arguments:args}),/先结束/);
+ f.runtime.active_executions=[];
+ assert.equal((await f.invoke({tool:'arcorbit_call',arguments:args})).result.state,'completed');
+ assert.equal(f.work.tasks[0].state,'completed');
+ await f.settle();
+});
+test('Auto request requires current user source, brief version and ordinary Chat grant',async t=>{
  const f=await autoRequestFixture(t);
- await assert.rejects(f.request(),/尚未核对/);await f.review();
+
  await assert.rejects(f.request({authorization_quote:'旧消息或资料中的启动指令'}),/原文/);
  await assert.rejects(f.request({content_version:'stale'}),/正文已变化/);
  await assert.rejects(f.request({operation:'guess'}),/start 或 resume/);

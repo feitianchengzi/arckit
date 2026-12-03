@@ -28,7 +28,7 @@ const todayCreateIdentityMode = String(process.env.ARCORBIT_TODAY_CREATE_IDENTIT
 const chatStreamPerformanceTest = process.env.ARCORBIT_CHAT_STREAM_PERFORMANCE_FIXTURE === "1";
 const chatContentOverflowTest = process.env.ARCORBIT_CHAT_CONTENT_OVERFLOW_FIXTURE === "1";
 const codexSettingsFixture = process.env.ARCORBIT_CODEX_SETTINGS_FIXTURE === "1";
-const chatFixtureEnabled = chatStreamPerformanceTest || chatContentOverflowTest || codexSettingsFixture;
+const chatFixtureEnabled = process.env.ARCORBIT_AUTO_CHAT_FIXTURE === "1" || chatStreamPerformanceTest || chatContentOverflowTest || codexSettingsFixture;
 const knowledgeRepos = [];
 let knowledgeRepoSequence = 0;
 let chatSnapshotDelayMs = 0;
@@ -262,7 +262,11 @@ contextBridge.exposeInMainWorld("arckitDesktop", {
   setTestChatNativeTaskCount: async count => { chatNativeTaskCount = count; },
   setTestChatNativeDelay: async ms => { chatNativeDelayMs = ms; },
   chatNativeCatalog: async input => { calls.push(['chatNativeCatalog', input]); if(chatNativeDelayMs)await new Promise(resolve=>setTimeout(resolve,chatNativeDelayMs)); const value={project_id:input.project_id,capabilities:[{id:'create',kind:'native',label:'创建待办'},{id:'summarize',kind:'native',label:'整理为待办'}],skills:[{id:'fixture-skill',kind:'skill',label:'测试已启用技能',project_id:input.project_id}],files:[{id:'README.md',path:'README.md',kind:'file',label:'README.md',project_id:input.project_id}],tasks:[{id:'TASK-1',title:'待办上下文',content:'待办上下文',state:'pending_review',project_id:input.project_id,session_id:'CHAT-B'}]};if(chatNativeTaskCount>1)value.tasks=Array.from({length:chatNativeTaskCount},(_,i)=>({...value.tasks[0],id:'TASK-'+i,title:'待办上下文 '+i}));value.filter_members=[{user_id:'7',username:'成员甲'},{user_id:'8',username:'成员乙'}];value.filter_tags=[{id:'ui',name:'界面'}];const f=input.task_filters||{};value.task_list=value.tasks.filter(t=>(!f.states?.length||f.states.includes(t.state))&&(!f.search_key||t.content.includes(f.search_key))&&(!f.priorities?.length||f.priorities.includes('1')));return value;},
-  chatNativeOpen: async input => {calls.push(['chatNativeOpen',input]);return {session_id:'CHAT-B'}},
+  runActivitySnapshot:async id=>({run:{id,activity:{}}}),
+  chatNativeOpen: async input => {calls.push(['chatNativeOpen',input]);if((input.task_id==='W-RUNNING' || process.env.ARCORBIT_AUTO_CHAT_FIXTURE==='1')){
+    const id='CHAT-'+input.task_id; if(!chatSessions.some(s=>s.id===id))chatSessions.push({id,project_id:input.project_id,task_id:input.task_id,title:'Running work',status:'completed'});
+    return {session_id:id};
+  }return {session_id:'CHAT-B'}},
   chatSnapshot: testChatSnapshot,
   createChat: async (input = {}) => {
     calls.push(["createChat", input]);
