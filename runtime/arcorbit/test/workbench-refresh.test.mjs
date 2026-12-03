@@ -34,16 +34,18 @@ test('the production renderer rebuilds only the visible workspace', async () => 
 test('production sync subscription handles health without scheduling data reads', async () => {
   const source = await readFile(new URL('../desktop/renderer/renderer.js', import.meta.url), 'utf8');
   const subscription = source.slice(source.indexOf('  api.onWorkSyncEvent('), source.indexOf('  api.onChatEvent('));
-  let listener, reads = 0, decisionReads = 0, statusPaints = 0;
+  let listener, reads = 0, decisionReads = 0, globalDecisionReads = 0, statusPaints = 0;
   const context = { api: { onWorkSyncEvent(fn) { listener = fn; } }, state: { page: 'command', snapshot: {} }, applyWorkSyncHealth,
     automationDecisionReviews: { refresh() { decisionReads++; } },
+    chatSessionDecisions: { sync() { globalDecisionReads++; } },
     updateTaskCreationAutomation() {}, renderNavigation() { statusPaints++; }, renderCommandSyncSummary() {}, renderGlobalStatus() {}, scheduleRefresh() { reads++; } };
   vm.runInNewContext(subscription, context);
   for (const type of ['work.sync', 'work.syncing']) listener({ type, projectId: 'p', state: 'connected' });
-  assert.equal(reads, 0); assert.equal(decisionReads, 0); assert.equal(statusPaints, 2);
+  assert.equal(reads, 0); assert.equal(decisionReads, 0); assert.equal(globalDecisionReads, 0); assert.equal(statusPaints, 2);
   listener({ type: 'decision.changed' }); assert.equal(reads, 0); assert.equal(decisionReads, 1);
   listener({ type: 'work.changed' }); listener({ type: 'work.error' }); assert.equal(reads, 2);
   assert.equal(decisionReads, 2);
+  assert.equal(globalDecisionReads, 1);
 });
 
 test('project-scoped changes refresh Chat details and list decisions in their respective scopes', async () => {

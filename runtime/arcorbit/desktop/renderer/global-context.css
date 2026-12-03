@@ -136,3 +136,34 @@ body, body.chat-active{ --layout-commandbar-height:44px; }
 .sync-issues ul { margin:0; padding:10px 12px 10px 26px; border:1px solid var(--semantic-divider); border-radius:8px; max-height:160px; overflow:auto; font-size:12px; line-height:1.6; overflow-wrap:anywhere; }
 .sync-issues li + li { margin-top:8px; }
 .sync-popover-footnote { border-top:1px solid var(--semantic-divider); padding:12px 18px; color:var(--semantic-muted); font-size:11px; line-height:1.6; }
+
+.runtime-popover { width: min(450px, calc(100vw - 24px)); max-height: calc(100vh - 70px); box-sizing: border-box; overflow: auto; }
+.runtime-tabs { display: flex; gap: 4px; padding-bottom: 8px; border-bottom: 1px solid var(--semantic-divider); margin-bottom: 12px; }
+.runtime-tabs button, .runtime-execution-open, [data-execution-more] summary {
+  margin: 0; border: 0; border-radius: 6px; background: transparent; color: var(--semantic-text);
+}
+.runtime-tabs button { min-height: 32px; padding: 4px 8px; font-weight: 600; }
+.runtime-tabs button[aria-selected="true"], .runtime-tabs button:hover, .runtime-execution-open:hover, [data-execution-more] summary:hover {
+  background: var(--semantic-nav-selected);
+}
+.runtime-attention-count { background: var(--semantic-nav-selected); color: var(--semantic-text); border-radius: 1em; padding: 1px 5px; font-size: var(--type-caption); font-weight: 600; }
+#conversationExecutionsList { max-height: min(55vh, calc(100vh - 162px)); overflow: auto; }
+.runtime-execution-group + .runtime-execution-group { margin-top: 10px; }
+.runtime-execution-group h3 { margin: 0 0 3px; color: var(--semantic-muted); font-size: var(--type-caption); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.runtime-execution-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 4px; align-items: start; }
+.runtime-execution-open { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 34px; text-align: left; padding: 5px 6px; }
+.runtime-execution-open strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.runtime-execution-statuses { display: flex; gap: 4px; align-items: center; justify-content: flex-end; flex-wrap: wrap; max-width: 65%; }
+.runtime-execution-statuses .unread, .runtime-execution-statuses .acceptance { color: var(--semantic-text); font-weight: 600; }
+[data-execution-more] { display: contents; }
+[data-execution-more] summary { min-width: 28px; min-height: 34px; line-height: 34px; text-align: center; list-style: none; cursor: pointer; }
+[data-execution-more] summary::-webkit-details-marker { display: none; }
+[data-execution-more] button { grid-column: 1 / -1; justify-self: end; margin: 0 0 4px; }
+.runtime-executions-empty { color: var(--semantic-muted); margin: 0; }
+.runtime-executions-empty button { margin: 0 0 0 6px; }
+@media (max-width: 760px) {
+  #globalControlsSummary { max-width: 120px; }
+  #globalControlsSummaryText { display: inline-block; max-width: 78px; overflow: hidden; text-overflow: ellipsis; vertical-align: top; }
+  .global-controls-menu[open] .global-controls-content { max-height: calc(100vh - 58px); overflow: auto; }
+  #globalRuntimeMenu[open] .runtime-popover { max-height: none; }
+}

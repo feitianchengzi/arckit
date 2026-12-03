@@ -1,0 +1,147 @@
+const taskKey = (project, task) => project && task ? JSON.stringify([String(project), String(task)]) : '';
+const workspaceTaskKey = (workspace, project, task) => workspace && project && task
+  ? JSON.stringify([String(workspace), String(project), String(task)]) : '';
+const activeTurns = new Set(['starting', 'running', 'interrupting']);
+const labels = {
+  running: '执行中',
+  approval: '待审批',
+  decision: '待决策',
+  recovery: '需恢复',
+  external: '等待外部条件',
+  failed: '失败 · 待处理',
+  acceptance: '待验收',
+  completed: '已完成',
+  unread: '已完成 · 待查看',
+  stopped: '已停止',
+};
+const needsAction = new Set(['approval', 'decision', 'recovery', 'failed', 'acceptance', 'external']);
+
+function indexed(items, keyFor) {
+  const index = new Map();
+  for (const item of items) {
+    const key = keyFor(item);
+    if (!key) continue;
+    if (!index.has(key)) index.set(key, []);
+    index.get(key).push(item);
+  }
+  return index;
+}
+
+function autoStarted(item) {
+  return item.started_at || item.claimed_at || item.stopped_at || item.completed_at || item.updated_at || '';
+}
+
+function compareAuto(left, right) {
+  return Number(right.active) - Number(left.active)
+    || autoStarted(right.item).localeCompare(autoStarted(left.item))
+    || Number(right.completed) - Number(left.completed);
+}
+
+function autoState({ item, active, completed }, { attention, recovery }) {
+  const phase = item.phase || item.status;
+  if (active) {
+    if (phase === 'waiting_external' || phase === 'external_wait' || item.intervention_kind === 'external_dependency') return 'external';
+    if (phase === 'recovery' || recovery) return 'recovery';
+    if (phase === 'failed') return 'failed';
+    if (phase === 'awaiting_human' || attention) return 'decision';
+    if (['stopped', 'cancelled', 'cli_handoff'].includes(phase)) return 'stopped';
+    return 'running';
+  }
+  if (completed || phase === 'completed' || phase === 'resolved') {
+    return item.task_state === 'completed' ? 'acceptance' : 'completed';
+  }
+  if (phase === 'failed' || phase === 'blocked') return 'failed';
+  if (phase === 'recovery') return 'recovery';
+  return 'stopped';
+}
+
+function chatState(status) {
+  if (activeTurns.has(status)) return 'running';
+  if (status === 'waiting_approval') return 'approval';
+  if (status === 'failed') return 'failed';
+  if (status === 'completed') return 'completed';
+  return 'stopped';
+}
+
+function matchingIssue(items, runId) {
+  return items?.some(item => !item.run_id || item.run_id === runId);
+}
+
+export function conversationExecutionRows({ sessions = [], projects = [], runtime = {}, decisions = [], preferences = {} } = {}) {
+  const names = new Map(projects.map(project => [String(project.id), project.name]));
+  const autos = [
+    ...(runtime.active_executions || []).map(item => ({ item, active: true, completed: false })),
+    ...(runtime.recent_completions || []).map(item => ({ item, active: false, completed: true })),
+    ...(runtime.stopped_executions || []).map(item => ({ item, active: false, completed: false })),
+    ...(runtime.execution_history || [])
+      .filter(item => item.execution_kind === 'acceptance_feedback' && !item.active && item.status === 'resolved')
+      .map(item => ({ item, active: false, completed: true })),
+  ];
+  const bySession = indexed(autos, ({ item }) => item.session_id && String(item.session_id));
+  const byTask = indexed(autos, ({ item }) => !item.session_id && !item.feedback_id && item.execution_kind !== 'acceptance_feedback'
+    && workspaceTaskKey(item.local_project_id, item.project_id, item.task_id));
+  const taskForSession = session => !session.source_session_id && workspaceTaskKey(session.project_id, session.remote_project_id, session.task_id);
+  const sessionsByTask = indexed(sessions, taskForSession);
+  const issueKey = item => !item.feedback_id && taskKey(item.project_id, item.task_id);
+  const attentionByTask = indexed(runtime.attention_items || [], issueKey);
+  const recoveryByTask = indexed(runtime.recovery_items || [], issueKey);
+  const decisionsByTask = indexed(decisions, issueKey);
+  const rows = [];
+
+  for (const session of sessions) {
+    const projectId = String(session.project_id);
+    if (!names.has(projectId)) continue;
+    const task = taskForSession(session);
+    const taskRuns = sessionsByTask.get(task)?.length === 1 ? byTask.get(task) : [];
+    const autoRuns = [...(bySession.get(session.id) || []), ...(taskRuns || [])]
+      .filter(({ item }) => !item.local_project_id || String(item.local_project_id) === projectId);
+    const latestAuto = autoRuns.sort(compareAuto)[0];
+    const turns = [];
+    if (session.chat_turn) {
+      const turn = session.chat_turn;
+      turns.push({ source: 'chat', key: JSON.stringify(['chat', turn.id || turn.started_at]), startedAt: turn.started_at,
+        firstStartedAt: turn.first_started_at || turn.started_at, state: chatState(turn.status) });
+    }
+    if (latestAuto) {
+      const { item } = latestAuto;
+      const startedAt = autoStarted(item);
+      const identity = item.execution_id || item.run_id || item.history_id || startedAt;
+      const itemTask = item.feedback_id ? '' : taskKey(item.project_id, item.task_id);
+      const pendingDecision = decisionsByTask.has(itemTask);
+      turns.push({ source: 'auto', key: JSON.stringify(['auto', identity]), startedAt,
+        firstStartedAt: autoRuns.map(({ item }) => autoStarted(item)).filter(Boolean).sort()[0] || startedAt,
+        pendingDecision,
+        state: autoState(latestAuto, {
+          attention: matchingIssue(attentionByTask.get(itemTask), item.run_id),
+          recovery: matchingIssue(recoveryByTask.get(itemTask), item.run_id),
+        }) });
+    }
+    if (!turns.length) continue;
+
+    const rowKey = JSON.stringify([projectId, session.id]);
+    const preference = preferences[rowKey] || {};
+    const visibleTurns = turns.filter(turn => preference.removed?.[turn.source] !== turn.key);
+    if (!visibleTurns.length) continue;
+    const firstDate = turn => preference.removed ? turn.startedAt : turn.firstStartedAt;
+    const enteredAt = visibleTurns.map(firstDate).filter(Boolean).sort()[0] || '';
+    const statuses = new Set();
+    const resultKeys = [];
+    for (const turn of visibleTurns) {
+      if (turn.state === 'completed' || turn.state === 'acceptance') {
+        if (preference.viewed?.[turn.source] !== turn.key) {
+          resultKeys.push({ source: turn.source, key: turn.key });
+          statuses.add('unread');
+        } else if (turn.state === 'completed') statuses.add('completed');
+      }
+      if (turn.state !== 'completed') statuses.add(turn.state);
+      if (turn.pendingDecision) statuses.add('decision');
+    }
+    rows.push({
+      rowKey, sessionId: session.id, title: session.title, projectId, project: names.get(projectId),
+      enteredAt, turns, resultKeys,
+      statuses: [...statuses].map(key => ({ key, label: labels[key] })),
+      needsAction: [...statuses].some(key => needsAction.has(key)),
+    });
+  }
+  return rows.sort((left, right) => right.enteredAt.localeCompare(left.enteredAt) || left.rowKey.localeCompare(right.rowKey));
+}

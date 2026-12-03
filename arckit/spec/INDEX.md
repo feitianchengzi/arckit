@@ -23,5 +23,5 @@
   - arcorbit-planned-workspaces.md ArcOrbit Chat 与计划工作空间：定义真实 Codex Chat、待办统一会话与 Conversation Surface，以及 Chat/Auto 各自页面职责、同事协同判断。🟡 (192行)
   - arcorbit-organization-management.md ArcOrbit 组织治理：组织范围、项目权限、同组织成员直接添加、独立邀请加入与分页。✅ (171行)
   - loop-engineering-research.md Loop Engineering 研究输入：保存吴恩达三层 loop、2026 loop 工程架构、Arckit 对应关系和开放问题。⚪ (132行)
-  - arcorbit-project-workbench.md 项目事情台：独立新主交互、持续事情协作和旧页面过渡。✅ (47行)
+  - arcorbit-project-workbench.md 项目事情台：事情协作、全局运行概况与跨项目会话执行跟踪。✅ (49行)
 - all-integration-strategy.md all 候选 Skill 整合策略草案：历史迁移记录，保留 all 角色型研发流水线 skill 包的早期拆解和归并思路，不作为当前路由依据。⚪ (902行)

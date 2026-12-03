@@ -890,6 +890,7 @@ function createLaneAutomationCoordinator({
       : null;
     const selectedProjectId = String(filter.project_id || "all");
     const selectedState = TASK_STATES.includes(filter.state) ? filter.state : "";
+    const tasksByProject = new Map(automation.snapshot.tasks.map(task => [JSON.stringify([String(task.project_id), String(task.id)]), task]));
     const tasks = (filter.include_tasks === false ? [] : automation.snapshot.tasks)
       .filter((task) => selectedProjectId === "all" || String(task.project_id) === selectedProjectId)
       .filter((task) => !selectedState || task.state === selectedState)
@@ -940,6 +941,7 @@ function createLaneAutomationCoordinator({
           title: taskDisplayTitle(item.title, item.task_id),
           local_project_id: item.local_project_id || run?.project_id || "",
           session_id: item.session_id || run?.session_id || "",
+          task_state: tasksByProject.get(JSON.stringify([String(item.project_id), String(item.task_id)]))?.state || "",
           run_status: run?.status || ""
         };
       }),
@@ -2380,10 +2382,9 @@ function createLaneAutomationCoordinator({
         if(active.auto_binding?.decision_collaboration?.protocol==='arcorbit-decision/v1')automation.stopped_executions=upsertById(automation.stopped_executions||[],{...active,id:active.execution_id,phase:'completed',stopped_at:now()});
         automation.recent_completions.unshift({
           task_id: completed.id,
-          ...(active.brief_snapshot?.scheduled_run_id ? {
-            scheduled_run_id: active.brief_snapshot.scheduled_run_id,
-            execution_id: active.execution_id
-          } : {}),
+          ...(active.brief_snapshot?.scheduled_run_id ? { scheduled_run_id: active.brief_snapshot.scheduled_run_id } : {}),
+          execution_id: active.execution_id,
+          started_at: active.started_at || active.claimed_at || "",
           project_id: completed.project_id,
           title: taskDisplayTitle(completed.content, completed.title || completed.id),
           run_id: active.run_id,

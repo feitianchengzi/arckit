@@ -347,7 +347,11 @@ export function createChatCoordinator({
       located.session.brief_pending_message = scheduled ? "" : requestId;
       if (scheduled) located.session.chat_hidden = false;
       located.session.chat_has_messages = true;
+      const hasPreviousTurn = located.session.turn_id || located.session.chat_execution_request_id;
+      located.session.chat_first_execution_at ||= (hasPreviousTurn && located.session.last_message_at) || createdAt;
       located.session.last_message_at = now();
+      located.session.chat_execution_started_at = createdAt;
+      located.session.chat_execution_request_id = requestId;
       located.session.status = "starting";
       located.session.error = "";
       if(!input.preserve_draft){located.session.draft = "";located.session.native_context=normalizeChatContext();}
@@ -933,6 +937,14 @@ function publicSession(session, fallback) {
     task_id:String(session.task_id || ""),remote_project_id:String(session.remote_project_id || ""),source_session_id:String(session.source_session_id || ""),
     native_context:normalizeChatContext(session.native_context),
     status: session.status,
+    chat_turn: session.chat_execution_request_id || session.turn_id || session.retry_client_request_id || ACTIVE_STATUSES.has(session.status) ? {
+      id: session.chat_execution_request_id
+        ? JSON.stringify([session.chat_execution_request_id, session.chat_execution_started_at])
+        : String(session.turn_id || session.retry_client_request_id || ""),
+      first_started_at: String(session.chat_first_execution_at || session.chat_execution_started_at || session.last_message_at || session.created_at || ""),
+      started_at: String(session.chat_execution_started_at || session.last_message_at || session.created_at || ""),
+      status: session.status
+    } : null,
     error: session.error || "",
     retry_client_request_id: session.status === "failed" ? String(session.retry_client_request_id || "") : "",
     ...normalizeCodexExecutionSettings(session, fallback),

@@ -119,6 +119,9 @@ test("ChatCoordinator creates isolated persistent Chat sessions and resumes thei
     snapshot = await waitForChatTerminal(coordinator, sessionId);
     assert.match(sessionId, /^CHAT-/);
     assert.equal(snapshot.sessions[0].status, "completed");
+    const firstTurn = snapshot.sessions[0].chat_turn;
+    assert.equal(firstTurn.status, "completed");
+    assert.ok(firstTurn.id && firstTurn.started_at);
     assert.deepEqual(snapshot.messages.map(({ role, content }) => [role, content]), [
       ["user", "Explain the architecture"], ["assistant", "answer-1"]
     ]);
@@ -140,6 +143,8 @@ test("ChatCoordinator creates isolated persistent Chat sessions and resumes thei
       model: "conversation-model", reasoning_effort: "ultra"
     });
     snapshot = await waitForChatTerminal(coordinator, sessionId);
+    assert.notEqual(snapshot.sessions[0].chat_turn.id, firstTurn.id);
+    assert.equal(snapshot.sessions[0].chat_turn.first_started_at, firstTurn.first_started_at);
     assert.equal(calls.length, 2);
     assert.equal(calls[0].options.resultKind, "chat");
     assert.equal(Object.hasOwn(calls[0].options, "outputSchema"), false);

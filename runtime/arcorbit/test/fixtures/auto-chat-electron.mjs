@@ -155,6 +155,92 @@ try {
     workset:'WORKSET-DEFAULT',scope:'11',title:'Outside Workset Chat',project:'Personal Lab Local',
     transcript:true,scopedList:true,menuClosed:true,standardChat:true
   });
+
+  await win.webContents.executeJavaScript(`(async()=>{
+    const until = async predicate => {
+      for (let n = 0; n < 100; n++) {
+        if (predicate()) return;
+        await new Promise(resolve => setTimeout(resolve, 40));
+      }
+      throw Error('Conversation execution UI did not update: ' + predicate);
+    };
+    const q = selector => document.querySelector(selector);
+    const api = window.arckitDesktop;
+    const row = () => [...document.querySelectorAll('.runtime-execution-row')]
+      .find(item => item.querySelector('strong').textContent === 'Tracked outside project');
+    const setTurn = async (id, status) => api.setTestConversationExecution({
+      id: 'CHAT-TRACKED-21', projectId: 'local-21', title: 'Tracked outside project',
+      message: 'Tracked execution result', turn: { id, status, started_at: id === 'first' ? '2026-12-03T00:00:00Z' : '2026-12-04T00:00:00Z' },
+    });
+    const scope = q('#productScopeSelect');
+    scope.value = '11';
+    scope.dispatchEvent(new Event('change'));
+    await until(() => scope.value === '11');
+    await api.setTestRecoveryItems([]);
+    await api.setTestActiveExecutions([]);
+    await api.emitTestAutomationEvent();
+    await setTurn('first', 'completed');
+    await until(() => row()?.textContent.includes('已完成 · 待查看') && q('#globalRuntimeSummaryText').textContent === '运行空闲');
+    if (q('#globalControlsSummary [data-conversation-execution-count]').hidden) throw Error('Compact control lost the idle attention badge');
+    q('#globalControlsMenu').open = true;
+    q('#globalRuntimeMenu').open = true;
+    if (q('#runtimeOverviewPanel').hidden || !q('#automationEnabled')) throw Error('Original overview actions are unavailable');
+    const overview = q('#runtimeOverviewTab');
+    overview.focus();
+    overview.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    if (document.activeElement.id !== 'conversationExecutionsTab') throw Error('Keyboard could not switch tracker view');
+    const panel = q('#conversationExecutionsList').getBoundingClientRect();
+    if (panel.left < 0 || panel.right > innerWidth || panel.height < 30) throw Error('Execution list does not fit a compact window');
+    row().querySelector('[data-execution-open]').click();
+    await until(() => q('#chatTranscript').textContent.includes('Tracked execution result') && !q('#globalRuntimeMenu').open);
+    if (scope.value !== '11' || q('[data-chat-session-id="CHAT-TRACKED-21"]')) throw Error('Tracking navigation changed the project filter');
+    if (!row()?.textContent.includes('已完成') || row().textContent.includes('待查看')) throw Error('Viewing removed or failed to acknowledge the result');
+    q('#globalControlsMenu').open = true;
+    q('#globalRuntimeMenu').open = true;
+    const more = row().querySelector('summary');
+    more.click();
+    await until(() => more.parentElement.open);
+    const remove = row().querySelector('[data-execution-remove]');
+    if (!remove.getBoundingClientRect().width) throw Error('Remove command is not visible');
+    remove.focus();
+    remove.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    if (more.parentElement.open || !q('#globalRuntimeMenu').open || document.activeElement !== more) throw Error('Escape did not dismiss only the row menu');
+    more.click();
+    row().querySelector('[data-execution-remove]').click();
+    await until(() => !row());
+    if (!q('#globalRuntimeMenu').open) throw Error('Removing a row dismissed the execution list');
+    if (!q('#chatTranscript').textContent.includes('Tracked execution result')) throw Error('Removal changed the original Chat');
+    await setTurn('first', 'failed');
+    await new Promise(resolve => setTimeout(resolve, 100));
+    if (row()) throw Error('Status change resurrected the removed execution');
+    await setTurn('next', 'running');
+    await until(() => row()?.textContent.includes('执行中'));
+    const completed = {
+      execution_id: 'tracked-auto', run_id: 'tracked-run', task_id: 'T-21', project_id: '21',
+      local_project_id: 'local-21', session_id: 'CHAT-T-21', completed_at: '2026-12-03T23:00:00Z',
+    };
+    const autoRow = () => [...document.querySelectorAll('.runtime-execution-row')]
+      .find(item => item.querySelector('strong').textContent === 'Outside Workset Chat');
+    await api.setTestAutoCompletion({ ...completed, task_state: 'completed' });
+    await until(() => autoRow()?.textContent.includes('待验收'));
+    await api.setTestAutoCompletion({ ...completed, task_state: 'accepted' });
+    await until(() => autoRow()?.textContent.includes('已完成 · 待查看') && !autoRow().textContent.includes('待验收'));
+    for (let n = 0; n < 25; n++) {
+      await api.setTestConversationExecution({
+        id: 'TRACKED-' + n, projectId: 'local-11', title: 'Execution ' + n,
+        turn: { id: 'test-' + n, status: 'running', started_at: new Date(Date.UTC(2026, 11, 1, n)).toISOString() },
+      });
+    }
+    const list = q('#conversationExecutionsList');
+    await until(() => list.querySelectorAll('.runtime-execution-row').length === 27);
+    const projectRows = [...list.querySelectorAll('.runtime-execution-group')]
+      .find(group => group.querySelector('h3').textContent === 'ArcOrbit Local');
+    if (projectRows.querySelector('button strong').textContent !== 'Execution 24') throw Error('Newest entries are out of order');
+    list.scrollTop = list.scrollHeight;
+    if (list.scrollTop <= 0 || list.lastElementChild.getBoundingClientRect().bottom > list.getBoundingClientRect().bottom + 1) {
+      throw Error('The full tracking list is not scrollable: ' + JSON.stringify({ top: list.scrollTop, height: list.clientHeight, scrollHeight: list.scrollHeight }));
+    }
+  })()`);
 } catch(error){console.error(error);process.exitCode=1;}
 finally{win.destroy();await rm(root,{recursive:true,force:true,maxRetries:4});app.exit(process.exitCode||0);}
 });

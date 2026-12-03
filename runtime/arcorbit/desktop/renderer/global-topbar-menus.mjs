@@ -24,13 +24,16 @@ export function initializeGlobalTopbarMenus({document, matchMedia}) {
   });
   document.addEventListener('keydown', event => {
     if (event.key !== 'Escape') return;
+    const nested = document.activeElement?.closest('[data-execution-more][open]');
     const menu = menus.filter(menu => menu.open && dismissible(menu)).at(-1);
     if (!menu) return;
     event.preventDefault();event.stopImmediatePropagation();
-    menu.open = false;menu.querySelector('summary').focus();
+    const dismiss = nested && menu.contains(nested) ? nested : menu;
+    dismiss.open = false;dismiss.querySelector('summary').focus();
   }, true);
   document.addEventListener('click', event => {
-    for (const menu of menus) if (menu.open && dismissible(menu) && !menu.contains(event.target)) menu.open = false;
+    const path = event.composedPath();
+    for (const menu of menus) if (menu.open && dismissible(menu) && !path.includes(menu)) menu.open = false;
   });
   compact.addEventListener('change', syncLayout);
   syncLayout();

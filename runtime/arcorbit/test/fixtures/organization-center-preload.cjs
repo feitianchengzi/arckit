@@ -660,6 +660,23 @@ contextBridge.exposeInMainWorld("arckitDesktop", {
   },
   setTestRecoveryItems: async (items) => { automation.recovery_items = items; },
   setTestActiveExecutions: async (items) => { automation.active_executions = Array.isArray(items) ? items : []; },
+  ...(autoChatFixture ? {
+    setTestAutoCompletion: async (item) => {
+      automation.recent_completions = [item];
+      for (const listener of automationListeners) listener({ type: 'automation.changed' });
+    },
+    setTestConversationExecution: async ({ id, projectId, title, turn, message }) => {
+      let session = chatSessions.find(item => item.id === id);
+      if (!session) {
+        session = { id, project_id: projectId, title };
+        chatSessions.push(session);
+      }
+      session.chat_turn = turn;
+      session.status = turn.status;
+      if (message) chatMessages[id] = [{ id: `M-${id}`, role: 'assistant', content: message, status: 'completed' }];
+      for (const listener of chatListeners) listener({ type: 'chat.turn.completed', session_id: id });
+    },
+  } : {}),
   armTestPlatformSnapshotBarrier: async () => {
     let markReached;
     let release;

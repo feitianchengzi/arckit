@@ -3,6 +3,7 @@ import { createChatWorkSurface } from './chat-work-surface.mjs';
 import { createAutomationDecisionReviews } from './automation-decision-reviews.mjs';
 import { createChatConsultationSurface } from './chat-consultation-surface.mjs';
 import { chatSessionStatuses, createChatSessionDecisionStatus } from './chat-session-status.mjs';
+import { createConversationExecutionSurface } from './conversation-execution-surface.mjs';
 import { createNetworkSettingsForm } from './network-settings-form.mjs';
 import { createStallDiagnostics } from './stall-diagnostics.mjs';
 import { createChatGitSurface, gitSummaryButton, gitSummary, gitSummaryMarkup } from './chat-git-surface.mjs';
@@ -479,15 +480,44 @@ function chatAccountScope() {
   const userId = state.platform.user?.id;
   return state.authentication.authenticated && userId && base ? `${base}:${userId}` : '';
 }
+function conversationExecutionIdentity() {
+  return chatAccountScope() || (state.authentication.authenticated ? '' : 'local');
+}
 const chatSessionDecisions = createChatSessionDecisionStatus({
   api,
   getScope: () => {
     const account = chatAccountScope();
-    if (state.page !== 'chat' || !account || !api.automationDecisionReviews) return null;
-    const { projectIds } = globalScope();
+    if (!account || !api.automationDecisionReviews) return null;
+    const projectIds = state.platform.projects.map(project => String(project.id)).sort();
     return projectIds.length ? { projectIds, key: JSON.stringify([account, projectIds]) } : null;
   },
-  onChange: renderChatSessionStatuses,
+  onChange: () => {
+    renderChatSessionStatuses();
+    conversationExecutions.render();
+  },
+});
+let conversationRuntimeAccount = '';
+const conversationExecutions = createConversationExecutionSurface({
+  document, storage: localStorage, escapeHtml, runAction,
+  loadChat: () => api.chatSnapshot({ session_id: '' }),
+  getIdentity: conversationExecutionIdentity,
+  getRuntime: () => conversationRuntimeAccount && conversationRuntimeAccount === chatAccountScope() ? state.snapshot : null,
+  getDecisions: chatSessionDecisions.records,
+  openChat: async (sessionId, projectId) => {
+    const opening = ++taskChatOpenVersion;
+    const scopeEpoch = globalScopeEpoch;
+    const scopeKey = globalScope().key;
+    const identity = conversationExecutionIdentity();
+    const isCurrent = () => opening === taskChatOpenVersion && scopeEpoch === globalScopeEpoch
+      && scopeKey === globalScope().key && identity === conversationExecutionIdentity();
+    await chatScopeController.selectDirectSession(sessionId, isCurrent);
+    if (!isCurrent() || chatState().owner.project_id !== projectId || chatState().owner.session_id !== sessionId) return false;
+    globalThis.arcorbitChatFiles?.showChat({ followOwner: true });
+    chatTaskPanelMode = 'detail';
+    showPage('chat');
+    els.chatInput.focus();
+    return true;
+  },
 });
 const consultationSurface = createChatConsultationSurface({
   api, getSession: selectedChatSession,
@@ -623,14 +653,15 @@ async function boot() {
   });
   api.onAutomationEvent(() => {
     scheduleAutomationRefresh();
+    conversationExecutions.scheduleRefresh();
     if (state.page === "chat") { scheduleChatRefresh(); chatWorkSurface?.refresh(); }
   });
   api.onWorkSyncEvent((event) => {
     if (event?.type === 'consultation.changed') { consultationSurface?.receive(event); return; }
     if (event?.type === 'decision.changed') {
       void automationDecisionReviews.refresh();
+      void chatSessionDecisions.sync(true);
       if (state.page === 'chat') {
-        void chatSessionDecisions.sync(true);
         chatWorkSurface?.refresh();
       }
       return;
@@ -639,6 +670,11 @@ async function boot() {
     if (event?.type === 'work.changed' && state.page === 'chat' &&
       (!event.projectScoped || !event.projectIds?.length || event.projectIds.some(id => includesProject(globalScope(), id)))) {
       void chatSessionDecisions.sync(true);
+    }
+    if (event?.type === 'work.changed' && state.page === 'work'
+      && state.snapshot.recent_completions?.some(item => item.task_state === 'completed'
+        && (!event.projectScoped || !event.projectIds?.length || event.projectIds.some(id => String(id) === String(item.project_id))))) {
+      scheduleAutomationRefresh();
     }
     if (event?.type === "work.error" && event.remote_committed === true) {
       showToast(event.message || "远端写入已成功，本地同步失败，请勿重复提交。");
@@ -677,6 +713,7 @@ async function boot() {
   api.onChatEvent((event) => {
     if (event?.type === "chat.draft.changed") return;
     if (event?.type === "chat.session.execution_changed") {
+      conversationExecutions.scheduleRefresh();
       if (state.page === "chat") scheduleChatRefresh();
       return;
     }
@@ -685,6 +722,7 @@ async function boot() {
       if (chatStateCoordinator.applyStreamEvent(event)) renderChat();
       return;
     }
+    if (event?.type !== 'chat.conversation.updated') conversationExecutions.scheduleRefresh();
     if (state.page === "chat" && event.type !== "chat.conversation.updated") { void chatNativeSurface?.refresh(false); chatWorkSurface?.refresh(); }
     scheduleChatRefresh();
   });
@@ -1656,6 +1694,10 @@ async function refreshSnapshot({ quiet = false, surface = "all", afterMutation =
       state.organizationSection = state.organizationScopeId === "personal" ? "projects" : "overview";
     }
     state.authentication = authentication;
+    if (!workSurface) {
+      const account = chatAccountScope();
+      conversationRuntimeAccount = account && String(snapshot.user?.id) === String(platform.user?.id) ? account : '';
+    }
     taskCreationSourceReadFailed = false;
     updateTaskCreationAutomation({ refreshSetup: !workSurface });
     const visibleTasks = state.snapshot.tasks.filter(scopedTaskFilter);
@@ -2063,6 +2105,7 @@ function renderChat() {
       setChatSessionsOpen(false);
       els.chatInput.focus();
       renderChat();
+      if (selectedChatSession()?.id === button.dataset.chatSessionId) conversationExecutions.markViewed(button.dataset.chatSessionId);
     })));
     els.chatSessionList.querySelectorAll("[data-chat-new-project-id]").forEach(button => button.addEventListener("click", () => runAction(async () => {
       const projectId = button.dataset.chatNewProjectId;
@@ -2396,15 +2439,17 @@ function renderGlobalStatus() {
     <div class="sync-overview" data-tone="${tone}"><span class="sync-overview-icon" aria-hidden="true">${statusIcon}</span><div><strong>${escapeHtml(headline)}</strong><p>${escapeHtml(description)}</p></div></div>
     <dl class="sync-facts"><div><dt>最近更新</dt><dd>${escapeHtml(summary.time ? formatDateTime(summary.time) : '尚未同步')}</dd></div><div><dt>实时连接</dt><dd>${escapeHtml(realtimeStatusLabel(state.snapshot.realtime).replace(/^实时/, ''))}</dd></div><div><dt>请求状态</dt><dd>${escapeHtml(cooldown === '无请求冷却' ? '正常' : cooldown)}</dd></div></dl>
     ${summary.errors.length ? `<section class="sync-issues"><h4>需要关注 <span>${summary.errors.length}</span></h4><ul>${summary.errors.map(error => `<li>${escapeHtml(error)}</li>`).join('')}</ul></section>` : ''}`;
-  document.getElementById('globalControlsSummary').textContent=summary.label;
+  document.getElementById('globalControlsSummaryText').textContent=summary.label;
   document.getElementById('globalControlsSummary').title=els.accountSync.querySelector('span').textContent;
   const snap=state.snapshot, runs=snap.active_executions||[], count=runs.length, queue=(snap.queue||[]).length, attention=(snap.attention_items||[]).length+(snap.recovery_items||[]).length;
   els.automationEnabled.checked = Boolean(snap.enabled);
-  document.getElementById('globalRuntimeSummary').textContent=attention?`运行 · ${attention} 项待处理`:count?`运行中 ${count}`:queue?`排队 ${queue}`:'运行空闲';
+  document.getElementById('globalRuntimeSummaryText').textContent=attention?`运行 · ${attention} 项待处理`:count?`运行中 ${count}`:queue?`排队 ${queue}`:'运行空闲';
   document.getElementById('globalRuntimeDetails').textContent=`执行 ${count} · 排队 ${queue} · 待处理 ${attention}`;
   document.getElementById('globalRuntimeObjects').innerHTML=[...runs,...snap.attention_items||[],...snap.recovery_items||[],...snap.queue||[]].filter((item,index,items)=>{const id=String(item.task_id||item.id||'');return id&&items.findIndex(other=>String(other.task_id||other.id||'')===id)===index;}).map(item=>`<button type="button" class="secondary-button" data-global-task="${escapeHtml(item.task_id||item.id)}" data-global-project="${escapeHtml(item.project_id||item.source_project_id||'')}">${escapeHtml(projectName(item.project_id||item.source_project_id))} · ${escapeHtml(taskDisplayTitle(item.task_title||item.title||item.content,item.task_id||item.id))}</button>`).join('');
   els.queuePauseButton.textContent=snap.queue_paused?'继续领取':'暂停领取';
   els.queuePauseButton.disabled=!snap.enabled;
+  void chatSessionDecisions.sync();
+  conversationExecutions.render();
 }
 
 function renderCommandBar() {

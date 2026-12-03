@@ -171,10 +171,29 @@
               <label class="product-scope-control"><span>查看</span><select id="productScopeSelect" aria-label="产品观察范围"></select></label>
               <button id="editWorksetButton" class="product-set-manage" type="button" title="管理当前产品集">管理</button>
             </div>
-            </details><button id="globalCreateTaskButton" class="icon-button" type="button" title="创建待办" aria-label="创建待办"><svg class="ui-icon" aria-hidden="true"><use href="#icon-plus"></use></svg></button><details id="globalControlsMenu" class="global-controls-menu" open><summary id="globalControlsSummary" aria-label="同步状态与全局操作">状态</summary><div class="global-controls-content">
+            </details><button id="globalCreateTaskButton" class="icon-button" type="button" title="创建待办" aria-label="创建待办"><svg class="ui-icon" aria-hidden="true"><use href="#icon-plus"></use></svg></button><details id="globalControlsMenu" class="global-controls-menu" open><summary id="globalControlsSummary" aria-label="同步状态与全局操作"><span id="globalControlsSummaryText">状态</span><span class="runtime-attention-count" data-conversation-execution-count aria-hidden="true" hidden></span></summary><div class="global-controls-content">
             <details class="global-status-menu" id="globalSyncMenu"><summary aria-label="同步状态与详情"><span id="accountSync" class="sync-state"><i aria-hidden="true"></i><span>准备同步</span></span></summary><div class="global-popover sync-popover"><div class="sync-popover-heading">工作空间同步</div><div id="globalSyncDetails" aria-live="polite"></div><div class="sync-popover-footnote">涵盖任务源与平台数据<br>Git 资料共享与 Agent 对话状态单独显示</div></div></details>
-            <details class="global-status-menu" id="globalRuntimeMenu"><summary id="globalRuntimeSummary">运行状态</summary><div class="global-popover"><strong>所有已授权项目 · 此设备</strong><p id="globalRuntimeDetails"></p><div id="globalRuntimeObjects"></div>            <label class="automation-toggle" title="控制是否领取新任务；仅作用于已绑定且已授权的项目，不停止当前任务"><input id="automationEnabled" type="checkbox"><span></span><strong>自动领取</strong></label>
-<button id="queuePauseButton" class="secondary-button" type="button">暂停领取</button><p>领取控制不停止正在执行的任务。</p><button id="globalOpenAutomation" class="secondary-button" type="button">查看 Automation</button></div></details>
+            <details class="global-status-menu" id="globalRuntimeMenu">
+              <summary id="globalRuntimeSummary"><span id="globalRuntimeSummaryText">运行状态</span><span class="runtime-attention-count" data-conversation-execution-count aria-hidden="true" hidden></span></summary>
+              <div class="global-popover runtime-popover">
+                <div class="runtime-tabs" role="tablist" aria-label="运行状态">
+                  <button id="runtimeOverviewTab" type="button" role="tab" aria-controls="runtimeOverviewPanel" aria-selected="true">运行概况</button>
+                  <button id="conversationExecutionsTab" type="button" role="tab" aria-controls="conversationExecutionsPanel" aria-selected="false" tabindex="-1">会话执行 <span class="runtime-attention-count" data-conversation-execution-count aria-hidden="true" hidden></span></button>
+                </div>
+                <div id="runtimeOverviewPanel" role="tabpanel" aria-labelledby="runtimeOverviewTab">
+                  <strong>所有已授权项目 · 此设备</strong>
+                  <p id="globalRuntimeDetails"></p>
+                  <div id="globalRuntimeObjects"></div>
+                  <label class="automation-toggle" title="控制是否领取新任务；仅作用于已绑定且已授权的项目，不停止当前任务"><input id="automationEnabled" type="checkbox"><span></span><strong>自动领取</strong></label>
+                  <button id="queuePauseButton" class="secondary-button" type="button">暂停领取</button>
+                  <p>领取控制不停止正在执行的任务。</p>
+                  <button id="globalOpenAutomation" class="secondary-button" type="button">查看 Automation</button>
+                </div>
+                <div id="conversationExecutionsPanel" role="tabpanel" aria-labelledby="conversationExecutionsTab" hidden>
+                  <div id="conversationExecutionsList" role="region" aria-label="会话执行列表" tabindex="0"></div>
+                </div>
+              </div>
+            </details>
             <button id="productFeedbackButton" class="product-feedback-trigger" type="button" title="给 ArcOrbit 提反馈"><svg class="ui-icon" aria-hidden="true"><use href="#icon-feedback"></use></svg><strong>产品反馈</strong><em id="productFeedbackUnreadBadge" class="product-feedback-unread hidden" aria-label="未读反馈">0</em></button>
             <button id="syncButton" class="icon-button" type="button" title="同步任务源" aria-label="同步任务源"><svg class="ui-icon" aria-hidden="true"><use href="#icon-sync"></use></svg></button>
             <button id="settingsButton" class="icon-button" type="button" title="设置" aria-label="设置"><svg class="ui-icon" aria-hidden="true"><use href="#icon-settings"></use></svg></button>
