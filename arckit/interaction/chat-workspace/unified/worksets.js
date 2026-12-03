@@ -13,6 +13,20 @@
     const w = state();
     return w.scope === "all" ? w.ids : w.ids.filter((id) => id === w.scope);
   };
+  function renderWorkRow(t, projectName) {
+    const chat = M.s.listMode === "chat";
+    const execution = ({
+      auto: "执行", pausing: "执行", queued: "Auto 排队",
+      waiting: "等外部", failed: "失败",
+    })[t.mode] || "停止";
+    const statuses = [execution, t.mode === "decision" && "待决策", t.unreadConsultation && "新回复"].filter(Boolean);
+    const accessible = [projectName, t.title, ...(chat ? statuses : [])].join(" · ");
+    const title = `<span class="marquee-window"><strong class="marquee-text">${e(t.title)}</strong></span>`;
+    const info = chat
+      ? `<span class="workrow-status">${statuses.map(status => `<span>${e(status)}</span>`).join("")}</span>`
+      : `<small><span>${t.unassociated ? "未关联待办" : "#" + t.id + " · " + e(t.owner)}</span><span>${e(t.unassociated ? "对话" : t.archived ? "已归档" : M.status(t))}</span></small>`;
+    return `<button class="workrow ${chat ? "chat-workrow" : ""} ${M.s.selected === t.id ? "selected" : ""}" data-act="select" data-id="${e(t.id)}" title="${e(chat ? [t.title, ...statuses].join(" · ") : t.title)}" aria-label="${e(accessible)}">${title}${info}${chat && t.unassociated ? "<small>未关联待办</small>" : ""}</button>`;
+  }
   function context(id) {
     const s = M.s;
     if (id === s.project) return;
@@ -96,7 +110,7 @@
                     ["done", "accepted"].includes(t.mode))),
             );
           const collapsed = w.collapsed.includes(id);
-          return `<section class="project-work-group"><button class="project-group-heading" data-workset="collapse" data-id="${e(id)}" aria-expanded="${!collapsed}"><span>${collapsed ? "›" : "⌄"} ${e(p.name)}</span><small>${ts.length}</small></button>${collapsed ? "" : ts.map((t) => `<button class="workrow ${M.s.selected === t.id ? "selected" : ""}" data-act="select" data-id="${t.id}" title="${e(t.title)}" aria-label="${e(p.name + " · " + t.title)}"><span class="marquee-window"><strong class="marquee-text">${e(t.title)}</strong></span><small><span>${t.unassociated ? "未关联待办" : "#" + t.id + " · " + e(t.owner)}</span><span>${e(t.unassociated ? "对话" : t.archived ? "已归档" : M.status(t))}</span></small></button>`).join("") || '<p class="group-empty">暂无匹配内容</p>'}</section>`;
+          return `<section class="project-work-group"><button class="project-group-heading" data-workset="collapse" data-id="${e(id)}" aria-expanded="${!collapsed}"><span>${collapsed ? "›" : "⌄"} ${e(p.name)}</span><small>${ts.length}</small></button>${collapsed ? "" : ts.map((t) => renderWorkRow(t, p.name)).join("") || '<p class="group-empty">暂无匹配内容</p>'}</section>`;
         })
         .join("") ||
       `<div class="list-empty"><p>产品集还没有项目</p><button data-workset="manage">选择项目</button></div>`;

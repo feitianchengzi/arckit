@@ -317,8 +317,12 @@
     } else if (a === "lab")
       return modal(
         "预览场景",
-        `<p>本地模拟，不连接真实 Agent、业务服务或 Git。</p><div class="row wrap">${b("offline", s.offline ? "恢复在线" : "模拟离线")}${b("fail", "下次提交失败")}${b("reset", "重置演示数据")}</div><p>刷新可验证草稿恢复，以及 Auto 中断后暂停。顶部“推进样本”用于停止回执、决策和成果生成。</p>`,
+        `<p>本地模拟，不连接真实 Agent、业务服务或 Git。</p><div class="row wrap">${b("offline", s.offline ? "恢复在线" : "模拟离线")}${b("fail", "下次提交失败")}${b("reset", "重置演示数据")}${t ? b("preview-consultation-read", t.unreadConsultation ? "模拟已读协同" : "模拟收到协同回复") : ""}</div><p>刷新可验证草稿恢复，以及 Auto 中断后暂停。顶部“推进样本”用于停止回执、决策和成果生成。</p>`,
       );
+    else if (a === "preview-consultation-read" && t) {
+      t.unreadConsultation = !t.unreadConsultation;
+      dialog.close();
+    }
     else if (a === "offline") {
       s.offline = !s.offline;
       dialog.close();

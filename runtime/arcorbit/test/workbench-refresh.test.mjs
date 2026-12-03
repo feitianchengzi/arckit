@@ -46,19 +46,25 @@ test('production sync subscription handles health without scheduling data reads'
   assert.equal(decisionReads, 2);
 });
 
-test('project-scoped changes refresh Chat only for the selected session or a global change', async () => {
+test('project-scoped changes refresh Chat details and list decisions in their respective scopes', async () => {
   const source = await readFile(new URL('../desktop/renderer/renderer.js', import.meta.url), 'utf8');
   const subscription = source.slice(source.indexOf('  api.onWorkSyncEvent('), source.indexOf('  api.onChatEvent('));
-  let notify, catalog = 0, detail = 0;
+  let notify, catalog = 0, detail = 0, decisions = 0;
   const context = { api: { onWorkSyncEvent(fn) { notify = fn; } }, state: { page: 'chat', snapshot: {} },
     applyWorkSyncHealth, selectedChatSession: () => ({ remote_project_id: '1' }), scheduleRefresh() {},
+    globalScope: () => ({ projectIds: ['1', '2'] }), includesProject: (scope, id) => scope.projectIds.includes(id),
+    automationDecisionReviews: { refresh() {} }, chatSessionDecisions: { sync() { decisions++; } },
     chatNativeSurface: { refreshAfterWorkChange() { catalog++; } }, chatWorkSurface: { refresh() { detail++; } } };
   vm.runInNewContext(subscription, context);
+  notify({ type: 'work.changed', projectScoped: true, projectIds: ['3'] });
+  assert.deepEqual([catalog, detail, decisions], [0, 0, 0]);
   notify({ type: 'work.changed', projectScoped: true, projectIds: ['2'] });
-  assert.deepEqual([catalog, detail], [0, 0]);
+  assert.deepEqual([catalog, detail, decisions], [0, 0, 1]);
   notify({ type: 'work.changed', projectScoped: true, projectIds: ['1'] });
   notify({ type: 'work.changed', projectIds: ['2'] });
-  assert.deepEqual([catalog, detail], [2, 2]);
+  assert.deepEqual([catalog, detail, decisions], [2, 2, 3]);
+  notify({ type: 'decision.changed' });
+  assert.deepEqual([catalog, detail, decisions], [2, 3, 4]);
 });
 
 test('scheduled snapshot refreshes keep a single trailing read during an event burst', async () => {

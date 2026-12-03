@@ -3116,7 +3116,7 @@ export function buildQueue(tasks, automation, projectIndex, localIndex) {
   return buildPendingCandidates(tasks, automation, projectIndex, localIndex)
     .filter((task) => task.eligible && !taskTurnOwner(task.local_project_id, task.id))
     .sort(compareQueueTasks)
-    .map((task, index) => ({ ...task, queue_position: index + 1 }));
+    .map((task, index) => ({ ...task, queue_position: index + 1, requested: Boolean(automation.requested_tasks?.[task.id]) }));
 }
 
 export function buildPendingCandidates(tasks, automation, projectIndex, localIndex) {

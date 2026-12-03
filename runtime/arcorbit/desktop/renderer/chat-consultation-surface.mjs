@@ -7,7 +7,7 @@ export function consultationLabel(request) {
   return text(request.waiting_for_id) === text(request.viewer_id) ? '待我处理' : '等待同事';
 }
 
-export function createChatConsultationSurface({ api, pane, onAttention=()=>{}, getSession, getAccount, openChat, openTask, performAction }) {
+export function createChatConsultationSurface({ api, pane, onAttention=()=>{}, onListChange=()=>{}, getSession, getAccount, openChat, openTask, performAction }) {
   if (!api.chatConsultationsList) return null;
   const dialog = document.createElement('dialog');
   dialog.className = 'chat-consultation-dialog';
@@ -176,6 +176,7 @@ export function createChatConsultationSurface({ api, pane, onAttention=()=>{}, g
   function commitRows(next) {
     const previous = rows.find(item => text(item.id) === selected);
     rows = next;
+    onListChange();
     listError = '';
     paintLinks();
     if (!selected) paintList();
@@ -243,6 +244,7 @@ export function createChatConsultationSurface({ api, pane, onAttention=()=>{}, g
       ++snapshotGeneration;
       ++detailGeneration;
       rows = [];
+      onListChange();
       detailResult = null;
       selected = '';
       listError = '';
@@ -275,6 +277,7 @@ export function createChatConsultationSurface({ api, pane, onAttention=()=>{}, g
     render,
     refresh,
     receive,
+    requests: () => account === getAccount() ? rows : [],
     mountTaskLinks(target, task) {
       if (!target) return;
       mounts.set(target, task);

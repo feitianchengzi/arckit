@@ -75,7 +75,6 @@ html:has(body.chat-active), body.chat-active { min-width:0; min-height:0; }
 #chatView .chat-project-sessions[hidden] { display:none; }
 #chatView .chat-session { align-items:center; gap:8px; padding:7px 10px; min-height:36px; }
 #chatView .chat-session strong { font-weight:500; }
-#chatView .chat-session-status { margin:0; }
 #chatView .chat-composer-foot { border-top:1px solid var(--semantic-divider); padding-top:10px; gap:10px; }
 #chatView .chat-composer-setting { gap:6px; padding:2px 6px; border:1px solid var(--semantic-divider); border-radius:8px; background:var(--colors-ink-50); }
 #chatView .chat-composer-setting span { font-size:12px; font-weight:500; }

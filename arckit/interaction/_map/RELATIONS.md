@@ -6,6 +6,8 @@
 
 本节是本轮核心交互入口，具体覆盖见 `chat-workspace/coverage.md`。下方旧页面导航关系保留为领域历史参考，不要求新原型恢复分散主导航。未修改 Spec/Tech/Visual；旧页面中的真实服务契约不能被本地模拟覆盖或视为实现完成。
 
+对话行尾状态采用 [Chat 对话行状态](../chat-workspace/interaction.md#对话行状态)，关联 Auto 队列与决策、协同未读。点击整行打开对话，确认决策和阅读协同沿用各自详情。
+
 
 ## Platform Workspace
 

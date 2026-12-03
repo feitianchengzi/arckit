@@ -2,6 +2,7 @@ import {executionItems,belongsToAutoChat} from './auto-chat-context.mjs';
 import { createChatWorkSurface } from './chat-work-surface.mjs';
 import { createAutomationDecisionReviews } from './automation-decision-reviews.mjs';
 import { createChatConsultationSurface } from './chat-consultation-surface.mjs';
+import { chatSessionStatuses, createChatSessionDecisionStatus } from './chat-session-status.mjs';
 import { createNetworkSettingsForm } from './network-settings-form.mjs';
 import { createStallDiagnostics } from './stall-diagnostics.mjs';
 import { createChatGitSurface, gitSummaryButton, gitSummary, gitSummaryMarkup } from './chat-git-surface.mjs';
@@ -473,12 +474,27 @@ const automationDecisionReviews = createAutomationDecisionReviews({
   },
   openChat: (task, isCurrent) => openWorkTaskChat(task, '', { existingOnly: true, isCurrent })
 });
+function chatAccountScope() {
+  const base = state.settings.task_source?.base_url;
+  const userId = state.platform.user?.id;
+  return state.authentication.authenticated && userId && base ? `${base}:${userId}` : '';
+}
+const chatSessionDecisions = createChatSessionDecisionStatus({
+  api,
+  getScope: () => {
+    const account = chatAccountScope();
+    if (state.page !== 'chat' || !account || !api.automationDecisionReviews) return null;
+    const { projectIds } = globalScope();
+    return projectIds.length ? { projectIds, key: JSON.stringify([account, projectIds]) } : null;
+  },
+  onChange: renderChatSessionStatuses,
+});
 const consultationSurface = createChatConsultationSurface({
   api, getSession: selectedChatSession,
   pane:document.getElementById('chatConsultationPanel'),
   onAttention:count=>setChatInspectorAttention('consultation',count),
-  getAccount: () => state.authentication.authenticated && state.platform.user?.id && state.settings.task_source?.base_url
-    ? `${state.settings.task_source.base_url}:${state.platform.user.id}` : '',
+  onListChange: renderChatSessionStatuses,
+  getAccount: chatAccountScope,
   openChat: async id => {
     await chatStateCoordinator.flushDraft();
     const target = await api.chatConsultationsOpen({ id });
@@ -613,10 +629,17 @@ async function boot() {
     if (event?.type === 'consultation.changed') { consultationSurface?.receive(event); return; }
     if (event?.type === 'decision.changed') {
       void automationDecisionReviews.refresh();
-      if (state.page === 'chat') chatWorkSurface?.refresh();
+      if (state.page === 'chat') {
+        void chatSessionDecisions.sync(true);
+        chatWorkSurface?.refresh();
+      }
       return;
     }
     if (event?.type === 'work.changed' && state.page === 'command') void automationDecisionReviews.refresh();
+    if (event?.type === 'work.changed' && state.page === 'chat' &&
+      (!event.projectScoped || !event.projectIds?.length || event.projectIds.some(id => includesProject(globalScope(), id)))) {
+      void chatSessionDecisions.sync(true);
+    }
     if (event?.type === "work.error" && event.remote_committed === true) {
       showToast(event.message || "远端写入已成功，本地同步失败，请勿重复提交。");
     }
@@ -1936,7 +1959,31 @@ function defaultChatDraftProject() {
 }
 
 function renderChatSession(item, selectedSessionId) {
-  return `<button class="chat-session ${item.id === selectedSessionId ? "is-active" : ""}" data-chat-session-id="${escapeHtml(item.id)}" type="button" title="${escapeHtml(item.title)} · ${escapeHtml(chatStatusLabel(item.status))}"><strong>${escapeHtml(item.title)}</strong><span class="chat-session-status ${escapeHtml(item.status)}" aria-label="${escapeHtml(chatStatusLabel(item.status))}"></span></button>`;
+  return `<button class="chat-session ${item.id === selectedSessionId ? "is-active" : ""}" data-chat-session-id="${escapeHtml(item.id)}" type="button"><strong>${escapeHtml(item.title)}</strong><span class="chat-session-statuses" aria-hidden="true"></span></button>`;
+}
+
+function renderChatSessionStatuses() {
+  if (state.page !== 'chat') return;
+  const sessions = chatState().snapshot.sessions;
+  const runtime = chatAccountScope() && String(state.snapshot.user?.id) === String(state.platform.user?.id)
+    ? state.snapshot : null;
+  const statuses = chatSessionStatuses(sessions, {
+    runtime,
+    decisions: chatSessionDecisions.records(),
+    consultations: consultationSurface?.requests(),
+  });
+  for (const row of els.chatSessionList.querySelectorAll('[data-chat-session-id]')) {
+    const states = statuses.get(row.dataset.chatSessionId);
+    if (!states) continue;
+    const group = row.querySelector('.chat-session-statuses');
+    const key = states.map(({ key }) => key).join(' ');
+    if (group.dataset.statuses === key) continue;
+    group.dataset.statuses = key;
+    group.innerHTML = states.map(({ key, label }) => `<span class="chat-session-status ${key}">${label}</span>`).join('');
+    const label = [row.querySelector('strong').textContent, ...states.map(({ description }) => description)].join(' · ');
+    row.title = label;
+    row.setAttribute('aria-label', label);
+  }
 }
 
 function renderChatSessionGroups(chat) {
@@ -1954,6 +2001,7 @@ function renderChatSessionGroups(chat) {
 }
 
 function renderChat() {
+  void chatSessionDecisions.sync();
   consultationSurface?.render();
   if(autoChatTarget)renderAutoChat();
   if (!els.chatTranscript) return;
@@ -1990,13 +2038,15 @@ function renderChat() {
     const listScroll = els.chatSessionList.scrollTop;
     const focused = els.chatSessionList.contains(document.activeElement) ? document.activeElement : null;
     const focusedProject = focused?.dataset.chatGitProject || focused?.dataset.chatProjectToggle || focused?.dataset.chatHistoryProjectId;
-    const focusedAction = focused?.dataset.chatGitProject ? 'chatGitProject' : focused?.dataset.chatHistoryProjectId ? 'chatHistoryProjectId' : 'chatProjectToggle';
+    const focusedAction = focused?.dataset.chatSessionId ? 'chatSessionId'
+      : focused?.dataset.chatGitProject ? 'chatGitProject' : focused?.dataset.chatHistoryProjectId ? 'chatHistoryProjectId' : 'chatProjectToggle';
+    const focusedId = focused?.dataset[focusedAction];
     els.chatSessionList.innerHTML = sessionList;
     els.chatSessionList.scrollTop = listScroll;
-    if (focusedProject) {
+    if (focusedId) {
       const buttons = [...els.chatSessionList.querySelectorAll('button')];
-      (buttons.find(button => button.dataset[focusedAction] === focusedProject)
-        || buttons.find(button => button.dataset.chatProjectToggle === focusedProject))?.focus({ preventScroll: true });
+      (buttons.find(button => button.dataset[focusedAction] === focusedId)
+        || (focusedProject && buttons.find(button => button.dataset.chatProjectToggle === focusedProject)))?.focus({ preventScroll: true });
     }
     renderedChatSessionList = sessionList;
     els.chatSessionList.querySelectorAll("[data-chat-session-id]").forEach((button) => button.addEventListener("click", () => runAction(async () => {
@@ -2035,6 +2085,7 @@ function renderChat() {
       renderChat();
     }));
   }
+  renderChatSessionStatuses();
   // Update status groups in place so a background refresh cannot replace a pressed entry.
   renderChatGitState();
   els.chatTitle.textContent = session?.title || "新对话";
@@ -2179,10 +2230,6 @@ async function sendChat(options) {
 
 function isChatActive(status) {
   return ["starting", "running", "waiting_approval", "interrupting"].includes(status);
-}
-
-function chatStatusLabel(status) {
-  return ({ starting: "正在启动", running: "Codex 正在回答", waiting_approval: "等待审批", interrupting: "正在停止", completed: "已完成", interrupted: "已停止", failed: "失败" })[status] || "就绪";
 }
 
 function render() {
@@ -6029,6 +6076,7 @@ function showPage(page, autoTarget=null) {
   document.body.classList.remove('page-navigation-open');
   document.getElementById('legacyPagesButton').setAttribute('aria-expanded','false');
   state.page = page;
+  void chatSessionDecisions.sync();
   automationDecisionReviews.update();
   if (["product", "product-detail", "idea", "idea-add"].includes(page)) {
     renderPageVisibility(); renderNavigation(); renderCommandBar();
