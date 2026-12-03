@@ -211,7 +211,7 @@ if (autoChatFixture) {
   chatSessions.push({ id: "CHAT-T-21", project_id: "local-21", remote_project_id: "21", task_id: "T-21", title: "Outside Workset Chat", status: "completed" });
   chatMessages["CHAT-T-21"] = [{ id: "M-T-21", role: "assistant", content: "Outside Workset transcript", status: "completed" }];
 }
-if (process.env.ARCORBIT_CHAT_GIT_TEST === '1') { automation.projects[1].local_project_id='local-12'; automation.local_projects.push({id:'local-12',name:'无仓库项目',path:'/fixture/empty'}); }
+if (process.env.ARCORBIT_CHAT_GIT_TEST === '1' || scheduledTasksFixture) { automation.projects[1].local_project_id='local-12'; automation.local_projects.push({id:'local-12',name:'无仓库项目',path:'/fixture/empty'}); }
 const noOp = async () => ({});
 const fileNavigationDrafts = new Map();
 const testChatSnapshotValue = (requested = selectedChatSessionId) => ({

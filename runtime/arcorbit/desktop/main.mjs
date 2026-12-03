@@ -142,6 +142,7 @@ app.whenReady().then(async () => {
   }
   runManager = createDesktopRunManager({
     getTaskAgentEnvironment: input => workbenchAgentBridge?.environment(input) || {},
+    getTaskChatAccountScope: view => workbenchAccountScope(view),
     runtimeRoot,
     runtimeCwd: app.isPackaged ? process.resourcesPath : runtimeRoot,
     dataDir: join(app.getPath("userData"), "runtime"),
@@ -250,7 +251,9 @@ app.whenReady().then(async () => {
     if (!mainWindow?.isDestroyed()) mainWindow.webContents.send("arckit:chat-event", event);
   });
   runManager.onEvent(event => {
-    if (['run.started', 'run.finished', 'run.activity_changed', 'run.conversation_changed'].includes(event.type)) chatCoordinator.notifyConversation(event.session_id || event.owner?.session_id || event.run?.session_id || '');
+    const sessionId = event.session_id || event.owner?.session_id || event.run?.session_id || '';
+    if (['run.started', 'run.finished'].includes(event.type)) chatCoordinator.notifyExecution(sessionId);
+    else if (['run.activity_changed', 'run.conversation_changed'].includes(event.type)) chatCoordinator.notifyConversation(sessionId);
   });
   automationCoordinator = createAutomationCoordinator({
     runManager,

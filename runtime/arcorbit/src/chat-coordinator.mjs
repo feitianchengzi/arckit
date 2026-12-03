@@ -345,6 +345,7 @@ export function createChatCoordinator({
       }
       // Tracks the latest discussion for Auto handoff only; ordinary Chat needs no review.
       located.session.brief_pending_message = scheduled ? "" : requestId;
+      if (scheduled) located.session.chat_hidden = false;
       located.session.chat_has_messages = true;
       located.session.last_message_at = now();
       located.session.status = "starting";
@@ -905,6 +906,7 @@ export function createChatCoordinator({
     readConversation,
     notifyNative:sessionId=>changed("chat.native.updated",sessionId),
     notifyConversation:sessionId=>changed("chat.conversation.updated",sessionId),
+    notifyExecution:sessionId=>changed("chat.session.execution_changed",sessionId),
     createDraft,
     select,
     rename,

@@ -657,6 +657,8 @@ test('scheduled Chat keeps its system receipt and does not inherit current-user 
  const f = await fixture(t);
  const opened = await f.native.openScheduledTask({project_id:'local',remote_project_id:'p',task_id:'1'}, 'account:7');
  const input = {runId:'12'.repeat(32),sessionId:opened.session_id,accountScope:'account:7',workspaceId:'local',projectId:'p',taskId:'1',text:'existing'};
+ await f.chat.delete({session_id:input.sessionId});
+ assert.equal((await f.chat.getSnapshot()).sessions.some(session=>session.id===input.sessionId),false);
  let verifyTools;
  const verified = new Promise((resolve, reject) => {
   verifyTools=async options=>{
@@ -676,6 +678,7 @@ test('scheduled Chat keeps its system receipt and does not inherit current-user 
  await assert.rejects(f.chat.send({session_id:input.sessionId,client_request_id:`scheduled:${input.runId}:start`,text:input.text}), /来源/);
  await f.chat.sendScheduled(input);
  await verified;
+ assert.equal((await f.chat.getSnapshot()).sessions.find(session=>session.id===input.sessionId)?.has_messages,true);
  const options=f.getOptions();
  assert.match(options.testPrompt,/定时计划触发/);
  assert.equal(options.yoloMode,false);

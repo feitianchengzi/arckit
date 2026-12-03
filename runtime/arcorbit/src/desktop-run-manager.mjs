@@ -62,6 +62,7 @@ export function createDesktopRunManager({
   runtimeHost = null,
   resolveSceneSkills = async () => null,
   getTaskAgentEnvironment = async () => ({}),
+  getTaskChatAccountScope = async () => "",
   ensureProject = ensureArckitProject
 }) {
   const emitter = new EventEmitter();
@@ -724,12 +725,14 @@ export function createDesktopRunManager({
   }
 
   async function startRunUnlocked(input) {
-    const store = await readStore();
+    const view = await captureStateView();
+    const store = structuredClone(view.state);
     const agentNetworkEnv = await buildRuntimeEnv({ ...process.env }, store.settings);
     const project = store.projects.find((item) => item.id === input.projectId);
     if (!project) {
       throw new Error("Select a project before starting a run.");
     }
+    const taskChatAccount = input.taskId && !input.dryRun ? await getTaskChatAccountScope(view) : "";
     const codexExecutable = input.dryRun ? null : normalizeCodexExecutable(getCodexExecutable());
     const initialization = await ensureProject({
       projectRoot: project.path,
@@ -814,7 +817,16 @@ export function createDesktopRunManager({
     run.activity = { ...createRunActivity(run), project_id: run.project_id, session_id: run.session_id };
 
     await updateStore((draft) => {
-      getSession(draft, project.id, run.session_id).updated_at = run.started_at;
+      const session = getSession(draft, project.id, run.session_id);
+      session.updated_at = run.started_at;
+      if (taskChatAccount && session.kind === "automation-task" && String(session.task_id) === run.task_id
+        && draft.automation.project_bindings?.[session.remote_project_id] === project.id
+        && (!session.workbench_account_scope || session.workbench_account_scope === taskChatAccount)) {
+        if (session.chat_hidden || !session.last_message_at) session.last_message_at = run.started_at;
+        session.workbench_account_scope = taskChatAccount;
+        session.chat_hidden = false;
+        session.chat_has_messages = true;
+      }
       draft.runs.unshift(storedRunRecord({
         ...run,
         run_summary: projectRunSummary(run, run.activity)

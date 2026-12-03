@@ -676,6 +676,10 @@ async function boot() {
   });
   api.onChatEvent((event) => {
     if (event?.type === "chat.draft.changed") return;
+    if (event?.type === "chat.session.execution_changed") {
+      if (state.page === "chat") scheduleChatRefresh();
+      return;
+    }
     if (event?.type === "chat.conversation.updated" && (state.page !== "chat" || (event.session_id && event.session_id !== chatState().snapshot.selected_session_id))) return;
     if (event?.type === "chat.message.changed") {
       if (chatStateCoordinator.applyStreamEvent(event)) renderChat();

@@ -5,12 +5,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
 import { createScheduledTaskDispatcher } from '../../src/scheduling/dispatch.mjs';
 import { createScheduledTaskManagement } from '../../src/scheduling/management.mjs';
 import { createScheduledTaskService } from '../../src/scheduling/service.mjs';
-import { createDesktopStore } from '../../src/desktop/desktop-store.mjs';
+import { createDesktopRunManager } from '../../src/desktop-run-manager.mjs';
 import { createChatCoordinator } from '../../src/chat-coordinator.mjs';
 import { createChatNative } from '../../src/chat-native.mjs';
+import { createTaskConversation } from '../../src/task-conversation.mjs';
 
 const temp = await mkdtemp(join(tmpdir(), 'arcorbit-scheduled-page-'));
 const evidence = process.env.ARCORBIT_TEST_OUTPUT;
@@ -24,30 +27,36 @@ let now = Date.parse('2026-12-07T00:00:00Z');
 const clock = () => now;
 const service = createScheduledTaskService({ dataDir: join(temp, 'schedules'), clock });
 const openCalls = [];
-const db = createDesktopStore({ dataDir:temp, runsDir:join(temp,'runs'), storePath:join(temp,'desktop.json') });
-await db.updateStore(store=>{
+let accountScope = account;
+let runtimeChild;
+const manager = createDesktopRunManager({
+  dataDir: temp, runtimeRoot: temp, ensureProject: async () => ({}),
+  getTaskChatAccountScope: async () => accountScope,
+  spawnProcess() {
+    runtimeChild = new EventEmitter();
+    runtimeChild.stdin = new PassThrough();
+    runtimeChild.stdout = new PassThrough();
+    runtimeChild.stderr = new PassThrough();
+    return runtimeChild;
+  }
+});
+await mkdir(join(temp,'another-workspace'));
+await manager.updateDesktopStore(store=>{
   store.projects.push({id:project.workspace_id,name:project.workspace_name,path:temp});
+  store.projects.push({id:'local-12',name:'Workshop Todo',path:join(temp,'another-workspace')});
   store.automation.project_bindings[project.id]=project.workspace_id;
+  store.automation.project_bindings['12']='local-12';
   return store;
 });
-const bindings=new Map();
-const manager={
-  readDesktopStore:db.readStore, updateDesktopStore:db.updateStore, readDesktopChatMetadata:db.readChatMetadata,
-  updateDesktopChatMetadata:db.updateChatMetadata, readDesktopChatSnapshotStore:db.readChatSnapshotStore,
-  getSettings:async()=>({}), getTaskThreadBinding:async (_workspace,taskId)=>bindings.get(taskId),
-  bindTaskThread:async (_workspace,taskId,binding)=>bindings.set(taskId,binding),
-  async createSession(workspaceId,input){
-    const session={...input,id:'CHAT-'+randomUUID(),project_id:workspaceId,status:'completed'};
-    await db.updateStore(store=>{(store.sessions[workspaceId] ||= []).push(session);store.messages[session.id]=[];return store;});
-    return session;
-  }
-};
-const work={projects:[{id:project.id,current_user_id:'7',name:project.name}],tasks:[],errors:[]};
+const work={projects:[{id:project.id,current_user_id:'7',name:project.name},{id:'12',name:'Workshop Todo'}],tasks:[],errors:[]};
 let native;
 let writes = 0;
+let releaseFirstScheduledTurn;
+const firstScheduledTurn = new Promise(resolve => { releaseFirstScheduledTurn = resolve; });
 const chat=createChatCoordinator({
   runManager:manager,getCodexExecutable:()=> 'fixture-codex',acceptedSessionKinds:['chat','automation-task'],
-  getTurnContext:input=>native.turnContext(input),authorizeSession:session=>native.authorizeSession(session),
+  getTurnContext:input=>native.turnContext(input),authorizeSession:(session,context)=>native.authorizeSession(session,context),
+  conversation:createTaskConversation({runManager:manager}),
   onTurnSettled:({sessionId})=>native.settled(sessionId),
   createAdapter:()=>({
     async *runTurn({prompt,options}) {
@@ -55,6 +64,7 @@ const chat=createChatCoordinator({
       await options.onThreadBound({threadId});
       yield {type:'codex.turn.started',turn_id:'TURN-'+randomUUID()};
       if (prompt.startsWith('ArcOrbit 定时计划触发')) {
+        await firstScheduledTurn;
         await options.dynamicToolProvider({tool:'arcorbit_scheduled_result',arguments:{
           outcome:'completed',summary:'已写反馈摘要',evidence:['feedback.md']
         }});
@@ -92,7 +102,7 @@ const management = createScheduledTaskManagement({
 });
 native=createChatNative({
   runManager:manager,chat,workbench:{},automation:{getSnapshot:async()=>({active_executions:[]})},
-  getAccountScope:async()=>account,resolveSceneSkills:async()=>({skills:[],fingerprint:'fixture'}),
+  getAccountScope:async()=>accountScope,resolveSceneSkills:async()=>({skills:[],fingerprint:'fixture'}),
   scheduledPlans:management,
   workSync:{
     getSnapshot:async()=>structuredClone(work),reconcile:async()=>structuredClone(work),
@@ -103,6 +113,11 @@ native=createChatNative({
       writes++;
       return Object.assign(task,patch);
     }
+  }
+});
+manager.onEvent(event => {
+  if (event.type === 'run.started' || event.type === 'run.finished') {
+    chat.notifyExecution(event.session_id || event.run.session_id);
   }
 });
 
@@ -132,6 +147,13 @@ async function wait(expression) {
   throw new Error('Timed out: ' + expression + ' ' + errors.join('\n'));
 }
 const click = selector => run(`document.querySelector(${JSON.stringify(selector)}).click()`);
+const chatRow = sessionId => `[data-chat-session-id="${sessionId}"]`;
+const hasRow = sessionId => `Boolean(document.querySelector(${JSON.stringify(chatRow(sessionId))}))`;
+const changeScope = projectId => run(`(() => {
+  const select = document.querySelector('#productScopeSelect');
+  select.value = ${JSON.stringify(projectId)};
+  select.dispatchEvent(new Event('change', {bubbles:true}));
+})()`);
 const image = async name => {
   if (evidence) {
     await new Promise(resolve => setTimeout(resolve, 220));
@@ -186,9 +208,56 @@ try {
     form.requestSubmit();
   })()`);
   await wait('document.querySelector("[data-plan-detail] details")?.textContent.includes("先读取，再汇总")');
+  await click('[data-page=chat]');
+  await wait('Boolean(document.querySelector("[data-chat-project-group=local-12]"))');
   now += 3600_000;
+  await dispatcher.reconcile(account);
+  const runningScheduled=(await service.snapshot(account)).runs.find(item=>item.plan_id===saved.id);
+  await wait(hasRow(runningScheduled.session_id));
+  await click(chatRow(runningScheduled.session_id));
+  await wait('document.querySelector("#chatTranscript").textContent.includes("汇总本项目反馈")');
+
+  const autoSession=await manager.createSession('local-12', {
+    kind:'automation-task',task_id:'auto-1',remote_project_id:'12',title:'后台 Auto'
+  });
+  await manager.bindTaskThread('local-12','auto-1',{threadId:'AUTO-ORIGINAL-THREAD'});
+  assert.equal(await run(hasRow(autoSession.id)),false);
+  const autoInput={projectId:'local-12',taskId:'auto-1',sessionId:autoSession.id,task:'后台执行中的目标'};
+  const autoRun=await manager.startRun(autoInput);
+  assert.equal(autoRun.thread_id,'AUTO-ORIGINAL-THREAD');
+  await wait(hasRow(autoSession.id));
+  assert.equal(await run(`document.querySelector(${JSON.stringify(chatRow(runningScheduled.session_id))}).classList.contains('is-active')`),true);
+  await changeScope('11');
+  await wait(`${hasRow(runningScheduled.session_id)} && !${hasRow(autoSession.id)}`);
+  await changeScope('12');
+  await wait(`${hasRow(autoSession.id)} && !${hasRow(runningScheduled.session_id)}`);
+  await click(chatRow(autoSession.id));
+  await wait('document.querySelector("#chatTranscript").textContent.includes("后台执行中的目标")');
+  await changeScope('all');
+  await wait(`${hasRow(autoSession.id)} && ${hasRow(runningScheduled.session_id)}`);
+  accountScope = 'fixture:8';
+  assert.equal((await chat.getSnapshot()).sessions.some(item => [autoSession.id,runningScheduled.session_id].includes(item.id)),false);
+  accountScope = account;
+  async function finishAuto() {
+    const finished=new Promise(resolve => {
+      const unsubscribe=manager.onEvent(event => {
+        if(event.type==='run.finished'){unsubscribe();resolve();}
+      });
+    });
+    runtimeChild.emit('close',0);
+    await finished;
+  }
+  await finishAuto();
+  const resumed=await manager.startRun(autoInput);
+  assert.equal(resumed.session_id,autoSession.id);
+  assert.equal(resumed.thread_id,autoRun.thread_id);
+  assert.equal((await chat.getSnapshot()).sessions.filter(item=>item.id===autoSession.id).length,1);
+  await finishAuto();
+  releaseFirstScheduledTurn();
   const firstRun=await completeRun(saved.id);
+  assert.equal(firstRun.session_id,runningScheduled.session_id);
   assert.equal(writes, 1);
+  await click('[data-page=scheduled]');
   await wait('document.querySelector(".scheduled-run")?.textContent.includes("已完成")');
   await image('scheduled-light.png');
   await click('[data-action=open-run]');
@@ -223,7 +292,7 @@ try {
   await wait('document.documentElement.dataset.theme === "dark" && innerWidth <= 760');
   assert.equal(await run('document.querySelector(".scheduled-grid").scrollWidth <= document.querySelector(".scheduled-grid").clientWidth'), true);
   await image('scheduled-dark-narrow.png');
-  console.log('Passed production renderer navigation, page and Chat creation, pause/resume, distinct scheduled runs, durable result and completion, bidirectional Chat links, and dark narrow layout.');
+  console.log('Passed scheduled and Auto conversation entries while running in project and cross-project Chat, same-session Auto restart, account isolation, and scheduled task navigation and recovery.');
   await chat.close();
   await native.close();
   win.destroy();
@@ -231,6 +300,7 @@ try {
   app.exit(0);
 } catch (error) {
   console.error(error);
+  releaseFirstScheduledTurn();
   await image('scheduled-failure.png').catch(() => {});
   await chat.close().catch(()=>{});
   await native.close().catch(()=>{});
