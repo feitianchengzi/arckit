@@ -531,18 +531,20 @@ export function createWorkSyncCoordinator({
     });
   }
 
-  async function updateTask(taskId, input = {}, { expectedState = "" } = {}) {
+  async function updateTask(taskId, input = {}, { expectedState = "", accountScope, expected } = {}) {
     if (input.state !== undefined && !TASK_STATES.includes(input.state)) {
       throw new TypeError(`Unsupported task state: ${input.state}`);
     }
     return mutateTask(taskId, input, {
       expectedState,
+      accountScope,
+      expected,
       responseReason: "task-updated-response",
       refreshReason: "task-updated"
     });
   }
 
-  async function mutateTask(taskId, input, { expectedState = "", responseReason, refreshReason }) {
+  async function mutateTask(taskId, input, { expectedState = "", accountScope, expected, responseReason, refreshReason }) {
     const epoch = sessionEpoch;
     const store = await readState();
     if (epoch !== sessionEpoch) throw new TaskSourceError("Session changed", { code: "session_changed" });
@@ -554,7 +556,9 @@ export function createWorkSyncCoordinator({
     }
     let response;
     try {
-      response = await platformSource.updateTask(task.id, input);
+      response = accountScope || expected
+        ? await platformSource.updateTask(task.id, input, { accountScope, expected })
+        : await platformSource.updateTask(task.id, input);
     } catch (error) {
       if (epoch === sessionEpoch) await recordMutationFailure(task.project_id, error);
       throw error;

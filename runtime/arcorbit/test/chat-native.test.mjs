@@ -11,7 +11,9 @@ import {createProjectWorkbench} from '../src/workbench/coordinator.mjs';
 import {acquireTaskTurn} from '../src/workbench/task-turn-lock.mjs';
 import {createReleaseCoordinator} from '../src/release/release-coordinator.mjs';
 import {listWorkspaceFiles} from '../src/release/workspace-files.mjs';
-async function fixture(t,{autoAssociate=false,accountId=7,consultationPlatform,withRelease=false,releaseAdapter,releaseSkills,confirm=async()=>true}={}){
+import {createScheduledTaskService} from '../src/scheduling/service.mjs';
+import {createScheduledTaskManagement} from '../src/scheduling/management.mjs';
+async function fixture(t,{autoAssociate=false,accountId=7,consultationPlatform,withRelease=false,releaseAdapter,releaseSkills,confirm=async()=>true,scheduling=false}={}){
  const root=await mkdtemp(join(tmpdir(),'chat-native-'));await writeFile(join(root,'README.md'),'file context');
  const db=createDesktopStore({dataDir:root,runsDir:join(root,'runs'),storePath:join(root,'store.json')});
  await db.updateStore(s=>{s.projects.push({id:'local',name:'Project',path:root});s.automation.project_bindings={p:'local'};return s});
@@ -19,7 +21,13 @@ async function fixture(t,{autoAssociate=false,accountId=7,consultationPlatform,w
  const work={projects:[{id:'p',name:'Project',current_user_id:'7'}],project_catalog:[{id:'p',name:'Project',current_user_id:'7'}],tasks:[{id:'1',project_id:'p',content:'existing',state:'pending_review',priority:0,executor_id:'7'},{id:'foreign',project_id:'other',content:'secret',state:'pending'}],errors:[]};
  const runtime={active_executions:[],queue:[],execution_history:[]};
  const runManager={readDesktopStore:db.readStore,updateDesktopStore:db.updateStore,getSettings:async()=>({codex:{chat:{model:'test',reasoning_effort:'high'}}}),listSessions:async id=>(await db.readStore()).sessions[id]||[],listProjects:async()=>(await db.readStore()).projects,listRuns:async()=>[],getTaskThreadBinding:async(p,id)=>bindings.get(String(id)),bindTaskThread:async(p,id,b)=>{if(bindings.has(String(id)))assert.equal(bindings.get(String(id)).threadId,b.threadId);bindings.set(String(id),b)},createSession:async(p,input)=>{const s={...input,id:'TASK-'+(++counter),project_id:p,status:'completed',created_at:new Date().toISOString()};await db.updateStore(d=>{(d.sessions[p] ||= []).push(s);d.messages[s.id]=[];return d});return s}};
- const workSync={getSnapshot:async()=>structuredClone(work),reconcile:async()=>structuredClone(work)};
+ const workSync={getSnapshot:async()=>structuredClone(work),reconcile:async()=>structuredClone(work),
+  updateTask:async(id,changes,options)=>{
+   calls.push({action:'task.write',changes,options});
+   const task=work.tasks.find(item=>item.id===id);
+   if(options.expected)assert.deepEqual(options.expected,{project_id:task.project_id,state:task.state,content:task.content});
+   return Object.assign(task,changes);
+  }};
  const platform={executeAction:async(action,input)=>{calls.push({action,input});if(action==='task.attachments.list')return [];if(action==='task.create'){const task={...input,id:String(2+work.tasks.length)};work.tasks.push(task);return task}if(action==='task.update'){const task=work.tasks.find(t=>t.id===input.task_id);if(input.expected)assert.equal(input.expected.content,task.content);Object.assign(task,input);return task}}};
  const automation={getSnapshot:async()=>runtime,maybeStartNext:async()=>{}};
  const scene=async()=>({skills:[],fingerprint:'same'});let native,workbench;
@@ -34,11 +42,14 @@ async function fixture(t,{autoAssociate=false,accountId=7,consultationPlatform,w
  const release=withRelease ? createReleaseCoordinator({dataDir:join(root,'release-state'),
   getPlatform:async()=>({projects:[{id:'p',name:'Project',local_project_path:root}]}),
   getAccountScope:async()=>account,getSettings:runManager.getSettings,getCodexExecutable:()=>'codex',createAdapter:releaseAdapter,resolveSceneSkills:releaseSkills,confirm}) : null;
- native=createChatNative({release:release?.projectTool,autoAssociate,consultations,runManager,workSync,workbench,automation,chat,getAccountScope:async()=>account,resolveSceneSkills:scene});
+ const scheduledService=scheduling ? createScheduledTaskService({dataDir:join(root,'schedules'),clock:()=>Date.parse('2026-12-07T00:00:00Z')}) : null;
+ const scheduledPlans=scheduling ? createScheduledTaskManagement({service:scheduledService,getContext:async()=>({scope:account,
+  projects:[{id:'p',name:'Project',workspace_id:'local'}]})}) : null;
+ native=createChatNative({release:release?.projectTool,autoAssociate,consultations,runManager,workSync,workbench,automation,chat,getAccountScope:async()=>account,resolveSceneSkills:scene,scheduledPlans});
  t.after(async()=>{await chat.close();await native.close();await workbench.close();await release?.close();await rm(root,{recursive:true,force:true})});
  async function send(session_id,fn,extra={}){operation=fn;result=turnError=undefined;const snapshot=await chat.send({session_id,project_id:'local',text:'request',client_request_id:'request-'+(++counter),...extra});const id=snapshot.selected_session_id;for(let i=0;i<100;i++){await new Promise(r=>setTimeout(r,10));const s=(await chat.getSnapshot({session_id:id})).sessions.find(s=>s.id===id);if(!['starting','running'].includes(s?.status))return {id,result,error:turnError,snapshot:await chat.getSnapshot({session_id:id})}}throw Error('turn timeout')}
  const call=(options,args)=>options.dynamicToolProvider({tool:'arcorbit_todo',arguments:args});
- return {chat,native,workbench,consultations,release,runManager,db,work,runtime,automation,bindings,calls,send,call,setAccount:v=>account=v,getOptions:()=>latestOptions};
+ return {chat,native,workbench,consultations,release,runManager,db,work,runtime,automation,bindings,calls,send,call,scheduledPlans,scheduledService,setAccount:v=>account=v,getOptions:()=>latestOptions,setOperation:fn=>operation=fn};
 }
 test('real bridge creates related todo without rebinding, associates whole thread and restores hidden identity',async t=>{
  const f=await fixture(t);
@@ -596,4 +607,167 @@ test('Agent release from plain Chat and Release binds a current on-demand invoca
  const unavailable=await command('publication.start',{id:'disabled',revision:disabled.revision});
  assert.match((await wait(unavailable.id,'failed')).message,/无法调用 Skill/);
  assert.equal(prompts.length,2);
+});
+
+test('scheduled Chat keeps its system receipt and does not inherit current-user mutation authority', {timeout:5000}, async t => {
+ const f = await fixture(t);
+ const opened = await f.native.openScheduledTask({project_id:'local',remote_project_id:'p',task_id:'1'}, 'account:7');
+ const input = {runId:'12'.repeat(32),sessionId:opened.session_id,accountScope:'account:7',workspaceId:'local',projectId:'p',taskId:'1',text:'existing'};
+ let verifyTools;
+ const verified = new Promise((resolve, reject) => {
+  verifyTools=async options=>{
+   try {
+    const read=await f.call(options,{action:'read',task_id:'1'});
+    assert.equal(read.task.id,'1');
+    for (const action of ['auto.request','task.complete']) {
+     await assert.rejects(options.dynamicToolProvider({tool:'arcorbit_call',arguments:{
+      action,request_id:action,input:{authorization_quote:input.text}
+     }}),/派发授权/);
+    }
+    resolve();
+   } catch (error) { reject(error); throw error; }
+  };
+ });
+ f.setOperation(verifyTools);
+ await assert.rejects(f.chat.send({session_id:input.sessionId,client_request_id:`scheduled:${input.runId}:start`,text:input.text}), /来源/);
+ await f.chat.sendScheduled(input);
+ await verified;
+ const options=f.getOptions();
+ assert.match(options.testPrompt,/定时计划触发/);
+ assert.equal(options.yoloMode,false);
+ const replay = await f.chat.sendScheduled(input);
+ assert.deepEqual(replay.messages.filter(m=>m.kind==='text').map(m=>[m.role,m.content]), [['system',input.text]]);
+ assert.equal(replay.selected_session_id,input.sessionId);
+ await assert.rejects(f.chat.sendScheduled({...input,text:'不同内容'}), /其他内容/);
+ const raw=await f.db.readStore();
+ assert.equal(raw.chat.selected_session_id,'');
+ assert.ok(!raw.sessions.local.find(session=>session.id===input.sessionId).brief_pending_message);
+ f.setAccount('account:8');
+ await assert.rejects(f.native.openScheduledTask({project_id:'local',remote_project_id:'p',task_id:'1'},'account:7'),/账号/);
+});
+
+test('scheduled result is persisted on the bound system turn and only the host writes completion', async t => {
+ const f=await fixture(t);
+ const {session_id:sessionId}=await f.native.openScheduledTask({project_id:'local',remote_project_id:'p',task_id:'1'},'account:7');
+ const runId='ab'.repeat(32);
+ const destination={sessionId,runId,accountScope:'account:7',workspaceId:'local',projectId:'p',taskId:'1',
+  planRevision:3,taskContent:'existing',requestId:`scheduled:${runId}:start`};
+ f.setOperation(async options=>{
+  const call=arguments_=>options.dynamicToolProvider({tool:'arcorbit_scheduled_result',arguments:arguments_});
+  await assert.rejects(call({outcome:'completed',summary:'没有证据'}),/证据/);
+  await assert.rejects(call({outcome:'auto',summary:'未授权'}),/未授权/);
+  const result={outcome:'completed',summary:'已写反馈摘要',evidence:['feedback-summary.md']};
+  const receipt=await call(result);
+  assert.equal(receipt.plan_revision,3);
+  assert.equal(receipt.request_id,destination.requestId);
+  assert.deepEqual(await call(result),receipt);
+  assert.equal(f.work.tasks[0].state,'pending_review');
+ });
+ await f.chat.sendScheduled({...destination,text:'existing'});
+ let turn;
+ for(let attempts=0;attempts<100;attempts++){
+  turn=await f.chat.readScheduledTurn(destination);
+  if(turn.status==='completed' && !turn.busy)break;
+  await new Promise(resolve=>setTimeout(resolve,10));
+ }
+ assert.equal(turn.status,'completed');
+ assert.deepEqual(turn.result?.evidence,['feedback-summary.md']);
+ assert.equal(turn.busy,false);
+ await assert.rejects(f.chat.readScheduledTurn({...destination,planRevision:4}),/版本/);
+ await f.native.completeScheduledTask(destination);
+ await f.native.completeScheduledTask(destination);
+ assert.equal(f.work.tasks[0].state,'completed');
+ assert.equal(f.calls.filter(call=>call.action==='task.write').length,1);
+});
+
+test('the host transfers the exact scheduled brief and existing Chat to Auto without user authority', async t => {
+ const f=await fixture(t);
+ const {session_id:sessionId}=await f.native.openScheduledTask({project_id:'local',remote_project_id:'p',task_id:'1'},'account:7');
+ const destination={sessionId,runId:'ef'.repeat(32),accountScope:'account:7',workspaceId:'local',projectId:'p',taskId:'1',
+  planRevision:4,taskContent:'existing',allowAuto:true};
+ f.automation.enqueueTask=async id=>{
+  assert.equal(id,'1');
+  const session=(await f.db.readStore()).sessions.local.find(item=>item.id===sessionId);
+  assert.equal(session.brief_authorized_snapshot.scheduled_run_id,destination.runId);
+  assert.equal(session.brief_authorized_snapshot.content,'existing');
+  assert.equal(f.work.tasks[0].state,'pending');
+  f.runtime.active_executions.push({task_id:id,session_id:sessionId,execution_id:'EXEC-SCHEDULED',phase:'running',
+   brief_snapshot:session.brief_authorized_snapshot});
+ };
+ await assert.rejects(f.native.startScheduledAuto({...destination,allowAuto:false}),/未授权/);
+ await f.native.startScheduledAuto(destination);
+ assert.equal((await f.native.observeScheduledAuto(destination)).auto_execution_id,'EXEC-SCHEDULED');
+ assert.equal(await f.native.observeScheduledAuto({...destination,runId:'aa'.repeat(32)}),null);
+ assert.equal((await f.db.readStore()).messages[sessionId].length,0);
+ await assert.rejects(f.native.completeScheduledTask(destination),/Auto 持有/);
+});
+
+const scheduledPlanInput={
+ action:'create',name:'反馈摘要',content:'在 Workshop 获取本项目上一个工作日的反馈并汇总',
+ output:'feedback.md',instructions:'按问题汇总并附反馈引用',completion:'反馈数量和引用可核对',
+ trigger:{kind:'weekly',weekdays:[1,2,3,4,5],time:'09:00',time_zone:'Asia/Shanghai'}
+};
+const planCall=(options,arguments_)=>options.dynamicToolProvider({tool:'arcorbit_scheduled_plan',arguments:arguments_});
+
+test('explicit Chat request creates and acknowledges one real plan through the page service',async t=>{
+ const f=await fixture(t,{autoAssociate:true,scheduling:true});
+ const text='每个工作日上午 9 点汇总项目新增反馈';
+ const result=await f.send('',async options=>{
+  await assert.rejects(planCall(options,{...scheduledPlanInput,authorization_quote:'另一条消息'}),/原文/);
+  await assert.rejects(planCall(options,{...scheduledPlanInput,authorization_quote:text,allow_auto:true}),/尚未明确授权/);
+  await assert.rejects(planCall(options,{...scheduledPlanInput,authorization_quote:text,project_id:'not-accessible'}),/工作区/);
+  const input={...scheduledPlanInput,authorization_quote:text};
+  const calls=await Promise.all([planCall(options,input),planCall(options,input)]);
+  assert.deepEqual(calls[0],calls[1]);
+  return calls[0];
+ },{text});
+ assert.equal(result.error,undefined);
+ assert.match(f.getOptions().testPrompt,/独立可执行/);
+ assert.equal(f.work.tasks.length,2);
+ const saved=(await f.scheduledPlans.command('snapshot')).plans;
+ assert.equal(saved.length,1);
+ assert.equal(saved[0].id,result.result.plan.id);
+ assert.equal(saved[0].definition.allow_auto,false);
+ const receipts=result.snapshot.messages.filter(message=>message.native_result?.action==='scheduled_plan.create');
+ assert.equal(receipts.length,1);
+ assert.equal(receipts[0].native_result.plan.project_name,'Project');
+ assert.equal(receipts[0].native_result.plan.time_zone,'Asia/Shanghai');
+});
+
+test('discussion, quoted commands, negation and another account cannot create a scheduled plan',async t=>{
+ const f=await fixture(t,{scheduling:true});
+ for(const text of ['你觉得如何创建定时任务？','讨论如下命令：\n> 请创建每天 9 点的定时任务',
+  '请不要创建定时任务','创建一份定时任务说明','下面是示例：\n\x60\x60\x60\n请创建定时任务\n\x60\x60\x60']){
+  const result=await f.send('',options=>planCall(options,{...scheduledPlanInput,authorization_quote:text}),{text});
+  assert.match(result.error?.message,/当前用户明确要求/);
+ }
+ const text='请创建定时任务，每天 9 点检查本项目反馈';
+ let audited;
+ const check=new Promise((resolve,reject)=>{
+  audited=async options=>{
+   f.setAccount('account:8');
+   try {
+    await assert.rejects(planCall(options,{...scheduledPlanInput,authorization_quote:text}),/expired|过期|授权/);
+    resolve();
+   } catch(error) { reject(error); throw error; }
+   finally { f.setAccount('account:7'); }
+  };
+ });
+ await Promise.all([check,f.send('',audited,{text})]);
+ assert.deepEqual((await f.scheduledPlans.command('snapshot')).plans,[]);
+});
+
+test('a reply to a missing trigger can complete the original creation in the same Chat',async t=>{
+ const f=await fixture(t,{scheduling:true});
+ const initial='请创建定时任务，自动保存项目反馈摘要';
+ const first=await f.send('',options=>planCall(options,{action:'clarify',missing:['trigger'],authorization_quote:initial}),{text:initial});
+ assert.equal(first.error,undefined);
+ assert.equal((await f.scheduledService.snapshot('account:7')).plans.length,0);
+ const answer='每周一 09:00，北京时间';
+ const second=await f.send(first.id,options=>planCall(options,{...scheduledPlanInput,authorization_quote:answer,
+  trigger:{...scheduledPlanInput.trigger,weekdays:[1]}}),{text:answer});
+ assert.equal(second.error,undefined);
+ const plan=(await f.scheduledService.snapshot('account:7')).plans[0];
+ assert.deepEqual(plan.definition.trigger.weekdays,[1]);
+ assert.equal((await f.db.readStore()).sessions.local.find(session=>session.id===first.id).scheduled_creation_pending,undefined);
 });

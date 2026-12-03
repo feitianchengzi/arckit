@@ -2,6 +2,26 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createWorkshopPlatformAdapter, normalizeFeedbackV1, normalizeFeedbackV2, normalizeMember } from "../src/workshop-platform-adapter.mjs";
 
+test("scheduled task creation requires account binding and never falls back to the ordinary route", async () => {
+  const calls = [];
+  const adapter = createWorkshopPlatformAdapter({
+    request: async (path, options) => {
+      calls.push({ path, options });
+      throw new Error("Not found");
+    },
+    listProjects: async () => [],
+    normalizeTask: value => value
+  });
+  const requestId = "ab".repeat(32);
+  const input = { project_id: "11", content: "Feedback digest", request_id: requestId };
+  assert.throws(() => adapter.createScheduledTask(input, ""), /账号/);
+  await assert.rejects(adapter.createScheduledTask(input, "workshop:7"), /Not found/);
+  assert.deepEqual(calls, [{ path: "/tasks/scheduled", options: {
+    method: "POST", accountScope: "workshop:7",
+    body: { project_id: 11, content: "Feedback digest", request_id: requestId }
+  } }]);
+});
+
 test("Workshop member normalization never invents an id-shaped username", () => {
   assert.equal(normalizeMember({ id: 91, user_id: 7, username: "Glare" }, { projectId: 11 }).username, "Glare");
   assert.equal(normalizeMember({ id: 92, user_id: 8 }, { projectId: 11 }).username, "");

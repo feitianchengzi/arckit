@@ -13,6 +13,7 @@
 | `agentic-software-development/controller-worker-loop.md` | ⚪ | Agent Loop，定义每 gap 一次连贯 Agent turn、持久同 thread 续轮、80% 上下文压缩和双 revision ledger 门禁；补充选择资格、探索采纳、预期与正式实现分轮、适度合并与行为验收场景。 |
 | `agentic-software-development/runtime-automation-workspace.md` | 🟡 | Runtime 自动化工作区，定义 Work 本地任务状态输入、双队列、人工 Gate、同待办 thread、Chat 共享消息面和逐 Gap 执行全貌。 |
 | `agentic-software-development/arcorbit-platform-capabilities.md` | 🟡 | ArcOrbit 多产品研发平台，定义 Work-owned 同步、本地 Task Projection、自动执行、Workshop 用户反馈、产品反馈中心、多产品工作集和服务契约边界。 |
+| `agentic-software-development/arcorbit-scheduled-tasks.md` | 🟡 | 定时任务计划、时区、一次性和周期触发、暂停与本机恢复。 |
 | `agentic-software-development/arcorbit-work-management.md` | 🟡 | ArcOrbit Work 待办管理，定义本地多维筛选、Work Sync、任务树、完整详情、评论附件、新建/编辑七状态兜底、Inspector 引导动作及 Automation 消费边界。 |
 | `agentic-software-development/arcorbit-planned-workspaces.md` | 🟡 | ArcOrbit Chat 与计划工作空间，定义按 Product Workspace 分组、每组 5 条递增、折叠重置及稳定单行列表、新会话显式项目归属、共享 Conversation Surface 与 Automation 数据隔离。；同一待办 Chat/Auto 连续消息、补充送达、暂停接管与显式恢复 |
 | `agentic-software-development/arcorbit-organization-management.md` | ✅ | 组织治理、项目 owner/admin 从同组织直接添加成员、独立邀请与完整分页；服务端保持原样；客户端响应身份核验及恢复定向回归通过，线上与安装包未验证。 |

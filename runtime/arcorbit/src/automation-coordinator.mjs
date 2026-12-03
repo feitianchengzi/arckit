@@ -2380,6 +2380,10 @@ function createLaneAutomationCoordinator({
         if(active.auto_binding?.decision_collaboration?.protocol==='arcorbit-decision/v1')automation.stopped_executions=upsertById(automation.stopped_executions||[],{...active,id:active.execution_id,phase:'completed',stopped_at:now()});
         automation.recent_completions.unshift({
           task_id: completed.id,
+          ...(active.brief_snapshot?.scheduled_run_id ? {
+            scheduled_run_id: active.brief_snapshot.scheduled_run_id,
+            execution_id: active.execution_id
+          } : {}),
           project_id: completed.project_id,
           title: taskDisplayTitle(completed.content, completed.title || completed.id),
           run_id: active.run_id,

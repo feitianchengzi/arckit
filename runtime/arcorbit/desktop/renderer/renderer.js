@@ -19,6 +19,7 @@ import { productScope, includesProject, scopedChatProjects, syncSummary, createC
 import { applyWorkSyncHealth } from './work-sync-health.mjs';
 import { openMemberAddSheet } from "./project-member-add.mjs";
 import { createEngineeringSurface } from './engineering-surface.mjs';
+import { createScheduledTasksPage } from './scheduled-tasks.mjs';
 import { createReleaseSurface } from "./release-surface.mjs";
 import { createProductSurface } from "./product-surface.mjs";
 import { createConversationComposer } from "./conversation-composer.mjs";
@@ -398,6 +399,44 @@ const releaseSurface = createReleaseSurface({
   }
 });
 const engineeringSurface = createEngineeringSurface({root: document.getElementById('engineeringView'), api, navigate: showPage, chatButton: document.getElementById('chatSkillsButton')});
+const scheduledTasksPage = createScheduledTasksPage({
+  root: document.getElementById('scheduledTasksView'),
+  command: (action, input) => api.scheduledTasks(action, input),
+  async openChat(target) {
+    if (!includesProject(globalScope(), target.project_id)) await changeGlobalScope(target.project_id);
+    const snapshot = await chatStateCoordinator.selectSession(target.session_id);
+    if (snapshot.selected_session_id !== target.session_id) throw new Error('无法打开原待办 Chat。');
+    globalThis.arcorbitChatFiles?.showChat();
+    setChatTaskPanel('detail');
+    showPage('chat');
+  }
+});
+const scheduledSourceButton = document.getElementById('scheduledSourceButton');
+let scheduledSourceSession = '';
+function updateScheduledSource(session) {
+  const sessionId = session?.task_id && state.authentication.authenticated && api.scheduledTasks ? session.id : '';
+  if (sessionId === scheduledSourceSession) return;
+  scheduledSourceSession = sessionId;
+  scheduledSourceButton.hidden = true;
+  if (!sessionId) return;
+  api.scheduledTasks('source', { session_id: sessionId }).then(source => {
+    if (scheduledSourceSession === sessionId) scheduledSourceButton.hidden = !source;
+  }).catch(() => {});
+}
+function showScheduledPlan(planId) {
+  showPage('scheduled');
+  return scheduledTasksPage.open(planId);
+}
+scheduledSourceButton.onclick = () => runAction(async () => {
+  const sessionId = selectedChatSession()?.id;
+  const source = await api.scheduledTasks('source', { session_id: sessionId });
+  if (!source || sessionId !== selectedChatSession()?.id) throw new Error('来源计划不可用。');
+  await showScheduledPlan(source.plan_id);
+});
+els.chatTranscript.addEventListener('click', event => {
+  const button = event.target.closest('[data-scheduled-plan]');
+  if (button) void runAction(() => showScheduledPlan(button.dataset.scheduledPlan));
+});
 
 document.getElementById('chatSidebarTask').addEventListener('click', () => setChatTaskPanel('detail'));
 chatNativeSurface=createChatNativeSurface({api,coordinator:chatStateCoordinator,getProject:selectedChatProject,getSession:selectedChatSession,render:renderChat,performAction:runAction,closeList:()=>setChatSessionsOpen(false),onTaskOpened:()=>setChatTaskPanel("detail")});
@@ -1879,6 +1918,7 @@ function renderChat() {
   void globalThis.arcorbitChatGit?.sync();
   const chat = chatState();
   const session = selectedChatSession();
+  updateScheduledSource(session);
   const project = selectedChatProject();
   const bindableRemoteProjects = (state.platform.projects || []).filter(p=>includesProject(globalScope(),p.id));
   const projectOptions = chatProjectsInScope().length
@@ -2220,6 +2260,7 @@ function renderPageVisibility() {
     void api.setWorkspaceSurface?.(workspaceSurface);
   }
   engineeringSurface.show(state.page === 'engineering', state.page === 'chat');
+  scheduledTasksPage.show(state.page === 'scheduled');
   if(state.page==='operations')renderOperationsScope();
   releaseSurface.show({active:state.page === "release", projectId:state.selectedProjectId, workset:state.platform.active_workset});
   document.querySelectorAll("[data-page-view]").forEach((view) => view.classList.toggle("is-active", view.dataset.pageView === state.page));
@@ -2272,11 +2313,11 @@ function renderCommandBar() {
   const project = currentProject();
   const organizationScope = currentOrganizationScope();
   const organizationCapabilityPage = ["organization", "engineering"].includes(state.page);
-  els.scopeTitle.textContent = state.page === 'engineering' ? '本机全局配置' : organizationCapabilityPage
+  els.scopeTitle.textContent = state.page === 'scheduled' ? '所有项目' : state.page === 'engineering' ? '本机全局配置' : organizationCapabilityPage
     ? organizationScope?.name || "个人项目"
     : project?.name || state.platform.active_workset?.name || "项目集全部";
   els.pageTitle.textContent = {
-    chat: "Chat", product: "Product", "product-detail": "产品详情", "idea-add": "添加 Idea", idea: "Idea", organization: "Organization", engineering: "Engineering",
+    chat: "Chat", scheduled: "定时任务", product: "Product", "product-detail": "产品详情", "idea-add": "添加 Idea", idea: "Idea", organization: "Organization", engineering: "Engineering",
     work: "Work", feedback: "Feedback", command: "Automation", release: "Release", operations: "Operations",
     tasks: STATE_LABELS[state.selectedState]
   }[state.page] || "ArcOrbit";
@@ -5883,6 +5924,12 @@ function showPage(page, autoTarget=null) {
     refreshChat().catch((error) => showToast(error.message));
     return;
   }
+  if (page === 'scheduled') {
+    renderPageVisibility();
+    renderNavigation();
+    renderCommandBar();
+    return;
+  }
   if (page === "work") {
     renderPageVisibility();
     renderNavigation();
@@ -6038,6 +6085,7 @@ async function login() {
     chatGitSurface.reset();
     productSurface.reset();
     releaseSurface.reset();
+    scheduledTasksPage.clear();
     workQueryState.clear();
     state.workQuery = { key: "", projection: null, loading: false, error: "" };
     els.authCode.value = "";
@@ -6070,6 +6118,7 @@ async function logout() {
     chatGitSurface.reset();
     productSurface.reset();
     releaseSurface.reset();
+    scheduledTasksPage.clear();
     invalidatePlatformTaskSelectionContext();
     state.settings = normalizeSettings(await api.getSettings());
     state.snapshot = emptySnapshot();

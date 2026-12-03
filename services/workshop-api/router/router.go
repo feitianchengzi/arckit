@@ -188,6 +188,7 @@ func registerBusinessRoutes(group *gin.RouterGroup) {
 	group.DELETE("/projects/:id/members", handler.DeleteProjectMember)                 // 删除项目成员
 	group.PUT("/projects/:id/members/role", handler.UpdateProjectMemberRole)           // 设置成员角色（仅所有者）
 	group.POST("/tasks", handler.CreateTask)                                           // 创建新任务
+	group.POST("/tasks/scheduled", handler.CreateScheduledTask)
 	group.PUT("/tasks/:id", handler.UpdateTask)                                        // 更新任务
 	group.POST("/tasks/:id/artifact", handler.ArtifactDeliveryHandler)                 // 产物交付回写
 	group.POST("/tasks/:id/build", handler.TriggerBuildHandler)                        // 触发构建并回写产物

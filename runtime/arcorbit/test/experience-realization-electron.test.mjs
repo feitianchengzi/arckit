@@ -29,7 +29,7 @@ assert.match(result.work_inspector_content, /👩‍💻/);
 assert.equal(result.current_run_display_title.includes("\n"), false);
 assert.equal(result.current_run_display_title.endsWith("…"), true);
 assert.equal(result.current_run_single_line, true);
-const expectedNavigation = ["product", "chat", "idea", "work", "command", "release", "operations", "feedback", "organization", "engineering"];
+const expectedNavigation = ["product", "chat", "scheduled", "idea", "work", "command", "release", "operations", "feedback", "organization", "engineering"];
 assert.deepEqual(result.core_navigation_pages, expectedNavigation);
 assert.equal(result.core_navigation_vector_icons, expectedNavigation.length);
 assert.equal(result.core_navigation_text_icons, 0);

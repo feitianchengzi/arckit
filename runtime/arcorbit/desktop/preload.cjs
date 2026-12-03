@@ -113,6 +113,7 @@ contextBridge.exposeInMainWorld("arckitDesktop", {
   chatConsultationsDetail: input => ipcRenderer.invoke("arckit:chat-consultations-detail", input),
   chatConsultationsOpen: input => ipcRenderer.invoke("arckit:chat-consultations-open", input),
   chatNativeCatalog: input => ipcRenderer.invoke("arckit:chat-native-catalog", input),
+  scheduledTasks: (action, input) => ipcRenderer.invoke("arckit:scheduled-tasks", action, input),
   chatFiles: (action, input) => ipcRenderer.invoke("arckit:chat-files", action, input),
   onChatFilesEvent: listener => { const handler = (_event, value) => listener(value); ipcRenderer.on('arckit:chat-files-event', handler); return () => ipcRenderer.removeListener('arckit:chat-files-event', handler); },
   chatGit: (action, input) => ipcRenderer.invoke('arckit:chat-git', action, input),

@@ -398,8 +398,28 @@ export function createWorkshopPlatformAdapter({
     createTask(input = {}) {
       return request("/tasks", { method: "POST", body: taskBody(input, { creating: true }) });
     },
-    updateTask(taskId, input = {}) {
-      return request(`/tasks/${encodeURIComponent(requiredId(taskId, "Task"))}`, { method: "PUT", body: taskBody(input, { creating: false }) });
+    createScheduledTask(input, accountScope) {
+      const requestId = String(input.request_id || "");
+      if (!/^[a-f0-9]{64}$/.test(requestId) || !accountScope) throw new Error("定时派发缺少账号或运行标识。");
+      return request("/tasks/scheduled", { method: "POST", accountScope, body: {
+        project_id: numericId(input.project_id, "Project"),
+        content: requiredText(input.content, "Task content", 10000),
+        request_id: requestId
+      } });
+    },
+    updateTask(taskId, input = {}, { accountScope = "", expected } = {}) {
+      const body = taskBody(input, { creating: false });
+      if (expected) {
+        if (!accountScope || !TASK_STATES.includes(expected.state)) throw new Error("待办写入缺少账号或原状态。");
+        body.expected = {
+          project_id: numericId(expected.project_id, "Project"),
+          state: expected.state,
+          content: requiredText(expected.content, "Task content", 10000)
+        };
+      }
+      return request(`/tasks/${encodeURIComponent(requiredId(taskId, "Task"))}`, {
+        method: "PUT", body, ...(accountScope ? { accountScope } : {})
+      });
     },
     deleteTask(taskId) {
       return request(`/tasks/${encodeURIComponent(requiredId(taskId, "Task"))}`, { method: "DELETE" });

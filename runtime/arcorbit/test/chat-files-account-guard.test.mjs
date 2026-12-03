@@ -19,8 +19,11 @@ test('actual quit handler asks before stopping runtime and only cleans up after 
   let handler;const calls=[];
   const context={quitAfterCleanup:false,workSyncCoordinator:{stop:()=>calls.push('sync-stop')},stallMonitor:{close:async()=>calls.push('stall-close')},runManager:{abortActiveRuns:async()=>calls.push('abort')},chatFilesLeave:{request:async()=>{calls.push('guard');return allowed;}},chatFiles:{close:()=>calls.push('files-close')},chatGit:{close:()=>calls.push('git-close')},app:{on:(_name,fn)=>handler=fn,quit:()=>calls.push('quit')},powerMonitor:{removeListener:()=>{}},handleSystemResume:()=>{},console};
   context.consultationRealtimeAdapter={stop:()=>calls.push('consultation-stop')};
+  context.scheduledTaskTimer=17;
+  context.clearInterval=timer=>{assert.equal(timer,17);calls.push('scheduled-timer-stop');};
+  context.scheduledTaskReconciliation={then(resolve){calls.push('scheduled-dispatch-settle');resolve();}};
   for(const name of ['syncTimer','realtimeSubscriptionTimer','productFeedbackUnreadTimer','workshopRealtimeAdapter','automationCoordinator','chatCoordinator','chatNative','projectWorkbench','workbenchAgentBridge','releaseCoordinator','productCoordinator','productFeedbackService','imageViewer','skillProvisioningManager','codexSetupManager'])context[name]=null;
   vm.createContext(context);vm.runInContext(registration,context);await handler({preventDefault:()=>calls.push('prevent')});
-  assert.deepEqual(calls,allowed?['prevent','guard','consultation-stop','sync-stop','stall-close','files-close','git-close','abort','quit']:['prevent','guard']);assert.equal(context.quitAfterCleanup,allowed);
+  assert.deepEqual(calls,allowed?['prevent','guard','scheduled-timer-stop','scheduled-dispatch-settle','consultation-stop','sync-stop','stall-close','files-close','git-close','abort','quit']:['prevent','guard']);assert.equal(context.quitAfterCleanup,allowed);
  }
 });

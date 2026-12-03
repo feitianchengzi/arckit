@@ -304,6 +304,16 @@ export function renderConversationSurfaceMessage(message, { formatTime = (value)
   if (type === "reasoning") {
     return `<details class="chat-reasoning" ${identity}><summary>思考过程 · ${escapeHtml(time)}</summary><div>${escapeHtml(message.content)}</div></details>`;
   }
+  if (type === 'tool' && message.native_result?.action === 'scheduled_plan.create') {
+    const plan = message.native_result.plan;
+    const timing = plan.next_at == null ? '无后续运行' : new Intl.DateTimeFormat('zh-CN', {
+      dateStyle: 'short', timeStyle: 'short', timeZone: plan.time_zone
+    }).format(plan.next_at);
+    return `<button type="button" class="chat-native-result scheduled-chat-receipt" ${identity} data-scheduled-plan="${escapeHtml(plan.id)}">
+      <span><strong>${escapeHtml(plan.name)}</strong>
+      <small>${escapeHtml(plan.project_name)} · ${plan.enabled ? '已启用' : '已暂停'}</small>
+      <small>下次运行 ${escapeHtml(timing)} · ${escapeHtml(plan.time_zone)}</small></span><span>打开计划 →</span></button>`;
+  }
   if (type === "tool" && message.native_result?.task) {
     const r=message.native_result,t=r.task;
     if (['read','update','review'].includes(r.action)) return `<details class="chat-native-result" ${identity}><summary>待办 #${escapeHtml(t.id)} · ${r.action==='update'?'已更新':r.action==='review'?'已核对':'已读取'}</summary><button type="button" data-native-task="${escapeHtml(t.id)}">打开待办对话</button></details>`;

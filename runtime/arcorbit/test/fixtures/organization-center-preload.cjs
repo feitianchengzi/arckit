@@ -28,7 +28,8 @@ const todayCreateIdentityMode = String(process.env.ARCORBIT_TODAY_CREATE_IDENTIT
 const chatStreamPerformanceTest = process.env.ARCORBIT_CHAT_STREAM_PERFORMANCE_FIXTURE === "1";
 const chatContentOverflowTest = process.env.ARCORBIT_CHAT_CONTENT_OVERFLOW_FIXTURE === "1";
 const codexSettingsFixture = process.env.ARCORBIT_CODEX_SETTINGS_FIXTURE === "1";
-const chatFixtureEnabled = process.env.ARCORBIT_AUTO_CHAT_FIXTURE === "1" || chatStreamPerformanceTest || chatContentOverflowTest || codexSettingsFixture;
+const scheduledTasksFixture = process.env.ARCORBIT_SCHEDULED_TASKS_FIXTURE === "1";
+const chatFixtureEnabled = process.env.ARCORBIT_AUTO_CHAT_FIXTURE === "1" || chatStreamPerformanceTest || chatContentOverflowTest || codexSettingsFixture || scheduledTasksFixture;
 const knowledgeRepos = [];
 let knowledgeRepoSequence = 0;
 let chatSnapshotDelayMs = 0;
@@ -36,7 +37,9 @@ let chatNativeDelayMs = 0;
 let chatNativeTaskCount = 1;
 let chatStreamEmitted = 0;
 let chatStreamTimer = null;
-const chatSessions = chatStreamPerformanceTest ? [
+const chatSessions = scheduledTasksFixture ? [
+  { id: "CHAT-SCHEDULED", project_id: "local-11", remote_project_id: "11", task_id: "81", title: "反馈摘要会话", status: "completed" }
+] : chatStreamPerformanceTest ? [
   { id: "CHAT-A", project_id: "local-11", title: "Streaming session", status: "running", error: "", retry_client_request_id: "", created_at: "2026-08-29T00:00:00Z", updated_at: "2026-08-29T00:01:00Z" },
   { id: "CHAT-B", project_id: "local-11", title: "Switch target", status: "completed", error: "", retry_client_request_id: "", created_at: "2026-08-28T00:00:00Z", updated_at: "2026-08-28T00:01:00Z" }
 ] : chatContentOverflowTest ? [
@@ -212,12 +215,14 @@ const testChatSnapshotValue = (requested = selectedChatSessionId) => ({
 });
 const testChatSnapshot = async (input = {}) => {
   calls.push(["chatSnapshot", input]);
+  if (scheduledTasksFixture) return ipcRenderer.invoke('test:scheduled-chat-snapshot', input);
   if (process.env.ARCORBIT_CHAT_SWITCH_STORAGE_FIXTURE === "1") return ipcRenderer.invoke("test:chat-switch-snapshot", input);
   if (chatSnapshotDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, chatSnapshotDelayMs));
   const requested = String(input.session_id || selectedChatSessionId || "");
   return testChatSnapshotValue(requested);
 };
 contextBridge.exposeInMainWorld("arckitDesktop", {
+  ...(scheduledTasksFixture ? { scheduledTasks: (action, input) => ipcRenderer.invoke("arckit:scheduled-tasks", action, input) } : {}),
   ...(process.env.ARCORBIT_CHAT_FILES_FIXTURE === "1" ? {
     chatFiles: (action,input) => ipcRenderer.invoke('arckit:chat-files',action,input)
   } : {}),
@@ -270,6 +275,7 @@ contextBridge.exposeInMainWorld("arckitDesktop", {
   chatSnapshot: testChatSnapshot,
   createChat: async (input = {}) => {
     calls.push(["createChat", input]);
+    if (scheduledTasksFixture) return ipcRenderer.invoke('test:scheduled-chat-draft', input);
     if (process.env.ARCORBIT_CHAT_FILES_FIXTURE === '1') {fileNavigationDrafts.set(input.session_id || '',input.text || '');selectedChatSessionId=input.session_id||'';return testChatSnapshotValue();}
     if (process.env.ARCORBIT_CHAT_SWITCH_STORAGE_FIXTURE === "1") return ipcRenderer.invoke("test:chat-switch-draft", input);
     if (process.env.ARCORBIT_CHAT_DRAFT_STORAGE_FIXTURE === "1") return ipcRenderer.invoke("test:chat-draft-save", input);
@@ -278,12 +284,16 @@ contextBridge.exposeInMainWorld("arckitDesktop", {
   selectChat: async ({ session_id: sessionId }) => {
     selectedChatSessionId = String(sessionId || "");
     calls.push(["selectChat", { session_id: selectedChatSessionId }]);
+    if (scheduledTasksFixture) return ipcRenderer.invoke('test:scheduled-chat-select', { session_id: selectedChatSessionId });
     if (process.env.ARCORBIT_CHAT_SWITCH_STORAGE_FIXTURE === "1") return ipcRenderer.invoke("test:chat-switch-select", { session_id: selectedChatSessionId });
     return testChatSnapshotValue(selectedChatSessionId);
   },
   deleteChat: noOp, renameChat: noOp,
   interruptChat: noOp, decideChatApproval: noOp,
-  sendChatMessage: async (input = {}) => { calls.push(["sendChatMessage", input]); return {}; },
+  sendChatMessage: async (input = {}) => {
+    calls.push(["sendChatMessage", input]);
+    return scheduledTasksFixture ? ipcRenderer.invoke('test:scheduled-chat-send', input) : {};
+  },
   automationSnapshot: async (input) => process.env.ARCORBIT_TODAY_ACCEPTANCE_FIXTURE === "1"
     ? ipcRenderer.invoke("test:today-acceptance:automation", input) : automation,
   selectAutomationExecution: async (executionId) => {
@@ -386,7 +396,15 @@ contextBridge.exposeInMainWorld("arckitDesktop", {
   onSetupEvent: () => () => {},
   onAutomationEvent: (listener) => { automationListeners.add(listener); return () => automationListeners.delete(listener); },
   onWorkSyncEvent: (listener) => { workSyncListeners.add(listener); return () => workSyncListeners.delete(listener); },
-  onEvent: () => () => {}, onChatEvent: (listener) => { chatListeners.add(listener); return () => chatListeners.delete(listener); }, onProductFeedbackUnread: () => () => {},
+  onEvent: () => () => {}, onChatEvent: (listener) => {
+    if (scheduledTasksFixture) {
+      const handler=(_event,payload)=>listener(payload);
+      ipcRenderer.on('test:scheduled-chat-event',handler);
+      return ()=>ipcRenderer.off('test:scheduled-chat-event',handler);
+    }
+    chatListeners.add(listener);
+    return () => chatListeners.delete(listener);
+  }, onProductFeedbackUnread: () => () => {},
   setActiveWorkset: noOp,
   syncAutomation: async () => { calls.push(["syncAutomation", {}]); return automation; },
   setAutomationEnabled: noOp, setQueuePaused: noOp,

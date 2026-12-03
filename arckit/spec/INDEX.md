@@ -13,6 +13,7 @@
   - product-architecture.md 产品架构：描述单 Agent 默认 Loop、持久 task thread、串行 ledger commit、场景 State 分层，以及 Desktop/Agent/Skill 与事实系统组合。⚪ (244行)
   - skill-architecture.md Skill 架构：定义原生 Agent skill 使用、默认单包双接口 Runtime policy、natural trigger、trusted ledger 与场景/实现载体识别。⚪ (100行)
   - controller-worker-loop.md Agent Loop：定义候选资格与优先级、探索采纳、Gap 粒度、局部预期依赖、trusted closeout、fresh-read 与同 thread 续轮。⚪ (202行)
+  - arcorbit-scheduled-tasks.md ArcOrbit 定时任务：定义计划、时间触发、本机恢复和派发历史。🟡 (22行)
   - runtime-automation-workspace.md Runtime 自动化工作区：定义自动领取与恢复、同待办对话和 Auto 决策复核。🟡 (342行)
   - arcorbit-platform-capabilities.md ArcOrbit 多产品研发平台：定义 Work-owned 同步、本地 Task Projection、全局产品集、Feedback 双向会话新鲜度/同记录恢复与独立产品反馈中心。🟡 (498行)
   - arcorbit-work-management.md ArcOrbit Work 待办管理：定义统一 Project Catalog、覆盖安装自愈、本地状态查询、跨产品受控替换及 Automation 消费边界。🟡 (116行)

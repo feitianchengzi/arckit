@@ -25,6 +25,9 @@ import { createReleaseCoordinator } from "../src/release/release-coordinator.mjs
 import { createProductCoordinator } from "../src/product-coordinator.mjs";
 import { createChatCoordinator } from "../src/chat-coordinator.mjs";
 import { createAutomationCoordinator } from "../src/automation-coordinator.mjs";
+import { createScheduledTaskService } from "../src/scheduling/service.mjs";
+import { createScheduledTaskManagement } from "../src/scheduling/management.mjs";
+import { createScheduledTaskDispatcher, scheduledWorkspaceBusy } from "../src/scheduling/dispatch.mjs";
 import { createCodexExecutableResolver } from "../src/codex-executable-resolver.mjs";
 import { activeCodexOwnersFromStore, codexProbeFromSetupSnapshot, createCodexSetupManager, runControlledProcess } from "../src/codex-setup-manager.mjs";
 import {
@@ -82,6 +85,12 @@ let appearance;
 let runManager;
 let networkContext;
 let automationCoordinator;
+let scheduledTaskService;
+let scheduledTaskManagement;
+let scheduledTaskDispatcher;
+let scheduledTaskAccountScope;
+let scheduledTaskTimer;
+let scheduledTaskReconciliation;
 let chatCoordinator;
 let chatNative;
 let chatConsultations;
@@ -298,6 +307,8 @@ app.whenReady().then(async () => {
     if (!userId || (settings.user_id && String(settings.user_id) !== String(userId))) return "";
     return `${settings.base_url}:${userId}`;
   };
+  scheduledTaskService = createScheduledTaskService({ dataDir: join(app.getPath("userData"), "scheduled-tasks") });
+  scheduledTaskAccountScope = workbenchAccountScope;
   const softwareCapabilities=createSoftwareCapabilities({platform:()=>platformCoordinator,release:()=>releaseCoordinator,product:()=>productCoordinator,engineering:()=>sceneSkillManager,getAccountScope:workbenchAccountScope,
     confirm:async request=>(await dialog.showMessageBox(mainWindow,{type:'question',title:'Agent 请求调用软件能力',message:`${request.name} · 事情 #${request.task_id}`,detail:JSON.stringify(request.input,null,2),buttons:['取消','允许一次'],defaultId:0,cancelId:0})).response===1});
   projectWorkbench = createProjectWorkbench({
@@ -359,7 +370,58 @@ app.whenReady().then(async () => {
     inboxCursor = 0;
     await consultationRealtimeAdapter.updateProjects(scope ? [scope] : []);
   };
-  chatNative=createChatNative({release:(...args)=>releaseCoordinator.projectTool(...args),consultations:chatConsultations,listProjectMembers:id=>workshopService.platform.listProjectMembers(id),runManager,workSync:workSyncCoordinator,workbench:projectWorkbench,automation:automationCoordinator,chat:chatCoordinator,getAccountScope:workbenchAccountScope,resolveSceneSkills:root=>sceneSkillManager.resolveScene('chat',root)});
+  chatNative=createChatNative({release:(...args)=>releaseCoordinator.projectTool(...args),consultations:chatConsultations,listProjectMembers:id=>workshopService.platform.listProjectMembers(id),runManager,workSync:workSyncCoordinator,workbench:projectWorkbench,automation:automationCoordinator,chat:chatCoordinator,getAccountScope:workbenchAccountScope,resolveSceneSkills:root=>sceneSkillManager.resolveScene('chat',root),
+    scheduledPlans:{
+      projects: scope => scheduledTaskManagement.projects(scope),
+      createFromChat: (input, context) => scheduledTaskManagement.createFromChat(input, context)
+    }
+  });
+  scheduledTaskDispatcher = createScheduledTaskDispatcher({
+    service: scheduledTaskService,
+    async authorize({ accountScope, projectId, workspaceId }) {
+      if (quitAfterCleanup) return false;
+      const view = await runManager.captureDesktopStateView();
+      if (await workbenchAccountScope(view) !== accountScope ||
+          view.state.automation.project_bindings?.[projectId] !== workspaceId ||
+          !view.state.projects.some(project => project.id === workspaceId)) return false;
+      return workSyncCoordinator.querySnapshot(work => (
+        work.project_catalog || work.projects || []
+      ).some(project => String(project.id) === projectId), {}, view);
+    },
+    async workspaceBusy(workspaceId, sessionId) {
+      return scheduledWorkspaceBusy(await runManager.readDesktopChatMetadata(), workspaceId, sessionId);
+    },
+    createTask: (input, scope) => workshopService.platform.createScheduledTask(input, scope),
+    openTask: (input, scope) => chatNative.openScheduledTask(input, scope),
+    sendScheduled: input => chatCoordinator.sendScheduled(input),
+    readTurn: input => chatCoordinator.readScheduledTurn(input),
+    completeTask: input => chatNative.completeScheduledTask(input),
+    startAuto: input => chatNative.startScheduledAuto(input),
+    observeAuto: (input, executionId) => chatNative.observeScheduledAuto(input, executionId),
+    stopTurn: input => chatCoordinator.stopScheduled(input)
+  });
+  scheduledTaskManagement = createScheduledTaskManagement({
+    service: scheduledTaskService,
+    async getContext() {
+      const view = await runManager.captureDesktopStateView();
+      const scope = await workbenchAccountScope(view);
+      if (!scope) return null;
+      const local = new Map(view.state.projects.map(project => [project.id, project.name]));
+      const projects = await workSyncCoordinator.querySnapshot(work => (
+        work.project_catalog?.length ? work.project_catalog : work.projects || []
+      ).map(project => {
+        const workspaceId = view.state.automation.project_bindings?.[project.id];
+        return {
+          id: String(project.id), name: project.name,
+          workspace_id: local.has(workspaceId) ? workspaceId : '',
+          workspace_name: local.get(workspaceId) || ''
+        };
+      }), {}, view);
+      return { scope, projects };
+    },
+    openTask: (input, scope) => chatNative.openScheduledTask(input, scope),
+    controlRun: (scope, runId, operation) => scheduledTaskDispatcher.control(scope, runId, operation)
+  });
   chatFiles=createChatFiles({runManager,getAccountScope:workbenchAccountScope,
     authorizeSession:(session,context)=>chatNative.authorizeSession(session,context),
     trashItem:path=>shell.trashItem(path),revealItem:path=>shell.showItemInFolder(path)});
@@ -523,6 +585,8 @@ app.on("before-quit", async (event) => {
   if (quitAfterCleanup) return;
   quitAfterCleanup = true;
   try {
+    clearInterval(scheduledTaskTimer);
+    await scheduledTaskReconciliation;
     if (syncTimer) {
       clearInterval(syncTimer);
       syncTimer = null;
@@ -780,6 +844,10 @@ function registerIpc() {
     return chatConsultations.open(input.id);
   });
   handle("arckit:chat-native-catalog", async (event,input) => {assertMainRenderer(event);return chatNative.catalog(input || {});});
+  handle("arckit:scheduled-tasks", async (event, action, input) => {
+    assertMainRenderer(event);
+    return scheduledTaskManagement.command(action, input || {});
+  });
   registerChatFilesIpc({ipcMain,assertMainRenderer,files:chatFiles});
   handle('arckit:chat-git', (event, action, input) => {
     assertMainRenderer(event); return chatGit.command(action, input || {});
@@ -1165,6 +1233,7 @@ function startAutomation() {
     .then(async () => {
       await automationCoordinator.handleTaskProjectionChanged({ type: "work.changed", reason: "startup", resumeRecoverable: true, includeSnapshot: false });
       await reconcileRealtimeSubscriptions();
+      await reconcileScheduledTasks();
       await automationCoordinator.maybeStartNext();
     })
     .catch((error) => console.error("Initial task sync failed:", error));
@@ -1174,6 +1243,17 @@ function startAutomation() {
       .catch((error) => console.error("Periodic reconciliation failed:", error));
   }, 15 * 60_000);
   powerMonitor.on("resume", handleSystemResume);
+  scheduledTaskTimer = setInterval(reconcileScheduledTasks, 15_000);
+}
+
+function reconcileScheduledTasks() {
+  if (quitAfterCleanup) return;
+  scheduledTaskReconciliation ||= (async () => {
+    const scope = await scheduledTaskAccountScope();
+    if (scope && !quitAfterCleanup) await scheduledTaskDispatcher.reconcile(scope);
+  })().catch(error => console.error("Scheduled task reconciliation failed:", error))
+    .finally(() => { scheduledTaskReconciliation = null; });
+  return scheduledTaskReconciliation;
 }
 
 function scheduleRealtimeSubscriptions() {
@@ -1200,7 +1280,10 @@ function handleSystemResume() {
   workshopRealtimeAdapter?.reconnectAll();
   consultationRealtimeAdapter?.reconnectAll();
   workSyncCoordinator?.reconcileStatus({ dispatch: true, reason: "system-resume" })
-    .then(() => reconcileRealtimeSubscriptions())
+    .then(async () => {
+      await reconcileRealtimeSubscriptions();
+      await reconcileScheduledTasks();
+    })
     .catch((error) => console.error("Resume reconciliation failed:", error));
 }
 

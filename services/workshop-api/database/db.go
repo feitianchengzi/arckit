@@ -183,6 +183,7 @@ func Migrate(db *gorm.DB) error {
 		&models.ProjectMember{},
 		&models.ProjectInvitation{},
 		&models.Task{},
+		&models.ScheduledTaskDispatch{},
 		&models.Tag{},
 		&models.TaskAttachment{},
 		&models.TaskConsultation{},

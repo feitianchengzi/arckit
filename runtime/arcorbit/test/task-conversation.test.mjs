@@ -55,11 +55,46 @@ test('task routing supplements the owned Auto run, pauses exact execution, and p
 
 test('real adapter transport releases the writer before another adapter resumes the same thread',async()=>{
  const dir=await mkdtemp(join(tmpdir(),'arcorbit-writer-')),script=join(dir,'codex'),lock=join(dir,'writer');
- await writeFile(script,`#!${process.execPath}\nconst fs=require('fs'),rl=require('readline').createInterface({input:process.stdin});const lock=${JSON.stringify(lock)};let owned=false;const send=x=>console.log(JSON.stringify(x));process.on('SIGTERM',()=>setTimeout(()=>{if(owned)fs.unlinkSync(lock);process.exit(0)},100));rl.on('line',line=>{const m=JSON.parse(line);if(!m.id)return;let result={};if(m.method==='thread/start'||m.method==='thread/resume'){try{fs.writeFileSync(lock,'writer',{flag:'wx'});owned=true;}catch{send({id:m.id,error:{message:'already has an active writer'}});return;}result={thread:{id:'one-thread'}};}if(m.method==='turn/start'){result={turn:{id:'turn'}};send({method:'turn/started',params:{threadId:'one-thread',turn:{id:'turn'}}});}send({id:m.id,result});if(m.method==='turn/start')setTimeout(()=>send({method:'turn/completed',params:{threadId:'one-thread',turn:{id:'turn',status:'completed'}}}),10);});`,{mode:0o755});
+ await writeFile(script,`#!${process.execPath}
+const fs = require('fs');
+const rl = require('readline').createInterface({input:process.stdin});
+const lock = ${JSON.stringify(lock)};
+const send = message => console.log(JSON.stringify(message));
+function hasWriter() {
+  if (!fs.existsSync(lock)) return false;
+  const pid = Number(fs.readFileSync(lock, 'utf8'));
+  try { process.kill(pid, 0); return true; }
+  catch (error) { if (error.code !== 'ESRCH') throw error; return false; }
+}
+rl.on('line', line => {
+  const message = JSON.parse(line);
+  if (!message.id) return;
+  let result = {};
+  if (message.method === 'thread/start' || message.method === 'thread/resume') {
+    if (hasWriter()) {
+      send({id:message.id,error:{message:'already has an active writer'}});
+      return;
+    }
+    fs.writeFileSync(lock, String(process.pid));
+    result = {thread:{id:'one-thread'}};
+  }
+  if (message.method === 'turn/start') {
+    result = {turn:{id:'turn'}};
+    send({method:'turn/started',params:{threadId:'one-thread',turn:{id:'turn'}}});
+  }
+  send({id:message.id,result});
+  if (message.method === 'turn/start') setTimeout(() => {
+    send({method:'turn/completed',params:{threadId:'one-thread',turn:{id:'turn',status:'completed'}}});
+  }, 10);
+});`,{mode:0o755});
  const first=createCodexAppServerAdapter(),second=createCodexAppServerAdapter();
  try{
   for await(const e of first.runTurn({projectRoot:dir,prompt:'discussion',options:{codexBin:script,resultKind:'chat'}})){}
-  const closing=first.close();assert.equal(await readFile(lock,'utf8'),'writer');await closing;
+  const writer = Number(await readFile(lock,'utf8'));
+  assert.ok(writer > 0);
+  assert.doesNotThrow(() => process.kill(writer, 0));
+  await first.close();
+  assert.throws(() => process.kill(writer, 0), {code:'ESRCH'});
   let resumed=false;
   for await(const e of second.runTurn({projectRoot:dir,prompt:'auto',options:{codexBin:script,threadId:'one-thread',resultKind:'chat'}})){if(e.type==='codex.thread.resume.completed')resumed=true;}
   assert.equal(resumed,true);

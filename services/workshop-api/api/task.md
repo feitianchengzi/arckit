@@ -178,6 +178,12 @@ curl -X POST "https://api.feitianchengzi.com/workshop/v1/user/tasks" \
 
 ---
 
+### 定时计划派发
+
+`POST /workshop/v1/user/tasks/scheduled` 接收 `project_id`、`content` 和 64 位小写十六进制的 `request_id`，用于一次计划运行。服务端校验项目成员资格，并为当前用户创建待评审的主待办。
+
+首次创建返回 201，并产生一条创建事件。同一用户以同一标识和相同请求重试时，返回原待办及其当前状态，HTTP 状态为 200。复用标识提交不同参数时返回 409；原待办已删除或不再可定位时返回 404。该标识与创建回执在同一数据库事务内保存。
+
 ## 2. 更新任务
 
 **接口**: `PUT /workshop/v1/user/tasks/:id`
@@ -187,6 +193,8 @@ curl -X POST "https://api.feitianchengzi.com/workshop/v1/user/tasks" \
 **权限规则**:
 - 如果任务状态为 `in_progress`（执行中），只有执行者和管理员/所有者可以修改，其他人不允许修改
 - 如果任务状态不是 `in_progress`，任何项目成员都可以修改
+
+定时任务写回可附带 `expected` 对象，包含原 `project_id`、`state` 和 `content`。事务仅在这些值仍匹配且调用者仍是执行人时更新待办。条件不再成立时返回 409，调用方应重新读取远端状态，判断此前写入是否已经生效。
 
 **路径参数**:
 
