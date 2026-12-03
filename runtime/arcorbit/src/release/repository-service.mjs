@@ -111,7 +111,7 @@ export function createRepositoryService({ pullStrategy = 'ff-only', allowAllComm
       case 'delete-tag':return ['tag','-d',ref(input.ref)];
       case 'stash':return ['stash','push','-u','-m',String(input.message||'ArcOrbit stash').slice(0,500)];
       case 'stash-pop':return ['stash','pop',ref(input.ref||'stash@{0}')];
-      case 'merge':return ['merge',ref(input.ref)];
+      case 'merge':return ['-c','merge.autoStash=false','merge','--no-edit',ref(input.ref)];
       case 'rebase':return ['rebase',ref(input.ref)];
       case 'cherry-pick':return ['cherry-pick',ref(input.ref)];
       case 'revert':return ['revert','--no-edit',ref(input.ref)];
@@ -137,6 +137,7 @@ export function createRepositoryService({ pullStrategy = 'ff-only', allowAllComm
       let output;
       try {
         if(action==='pull'&&pullStrategy==='merge'&&(current.dirty||current.state.length))throw new Error('请先提交或整理本地修改，并完成当前整合操作后再拉取。');
+        if(action==='merge'&&(current.dirty||current.state.length||!current.branch||current.branch==='HEAD'))throw new Error('请先提交或整理本地修改，完成当前整合操作，并切换到目标分支后再合并。');
         if(action==='patch'){
           if(!input.revision||typeof input.patch!=='string'||Buffer.byteLength(input.patch)>MAX)throw new Error('需要当前基线和有效补丁。');
           const {execFile}=await import('node:child_process');

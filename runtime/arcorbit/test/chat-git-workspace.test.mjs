@@ -29,3 +29,20 @@ test('real workspace stages one hunk, rejects stale changes, unstages, commits o
  result=await call('change',{operation:'pull',args:{revision:result.snapshot.revision}});assert.equal(result.ok,false);assert.match(result.error,/本地修改/);
  account='b';await assert.rejects(call('change',{operation:'stage',args:{revision:result.snapshot.revision,paths:['a.txt']}}),/变化/);
 });
+
+test('Chat merges branches, protects dirty work and supports conflict abort',async t=>{
+ const root=await mkdtemp(join(tmpdir(),'chat-merge-'));t.after(()=>rm(root,{recursive:true,force:true}));
+ const git=(...args)=>execFileSync('git',args,{cwd:root,encoding:'utf8'});
+ git('init','-b','main');git('config','user.name','Test');git('config','user.email','test@example.invalid');git('config','commit.gpgsign','false');
+ await writeFile(join(root,'a.txt'),'base\n');git('add','.');git('commit','-m','base');
+ git('switch','-c','feature');await writeFile(join(root,'a.txt'),'feature\n');git('commit','-am','feature');git('switch','main');
+ const service=createChatGit({runManager:{readDesktopStore:async()=>({projects:[{id:'p',path:root}],sessions:{}})},getAccountScope:async()=>'a',authorizeSession:async()=>true});t.after(()=>service.close());
+ const [observed]=await service.command('observe',{project_ids:['p']});
+ const call=async(action,extra={})=>(await service.command(action,{project_id:'p',expected_workspace:observed.workspace,...extra})).data;
+ const merge=async ref=>call('change',{operation:'merge',args:{revision:(await call('workspace')).revision,ref}});
+ await writeFile(join(root,'a.txt'),'dirty\n');let result=await merge('feature');assert.equal(result.ok,false);assert.match(result.error,/本地修改/);assert.equal(git('show','HEAD:a.txt'),'base\n');
+ git('restore','a.txt');result=await merge('refs/heads/feature');assert.equal(result.ok,true,result.error);assert.equal(result.snapshot.branch,'main');assert.equal(git('show','HEAD:a.txt'),'feature\n');
+ git('switch','-c','conflict');await writeFile(join(root,'a.txt'),'other\n');git('commit','-am','other');git('switch','main');await writeFile(join(root,'a.txt'),'main\n');git('commit','-am','main');const head=git('rev-parse','HEAD');
+ result=await merge('conflict');assert.equal(result.ok,false);assert.ok(result.snapshot.state.includes('MERGE_HEAD'));assert.deepEqual(result.snapshot.conflicted,['a.txt']);
+ result=await call('change',{operation:'abort',args:{revision:result.snapshot.revision,operation:'merge'}});assert.equal(result.ok,true,result.error);assert.equal(git('rev-parse','HEAD'),head);assert.equal(result.snapshot.dirty,false);
+});

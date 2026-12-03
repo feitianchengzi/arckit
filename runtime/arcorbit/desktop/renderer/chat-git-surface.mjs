@@ -120,7 +120,7 @@ export function createChatGitSurface({api,states,host,getProjects,getPanel,setPa
         const current=!entry.remote&&entry.name===snapshot.branch;
         return b('switch-branch',`<span class="git-branch-check" aria-hidden="true">${current?'✓':''}</span><span class="git-branch-name">${esc(entry.name)}</span>`,`role="menuitemradio" aria-checked="${current}" data-ref="${esc(entry.remote?entry.ref:entry.name)}" title="${esc(entry.name)}${entry.remote?' · 创建并切换到跟踪分支':''}" ${current?'disabled':''}`);
       }).join(''):'<small class="git-menu-label">暂无分支</small>'}`;
-    }).join('')+`<div class="git-menu-separator" role="separator"></div>`+b('new-branch','新建分支…','role="menuitem"')+b('refresh','刷新分支','role="menuitem"');
+    }).join('')+`<div class="git-menu-separator" role="separator"></div>`+b('new-branch','新建分支…','role="menuitem"')+b('merge-branch','合并分支到当前分支…',`role="menuitem" ${snapshot.dirty||snapshot.state?.length?'disabled':''}`)+b('refresh','刷新分支','role="menuitem"');
     host.append(menu);anchor.setAttribute('aria-expanded','true');const rect=anchor.getBoundingClientRect();menu.style.width=Math.min(Math.max(rect.width,240),innerWidth-16)+'px';menu.style.left=Math.max(8,Math.min(rect.left,innerWidth-menu.offsetWidth-8))+'px';menu.style.maxHeight=Math.max(120,innerHeight-rect.bottom-16)+'px';menu.style.top=Math.max(8,Math.min(rect.bottom+4,innerHeight-menu.offsetHeight-8))+'px';menu.querySelector('button:not(:disabled)')?.focus();
   }
   function showMenu(row){
@@ -158,6 +158,12 @@ export function createChatGitSurface({api,states,host,getProjects,getPanel,setPa
     else if(action==='fetch'){await states.fetch(projectId);await refresh();}
     else if(['stage','unstage','pull','push'].includes(action))await change(action,el.dataset.path?{paths:[el.dataset.path]}:{});
     else if(action==='branch'){if(!branchWasOpen)showBranchMenu(el);}
+    else if(action==='merge-branch'){
+      const target=snapshot.branch,revision=snapshot.revision,id=projectId,token=workspace;
+      const entries=(snapshot.branch_entries||(snapshot.branches||[]).map(name=>({name,ref:name,remote:false}))).filter(entry=>entry.remote||entry.name!==target);
+      if(!entries.length)throw Error('没有可合并的其他分支。');
+      await dialog.show({title:'合并到 '+target,body:`<p>将所选分支合并到当前分支 <strong>${esc(target)}</strong>。可能产生合并提交；如有冲突，可解决后继续或中止合并。</p><label>来源分支<select name="source" required>${entries.map(entry=>`<option value="${esc(entry.ref)}">${esc(entry.name)}${entry.remote?'（远端跟踪）':''}</option>`).join('')}</select></label>`,actions:[{label:'合并到 '+target,run:async form=>{if(id!==projectId||token!==workspace||getProjectId?.()!==id)throw Error('工作区已变化，请重新选择分支。');await change('merge',{ref:form.get('source'),revision});}}]});
+    }
     else if(action==='switch-branch')await change('switch',{ref:el.dataset.ref});
     else if(action==='new-branch')await dialog.show({title:'新建分支',body:'<label>分支名称<input name="branch" required placeholder="feature/new-work"></label>',actions:[{label:'创建并切换',run:async form=>change('branch',{ref:form.get('branch')})}]});
     else if(action==='commit')await showCommit(el.dataset.commit);

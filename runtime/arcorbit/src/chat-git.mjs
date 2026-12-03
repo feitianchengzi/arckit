@@ -15,7 +15,8 @@ export function createChatGit({ runManager, getAccountScope, authorizeSession,
     const project = store.projects.find(p => p.id === projectId);
     if (!project?.path) throw Error('工作区未绑定或不可用。');
     const sessions = Object.values(store.sessions || {}).flat().filter(s => s.project_id === projectId && !s.chat_hidden);
-    if (sessions.length && !(await Promise.all(sessions.map(s => authorizeSession(s, { store })))).some(Boolean)) {
+    const accessContext = { store, accountScope: account };
+    if (sessions.length && !(await Promise.all(sessions.map(s => authorizeSession(s, accessContext)))).some(Boolean)) {
       throw Error('当前账号无法访问此工作区。');
     }
     const root = await chatRoot(project.path);
@@ -86,7 +87,7 @@ export function createChatGit({ runManager, getAccountScope, authorizeSession,
         if (!['worktree','staged','untracked','commit'].includes(input.mode)) throw Error('差异类型无效。');
         data = await repository.diff(binding.root, {path:input.path,staged:input.mode==='staged',...(input.mode==='commit'?{ref:input.commit}:{})});
       } else {
-        if (!['stage','unstage','commit','pull','push','switch','branch','patch','continue','abort'].includes(input.operation)) throw Error('不支持的 Git 操作。');
+        if (!['stage','unstage','commit','pull','push','switch','branch','merge','patch','continue','abort'].includes(input.operation)) throw Error('不支持的 Git 操作。');
         const args=input.args || {};
         if (typeof args.revision !== 'string' || !args.revision) throw Error('请先读取当前 Git 版本。');
         const allowed=['revision','paths','message','ref','patch','reverse','operation','token','setUpstream','remote'];

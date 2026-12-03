@@ -133,6 +133,15 @@ try {
  await wait(`fixture.state.owner.project_id==='p'&&fixture.files.model.current()?.owner.project_id==='p'`);
  await run(`fixture.coordinator.selectSession('a').then(()=>fixture.files.sync())`);
  assert.equal(await run(`fixture.state.draft`),'draft a');
+ git('add','.');git('-c','commit.gpgsign=false','commit','-m','before merge UI');
+ const mergeTarget=git('branch','--show-current').trim();
+ git('switch','-c','merge-ui-source');await writeFile(join(root,'merged.txt'),'from source\n');git('add','.');git('-c','commit.gpgsign=false','commit','-m','merge source');git('switch',mergeTarget);
+ await run(`fixture.setMode('git')`);await click('[data-git-action="refresh"]');await wait(`!document.querySelector('#chatGitPanel [role="status"]')`);
+ await click('[data-git-action="branch"]');await click('[data-git-action="merge-branch"]');
+ assert.match(await run(`document.querySelector('dialog[open]').textContent`),/合并到/);
+ await run(`document.querySelector('dialog[open] select[name="source"]').value='refs/heads/merge-ui-source';document.querySelector('dialog[open] form').requestSubmit()`);
+ await wait(`!document.querySelector('dialog[open]')&&!document.querySelector('#chatGitPanel [role="status"]')`);
+ assert.equal(git('show','HEAD:merged.txt'),'from source\n');assert.equal(git('branch','--show-current').trim(),mergeTarget);
  await writeFile(join(output,'git-workspace.png'),(await win.webContents.capturePage()).toPNG());
  assert.deepEqual(errors,[]);console.log(JSON.stringify({ok:true,checks:['idle panel settles with live observation','external edits refresh panel','real diff tab','split diff','active chat reference preserves draft','retained chat/new preview','file page target choice','deduplication','real staging and stale snapshot','Git project switch','file project switch','original draft restored'],output}));
 } catch(e){console.error(e);process.exitCode=1;} finally {gitService?.close();files?.close();win?.destroy();await rm(base,{recursive:true,force:true});app.exit(process.exitCode||0);}
