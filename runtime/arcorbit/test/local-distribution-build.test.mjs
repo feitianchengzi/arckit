@@ -24,7 +24,7 @@ test("the packager resolves the Python 3.13 compatible native rebuilder", () => 
 test("local build preserves child diagnostics on success and failure without swallowing exit status", async () => {
   const moduleUrl = new URL("../scripts/build-local-distribution.mjs", import.meta.url).href;
   for (const exitCode of [0, 23]) {
-    const childCode = `process.stdout.write('builder stdout diagnostic\\n'); process.stderr.write('builder stderr diagnostic\\n'); process.exitCode = ${exitCode};`;
+    const childCode = `process.stdout.write('builder stdout diagnostic\\n'); if (${exitCode}) console.log('not ok 3 - example failure'); process.stderr.write('builder stderr diagnostic\\n'); process.exitCode = ${exitCode};`;
     const driverCode = `
       import { runLocalBuildCommand } from ${JSON.stringify(moduleUrl)};
       try {
@@ -39,6 +39,7 @@ test("local build preserves child diagnostics on success and failure without swa
       assert.equal(error.code, exitCode);
       output = error;
     }
+    if (exitCode) assert.match(output.stderr, /Failed tests:\nnot ok 3 - example failure/);
     assert.match(output.stdout, /builder stdout diagnostic\n/);
     assert.match(output.stderr, /builder stderr diagnostic\n/);
   }
