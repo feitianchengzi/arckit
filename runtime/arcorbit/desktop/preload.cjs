@@ -30,11 +30,20 @@ const invokeFeedbackV2 = (channel, input) => ipcRenderer.invoke(channel, input).
 
 // Runs in the renderer event loop, independently of the application UI boot path.
 window.addEventListener('DOMContentLoaded', () => {
-  const beat = () => ipcRenderer.send('arckit:stall-heartbeat', document.visibilityState === 'visible');
+  let longestTask = 0;
+  const observer = PerformanceObserver.supportedEntryTypes.includes('longtask')
+    ? new PerformanceObserver(list => {
+      for (const task of list.getEntries()) longestTask = Math.max(longestTask, task.duration);
+    }) : null;
+  observer?.observe({ type: 'longtask' });
+  const beat = () => {
+    ipcRenderer.send('arckit:stall-heartbeat', document.visibilityState === 'visible', performance.timeOrigin + performance.now(), longestTask);
+    longestTask = 0;
+  };
   beat();
   const timer = setInterval(beat, 500);
   document.addEventListener('visibilitychange', beat);
-  window.addEventListener('pagehide', () => clearInterval(timer), { once: true });
+  window.addEventListener('pagehide', () => { clearInterval(timer); observer?.disconnect(); }, { once: true });
 });
 
 contextBridge.exposeInMainWorld("arckitDesktop", {

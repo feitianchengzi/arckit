@@ -611,9 +611,9 @@ function combinedSetupReadiness(
 
 function registerIpc() {
   const handle = (name, handler) => ipcMain.handle(name, name.startsWith('arckit:stall-') ? handler : tracedIpcHandler(name, handler));
-  ipcMain.on('arckit:stall-heartbeat', (event, active) => {
+  ipcMain.on('arckit:stall-heartbeat', (event, active, sentAt, longestTask) => {
     if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame) return;
-    stallMonitor?.rendererBeat(active === true && mainWindow.isVisible() && !mainWindow.isMinimized());
+    stallMonitor?.rendererBeat(active === true && mainWindow.isVisible() && !mainWindow.isMinimized(), sentAt, longestTask);
   });
   handle('arckit:stall-overview', (event, range) => { assertMainRenderer(event); return stallMonitor.overview(range); });
   handle('arckit:stall-analysis', (event, range) => { assertMainRenderer(event); return stallMonitor.analysis(range); });

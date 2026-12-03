@@ -35,15 +35,17 @@ test('watchdog writes during a real blocked main event loop, with fresh recovery
   const active = readdirSync(directory).filter(n => n.endsWith('.json'))
     .map(name => ({ name, record: JSON.parse(readFileSync(join(directory, name), 'utf8')) }))
     .filter(({ record }) => record.source === 'main' && record.recovered_at === null);
-  assert.equal(active.length, 1);
-  const { name, record: during } = active[0];
-  assert.equal(during.source, 'main'); assert.equal(during.recovered_at, null);
-  // Concurrent tests can cause additional stalls while we await recovery.
-  // Check the incident observed during simulatedMainWork, not the global count.
+  assert.ok(active.length > 0, 'watchdog wrote an incident during the synchronous block');
+  const candidates = new Map(active.map(({ name, record }) => [record.id, name]));
   const reports = await until(async () => {
-    const matching = (await monitor.pending()).filter(report => JSON.parse(report.content).id === during.id);
-    return matching.length && JSON.parse(matching[0].content).metrics_after && matching;
+    const matching = (await monitor.pending()).filter(report => {
+      const record = JSON.parse(report.content);
+      return candidates.has(record.id) && record.metrics_after &&
+        record.operations.some(op => op.name === 'test.main.parse' && op.duration_ms >= 450);
+    });
+    return matching.length && matching;
   });
+  const name = candidates.get(JSON.parse(reports[0].content).id);
   const recovered = JSON.parse(await readFile(join(directory, name), 'utf8'));
   assert.ok(recovered.recovered_at); assert.ok(recovered.max_heartbeat_gap_ms >= 150);
   assert.equal(recovered.metrics_before.processes[0].cpu_percent, 12);
@@ -87,6 +89,28 @@ test('operation tracing preserves sync/async results and failures without argume
     await assert.rejects(traceStallOperation('write', async () => { throw new Error('private body'); }), /private body/);
     assert.equal(events.filter(x => x.phase === 'end').length, 4);
     assert.equal(events.filter(x => x.status === 'error').length, 2);
+    assert.ok(!JSON.stringify(events).includes('private'));
+  } finally { stop(); }
+});
+
+test('concurrent IPC timings correlate nested operations without exposing input', async () => {
+  const events = [], stop = installStallOperationSink(event => events.push(event));
+  try {
+    const first = tracedIpcHandler('first', async () => {
+      await new Promise(resolve => setImmediate(resolve));
+      return traceStallOperation('first-read', () => 'private');
+    });
+    const second = tracedIpcHandler('second', async () => {
+      await Promise.resolve();
+      return traceStallOperation('second-read', () => 42);
+    });
+    assert.deepEqual(await Promise.all([first(), second()]), ['private', 42]);
+    for (const name of ['first', 'second']) {
+      const outer = events.find(event => event.name === `ipc:${name}`);
+      const inner = events.filter(event => event.name === `${name}-read`);
+      assert.equal(inner.length, 2);
+      assert.ok(inner.every(event => event.parent_ipc_id === outer.id));
+    }
     assert.ok(!JSON.stringify(events).includes('private'));
   } finally { stop(); }
 });
