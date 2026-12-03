@@ -19,7 +19,7 @@
 
 | Product / Idea / Today 续接 | ✅ | 产品目录与详情、空白/材料接入、双区协作、显式状态、Git 共享冲突与来源恢复。 |
 
-Release 本地交付工作台：产品源为 arckit/spec/agentic-software-development/arcorbit-release-workspace.md，技术源为 arckit/tech/arcorbit/release-workspace-solution.md，页面源为 arckit/interaction/release-workspace/interaction.md。复用已有项目绑定与 Chat/Idea 基础层。
+Release 本地交付工作台：产品源为 arckit/spec/agentic-software-development/arcorbit-release-workspace.md，技术源为 arckit/tech/arcorbit/release-workspace-solution.md，页面源为 arckit/interaction/release-workspace/interaction.md。项目工作树提供发布定义，Chat 与 Release 共用发布服务和本机历史；工作区工具复用已有项目绑定与会话基础层。
 
 | `project-workbench/` | ✅ | V2 已采纳为完整正式原型，消费 visual light 橙色强调；覆盖资料、成果、可变安排、消息与草稿连续性、运行概况、Thing 独立入口、四组业务导航与完整个人中心、异常恢复与窄窗；已移除全局项目列表及资源入口。验证见 verification*.json；不代表生产实现通过。 |
 

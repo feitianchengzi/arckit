@@ -18,7 +18,7 @@
 | `agentic-software-development/arcorbit-organization-management.md` | ✅ | 组织治理、项目 owner/admin 从同组织直接添加成员、独立邀请与完整分页；服务端保持原样；客户端响应身份核验及恢复定向回归通过，线上与安装包未验证。 |
 | `agentic-software-development/loop-engineering-research.md` | ⚪ | Loop Engineering 研究输入，保存吴恩达三层 loop、2026 loop 工程架构、Arckit 对应关系和开放问题。 |
 
-Release 本地交付工作台：产品源为 arckit/spec/agentic-software-development/arcorbit-release-workspace.md，技术源为 arckit/tech/arcorbit/release-workspace-solution.md，页面源为 arckit/interaction/release-workspace/interaction.md。复用已有项目绑定与 Chat/Idea 基础层。
+Release 本地交付工作台：产品源为 arckit/spec/agentic-software-development/arcorbit-release-workspace.md，技术源为 arckit/tech/arcorbit/release-workspace-solution.md，页面源为 arckit/interaction/release-workspace/interaction.md。项目工作树提供发布定义，Chat 与 Release 共用发布服务和本机历史；工作区工具复用已有项目绑定与会话基础层。
 
 | `agentic-software-development/arcorbit-project-workbench.md` | ✅ | 独立事情台、主会话与新旧页面过渡。 |
 

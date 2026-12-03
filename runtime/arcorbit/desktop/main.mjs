@@ -359,7 +359,7 @@ app.whenReady().then(async () => {
     inboxCursor = 0;
     await consultationRealtimeAdapter.updateProjects(scope ? [scope] : []);
   };
-  chatNative=createChatNative({consultations:chatConsultations,listProjectMembers:id=>workshopService.platform.listProjectMembers(id),runManager,workSync:workSyncCoordinator,workbench:projectWorkbench,automation:automationCoordinator,chat:chatCoordinator,getAccountScope:workbenchAccountScope,resolveSceneSkills:root=>sceneSkillManager.resolveScene('chat',root)});
+  chatNative=createChatNative({release:(...args)=>releaseCoordinator.projectTool(...args),consultations:chatConsultations,listProjectMembers:id=>workshopService.platform.listProjectMembers(id),runManager,workSync:workSyncCoordinator,workbench:projectWorkbench,automation:automationCoordinator,chat:chatCoordinator,getAccountScope:workbenchAccountScope,resolveSceneSkills:root=>sceneSkillManager.resolveScene('chat',root)});
   chatFiles=createChatFiles({runManager,getAccountScope:workbenchAccountScope,
     authorizeSession:(session,context)=>chatNative.authorizeSession(session,context),
     trashItem:path=>shell.trashItem(path),revealItem:path=>shell.showItemInFolder(path)});
@@ -389,6 +389,7 @@ app.whenReady().then(async () => {
     getSettings: () => runManager.getInternalSettings(),
     getCodexExecutable: () => codexExecutableResolver.getResolved(),
     assertCodexReady: () => codexSetupManager.assertReady(),
+    resolveSceneSkills: root => sceneSkillManager.resolveScene("chat", root),
     spawnHost: () => utilityProcess.fork(join(runtimeRoot, "src/release/process-host.mjs"), [], { serviceName: "ArcOrbit Terminal", stdio: "pipe" }),
     confirm: async ({title, message, detail}) => (await dialog.showMessageBox(mainWindow, {type:"warning", title, message, detail, buttons:["取消", "执行"], defaultId:0, cancelId:0})).response === 1,
     openPath: async path => { const error = await shell.openPath(path); if(error) throw new Error(error); }

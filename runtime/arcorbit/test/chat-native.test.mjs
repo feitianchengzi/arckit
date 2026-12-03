@@ -9,8 +9,9 @@ import {createChatNative} from '../src/chat-native.mjs';
 import {createChatConsultations} from '../src/chat-consultations.mjs';
 import {createProjectWorkbench} from '../src/workbench/coordinator.mjs';
 import {acquireTaskTurn} from '../src/workbench/task-turn-lock.mjs';
+import {createReleaseCoordinator} from '../src/release/release-coordinator.mjs';
 import {listWorkspaceFiles} from '../src/release/workspace-files.mjs';
-async function fixture(t,{autoAssociate=false,accountId=7,consultationPlatform,confirm=async()=>true}={}){
+async function fixture(t,{autoAssociate=false,accountId=7,consultationPlatform,withRelease=false,releaseAdapter,releaseSkills,confirm=async()=>true}={}){
  const root=await mkdtemp(join(tmpdir(),'chat-native-'));await writeFile(join(root,'README.md'),'file context');
  const db=createDesktopStore({dataDir:root,runsDir:join(root,'runs'),storePath:join(root,'store.json')});
  await db.updateStore(s=>{s.projects.push({id:'local',name:'Project',path:root});s.automation.project_bindings={p:'local'};return s});
@@ -30,11 +31,14 @@ async function fixture(t,{autoAssociate=false,accountId=7,consultationPlatform,c
   runManager.updateDesktopChatMetadata=db.updateChatMetadata;
   consultations=createChatConsultations({platform:consultationPlatform,runManager,getAccountScope:async()=>account,confirm});
  }
- native=createChatNative({autoAssociate,consultations,runManager,workSync,workbench,automation,chat,getAccountScope:async()=>account,resolveSceneSkills:scene});
- t.after(async()=>{await chat.close();await native.close();await workbench.close();await rm(root,{recursive:true,force:true})});
+ const release=withRelease ? createReleaseCoordinator({dataDir:join(root,'release-state'),
+  getPlatform:async()=>({projects:[{id:'p',name:'Project',local_project_path:root}]}),
+  getAccountScope:async()=>account,getSettings:runManager.getSettings,getCodexExecutable:()=>'codex',createAdapter:releaseAdapter,resolveSceneSkills:releaseSkills,confirm}) : null;
+ native=createChatNative({release:release?.projectTool,autoAssociate,consultations,runManager,workSync,workbench,automation,chat,getAccountScope:async()=>account,resolveSceneSkills:scene});
+ t.after(async()=>{await chat.close();await native.close();await workbench.close();await release?.close();await rm(root,{recursive:true,force:true})});
  async function send(session_id,fn,extra={}){operation=fn;result=turnError=undefined;const snapshot=await chat.send({session_id,project_id:'local',text:'request',client_request_id:'request-'+(++counter),...extra});const id=snapshot.selected_session_id;for(let i=0;i<100;i++){await new Promise(r=>setTimeout(r,10));const s=(await chat.getSnapshot({session_id:id})).sessions.find(s=>s.id===id);if(!['starting','running'].includes(s?.status))return {id,result,error:turnError,snapshot:await chat.getSnapshot({session_id:id})}}throw Error('turn timeout')}
  const call=(options,args)=>options.dynamicToolProvider({tool:'arcorbit_todo',arguments:args});
- return {chat,native,workbench,consultations,runManager,db,work,runtime,automation,bindings,calls,send,call,setAccount:v=>account=v,getOptions:()=>latestOptions};
+ return {chat,native,workbench,consultations,release,runManager,db,work,runtime,automation,bindings,calls,send,call,setAccount:v=>account=v,getOptions:()=>latestOptions};
 }
 test('real bridge creates related todo without rebinding, associates whole thread and restores hidden identity',async t=>{
  const f=await fixture(t);
@@ -520,4 +524,76 @@ test('two local Chat Agents share only approved consultation messages and recove
  assert.ok((await bob.consultations.list())[0].closed_at);
  assert.equal(messages.length,3);
  assert.equal(receipts.length,4);
+});
+
+test('ordinary Chat saves and runs arbitrary project methods using the same Release history',async t=>{
+ const {send,release}=await fixture(t,{withRelease:true});
+ const tool = (options,args)=>options.dynamicToolProvider({tool:'arcorbit_release',arguments:args});
+ const method={version:1,id:'customer-review',name:'客户验收',purpose:'生成验收产物',inputs:[{key:'VALUE',required:true}],
+  executor:{kind:'command',command:'echo "$ARCORBIT_RELEASE_INPUT_VALUE"'},completion:{kind:'execution'}};
+ const result=await send('',async options=>{
+  assert(options.dynamicTools.some(candidate=>candidate.name==='arcorbit_release'));
+  const saved=await tool(options,{action:'save',definition:method,revision:null});
+  await tool(options,{action:'save',definition:{...method,id:'preview-team',name:'团队预览'},revision:null});
+  return tool(options,{action:'start',id:method.id,revision:saved.revision,inputs:{VALUE:'review value'}});
+ });
+ assert.equal(result.error,undefined);
+ const command = (action,input)=>release.command(action,{...input,project_id:'p'});
+ assert.equal((await release.detail('p')).definitions.length,2);
+ const second=(await command('publication.list')).find(item=>item.definition.id==='preview-team');
+ const ui=await command('publication.start',{id:second.definition.id,revision:second.revision,inputs:{VALUE:'team value'}});
+ let runs;
+ for(let n=0;n<100;n++){
+  runs=await command('publication.history');
+  if(runs.length===2 && runs.every(run=>run.status==='completed'))break;
+  await new Promise(resolve=>setTimeout(resolve,30));
+ }
+ assert.deepEqual(runs.map(run=>[run.id,run.status,run.origin]),[[ui.id,'completed','release'],[result.result.id,'completed','chat']]);
+ assert.match((await command('publication.read',{id:result.result.id})).log,/review value/);
+});
+
+test('Agent release from plain Chat and Release binds a current on-demand invocation and real receipt references',async t=>{
+ const prompts=[];
+ const releaseAdapter=()=>({async *runTurn({options,prompt}){
+  prompts.push(prompt);
+  assert(options.sceneSkillBinding.onDemand.some(s=>s.qualifiedName==='testflight-fixture'));
+  await options.onThreadBound({threadId:'release-fixture'});
+  yield {type:'codex.turn.started',turn_id:'turn'};
+  await options.dynamicToolProvider({tool:'release_report_receipt',arguments:{kind:'channel',id:'internal-42',url:'https://example.invalid/build/42'}});
+  yield {type:'codex.item.completed',params:{item:{type:'agentMessage',id:'reply',text:'Provider returned internal-42'}}};
+  yield {type:'codex.turn.completed',turn:{status:'completed'}};
+ },async close(){},async interrupt(){}});
+ const releaseSkills=async()=>({skills:[{name:'arcforge-on-demand'}],onDemand:[{qualifiedName:'testflight-fixture'}],catalogContext:{},fingerprint:'test'});
+ const {send,release}=await fixture(t,{withRelease:true,releaseAdapter,releaseSkills});
+ const call=(options,args)=>options.dynamicToolProvider({tool:'arcorbit_release',arguments:args});
+ const d={version:1,id:'agent-team',name:'团队发布',purpose:'复用受限 Agent 流程',target:'内部渠道',
+  executor:{kind:'agent',prompt:'Observe external fixture only.',skill:'testflight-fixture'},completion:{kind:'external'}};
+ const result=await send('',async options=>{
+  const saved=await call(options,{action:'save',revision:null,definition:d});
+  return call(options,{action:'start',id:d.id,revision:saved.revision});
+ });
+ assert.equal(result.error,undefined);
+ assert.match(result.result.session_id,/^CHAT-/);
+ const command=(action,input)=>release.command(action,{...input,project_id:'p'});
+ async function wait(id,state){
+  for(let n=0;n<120;n++){
+   const run=await command('publication.read',{id});
+   if(run.status===state)return run;
+   await new Promise(resolve=>setTimeout(resolve,20));
+  }
+  assert.fail('run did not reach '+state);
+ }
+ const first=await wait(result.result.id,'awaiting_evidence');
+ const transcript=await release.chatAction({project_id:'p',publication_id:first.id,action:'snapshot'});
+ assert(transcript.messages.some(m=>m.content==='Provider returned internal-42'));
+ const second=await command('publication.start',{id:d.id,revision:first.definition_revision});
+ const finished=await wait(second.id,'awaiting_evidence');
+ assert.notEqual(first.session_id,finished.session_id);
+ assert.equal(finished.evidence.find(x=>x.kind==='channel')?.verification,'reported');
+ assert(prompts.every(prompt=>prompt.includes('显式调用 $arcforge-on-demand')&&prompt.includes('testflight-fixture')));
+ assert.deepEqual((await command('publication.history')).map(x=>x.origin),['release','chat']);
+ const disabled=await command('publication.save',{revision:null,definition:{...d,id:'disabled',executor:{...d.executor,skill:'disabled-fixture'}}});
+ const unavailable=await command('publication.start',{id:'disabled',revision:disabled.revision});
+ assert.match((await wait(unavailable.id,'failed')).message,/无法调用 Skill/);
+ assert.equal(prompts.length,2);
 });

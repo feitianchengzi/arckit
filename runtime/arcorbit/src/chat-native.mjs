@@ -1,3 +1,4 @@
+import { publicationTool } from './release/publication-tool.mjs';
 import {pendingAutoRequest,canDiscussExecution} from './workbench/auto-control.mjs';
 import { AUTO_START_AUTHORIZATION } from './chat-auto-mode.mjs';
 import {briefVersion,CHAT_BRIEF_INSTRUCTIONS,AUTO_BRIEF_INSTRUCTIONS} from './workbench/brief-policy.mjs';
@@ -13,8 +14,8 @@ import {listWorkspaceFiles,workspacePath} from './release/workspace-files.mjs';
 const active=s=>['starting','running','waiting_approval'].includes(s?.status);
 const version=t=>createHash('sha256').update(JSON.stringify([t.content,t.priority,t.state,t.updated_at])).digest('hex');
 const nativeTools=[{name:'arcorbit_todo',description:'Use todos to recover task context or retain consequential conclusions from both user and Agent. Prioritize the current request; a successful write does not finish it. Read before editing; merge valid context and remove obsolete conclusions, without routine rewrites. seed means raw initial input, not an established goal; curated means organized content, not approval or execution readiness; unknown means no provenance. Preserve uncertainty: record evidenced facts, authorized decisions and explicitly tentative proposals separately. Do not infer implementation authorization from exploration. Keep process logs in reports. list/read/create return full objects; update/review return compact receipts. update requires latest version and reason; reread on conflicts. Read and reconcile the latest brief before Auto handoff. auto.request records the reviewed version. Explicit decisions answering a waiting Auto can resume its execution. It is not acceptance or completion. create requires a stable request_id reused on retries; associate=true binds this thread only if no main todo exists, false creates another task. bind requires task_id, expected_task_id (empty when unassociated), and stable request_id; only empty targets are supported, and rebinding requires both todos and the session to have no thread or execution history. Conflicts never switch or merge conversations. No operation starts Auto.',inputSchema:{type:'object',properties:{action:{type:'string',enum:['list','read','create','bind','update','review']},task_id:{type:'string'},content:{type:'string'},priority:{type:'integer'},version:{type:'string'},request_id:{type:'string'},associate:{type:'boolean'},expected_task_id:{type:'string'},reason:{type:'string'}},required:['action'],additionalProperties:false}}];
-export function createChatNative({runManager,workSync,workbench,automation,chat,getAccountScope,resolveSceneSkills,listProjectMembers=async()=>[],autoAssociate=true,consultations=null}){
- const tools=[...nativeTools,...(consultations?[consultationTool]:[]),...workbenchTools];
+export function createChatNative({runManager,workSync,workbench,automation,chat,getAccountScope,resolveSceneSkills,listProjectMembers=async()=>[],autoAssociate=true,consultations=null,release=null}){
+ const tools=[...nativeTools,...(release?[publicationTool]:[]),...(consultations?[consultationTool]:[]),...workbenchTools];
  const leases=new Map(),turns=new Map(),queues=new Map();
  // Catalog, authorization and task context use metadata only. Receipts still update messages.
  const readStore=()=>runManager.readDesktopChatMetadata?.() || runManager.readDesktopStore();
@@ -200,6 +201,17 @@ export function createChatNative({runManager,workSync,workbench,automation,chat,
   let ctx=await projectContext(turn.projectId,sessionId);if(ctx.scope!==turn.scope||ctx.local.path!==turn.workspace)throw Error('账号或工作区已变化。');
   if(!active(ctx.session))throw Error('该轮已经结束。');
   const args=typeof params.arguments==='string'?JSON.parse(params.arguments):params.arguments||{};
+  if(params.tool===publicationTool.name && release){
+   const verifyTurn=async()=>{
+    const latest=await projectContext(turn.projectId,sessionId);
+    if(turns.get(sessionId)!==turn || !active(latest.session) || latest.scope!==turn.scope ||
+      latest.local.path!==turn.workspace || latest.project.id!==ctx.project.id || turn.startAuto){
+     throw Error('只有当前普通 Chat 的有效回合可操作项目发布。');
+    }
+   };
+   await verifyTurn();
+   return release(String(ctx.project.id),ctx.local.path,args,verifyTurn);
+  }
   if(params.tool===consultationTool.name && consultations){
    const assertActive=async()=>{
     const latest=await projectContext(turn.projectId,sessionId);

@@ -25,7 +25,7 @@ export function createRepositoryService({ pullStrategy = 'ff-only', allowAllComm
   // Read commands must not refresh the index: its lock file would invalidate
   // the workspace watcher and trigger another snapshot. Required write locks
   // (add, commit, etc.) are unaffected by GIT_OPTIONAL_LOCKS.
-  async function raw(root,args) { const {stdout}=await exec('git',args,{cwd:root,timeout:120000,maxBuffer:MAX,env:{...process.env,GIT_OPTIONAL_LOCKS:'0',GIT_TERMINAL_PROMPT:'0',GIT_EDITOR:process.platform==='win32'?'cmd /c exit':'true'}});return stdout; }
+  async function raw(root,args,timeout=120000) { const {stdout}=await exec('git',args,{cwd:root,timeout,maxBuffer:MAX,env:{...process.env,GIT_OPTIONAL_LOCKS:'0',GIT_TERMINAL_PROMPT:'0',GIT_EDITOR:process.platform==='win32'?'cmd /c exit':'true'}});return stdout; }
   async function identity(root) { const gitRoot=(await raw(root,['rev-parse','--show-toplevel'])).trim();const common=(await raw(root,['rev-parse','--path-format=absolute','--git-common-dir'])).trim();return {root:await realpath(gitRoot),common:await realpath(common)}; }
   // Chat's always-visible summary must not load history, patches or the full index.
   async function summary(root) {
@@ -148,5 +148,14 @@ export function createRepositoryService({ pullStrategy = 'ff-only', allowAllComm
       }catch(error){return {ok:false,error:error.message,snapshot:await snapshot(repo.root)};}
     });
   }
-  return {summary,fetchSummary,snapshot,async diff(root,input={}){const baseline=await snapshot(root);const data=await readDiff(root,input);const after=await snapshot(root);if(baseline.revision!==after.revision)throw new Error('读取差异时仓库发生变化，请重试。');return {...data,revision:baseline.revision};},prepare,execute,identity,async history(root,name){const repo=await identity(root);return (await client(repo.root).log(['-60','--follow','--',pathArg(name)])).all;}};
+  async function remoteRef(root,remote,reference) {
+    const repo=await identity(root);
+    const configured=await raw(repo.root,['remote']);
+    if(!configured.split(/\r?\n/).includes(ref(remote)))throw Error('发布方式指定的 Git 远端不存在。');
+    await raw(repo.root,['check-ref-format',ref(reference)]);
+    const result=await raw(repo.root,['ls-remote','--refs','--',remote,reference],15000);
+    const match=result.split(/\r?\n/).map(line=>line.split('\t')).find(([,name])=>name===reference);
+    return match?.[0] || '';
+  }
+  return {summary,fetchSummary,snapshot,remoteRef,async diff(root,input={}){const baseline=await snapshot(root);const data=await readDiff(root,input);const after=await snapshot(root);if(baseline.revision!==after.revision)throw new Error('读取差异时仓库发生变化，请重试。');return {...data,revision:baseline.revision};},prepare,execute,identity,async history(root,name){const repo=await identity(root);return (await client(repo.root).log(['-60','--follow','--',pathArg(name)])).all;}};
 }

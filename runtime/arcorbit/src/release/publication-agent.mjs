@@ -1,0 +1,101 @@
+import { join } from 'node:path';
+import { createChatCoordinator } from '../chat-coordinator.mjs';
+import { createProductStore } from '../product-store.mjs';
+import { digest } from './workspace-files.mjs';
+
+const evidenceTool = {
+  type:'function',name:'release_report_receipt',
+  description:'Attach a real Git, CI, channel or deployment receipt for this run. Supply the actual identifier observed from the provider. This records a reported receipt for follow-up.',
+  inputSchema:{type:'object',required:['kind','id'],additionalProperties:false,
+    properties:{kind:{type:'string',enum:['git','ci','channel','deployment']},id:{type:'string'},url:{type:'string'}}}
+};
+
+function invocation(binding, name) {
+  if (!name) return '';
+  if (binding?.skills.some(skill => skill.name === name || skill.qualifiedName === name)) {
+    const skill = binding.skills.find(skill => skill.name === name || skill.qualifiedName === name);
+    return `宿主为本次已确认的发布显式调用 $${skill.name}。`;
+  }
+  const selected = binding?.onDemand?.find(skill => skill.qualifiedName === name);
+  if (selected && binding.catalogContext && binding.skills.some(skill => skill.name === 'arcforge-on-demand')) {
+    return `宿主为本次已确认的发布显式调用 $arcforge-on-demand，目标技能为 ${selected.qualifiedName}。在当前场景解析它及必要依赖。`;
+  }
+  throw Error(`当前发布场景无法调用 Skill ${name}，请检查场景设置或安装来源。`);
+}
+
+export function createPublicationAgents({dataDir,getSettings,getCodexExecutable,createAdapter,
+  assertCodexReady,resolveSceneSkills,verifyOwner,onEvent}) {
+  const chats = new Map();
+
+  function chatFor(owner,run,observer) {
+    if (chats.has(run.id)) return chats.get(run.id);
+    const project = digest(`${owner.scope}\0${owner.id}\0${run.workspace}\0${run.id}`);
+    const store = createProductStore(join(dataDir,'publication-conversations',project+'.json'),
+      {projects:[{id:project,name:owner.name,path:run.workspace}],sessions:{},messages:{},chat:{draft:{project_id:project,text:''}}});
+    const chat = createChatCoordinator({
+      sessionKind:'publication',
+      runManager:{readDesktopStore:()=>store.read(),updateDesktopStore:fn=>store.update(fn),getSettings},
+      createAdapter,getCodexExecutable,
+      setupReadinessPreflight:async()=>{
+        await verifyOwner(owner);
+        await assertCodexReady(owner.path);
+      },
+      getTurnContext:async({text})=>{
+        if (!observer) throw Error('发布记录的会话仅供查阅。');
+        await verifyOwner(owner);
+        const sceneSkillBinding = await resolveSceneSkills(owner.path);
+        const {executor,completion} = run.definition;
+        const skillInvocation = invocation(sceneSkillBinding,executor.skill);
+        const inputs = JSON.stringify(run.params);
+        const source = JSON.stringify(run.source);
+        return {prompt:`你正在运行用户已确认的 ArcOrbit 发布方式。执行范围限于下列发布任务及目标。\n${skillInvocation}\n${text}\n${executor.prompt}\n本次参数 ${inputs}\n代码来源 ${source}\n完成条件 ${JSON.stringify(completion)}\n通过 release_report_receipt 记录从远端实际收到的编号或引用。工具回执表示记录已保存。`,
+          options:{sceneSkillBinding,dynamicTools:[evidenceTool],dynamicToolProvider:async params=>{
+            if (params.tool !== evidenceTool.name) throw Error('无效的发布会话工具。');
+            await verifyOwner(owner);
+            const value = typeof params.arguments === 'string' ? JSON.parse(params.arguments) : params.arguments;
+            return observer.receipt(value);
+          }}};
+      },
+      onTurnSettled:async({sessionId,cancelled})=>{
+        const snapshot = await chat.getSnapshot({session_id:sessionId});
+        const session = snapshot.sessions.find(item=>item.id === sessionId);
+        try { await observer?.settled({session,cancelled}); }
+        finally { const entry=chats.get(run.id); if(entry)entry.live=false; }
+      }
+    });
+    chat.onEvent(event=>onEvent({...event,type:'chat',scope:owner.scope,project_id:owner.id,
+      workspace:run.workspace,publication_id:run.id}));
+    const entry = {chat,project,scope:owner.scope,live:!!observer};
+    chats.set(run.id,entry);
+    return entry;
+  }
+
+  async function start(owner,run,observer) {
+    const {chat,project}=chatFor(owner,run,observer);
+    const {name,target}=run.definition;
+    const snapshot = await chat.send({project_id:project,client_request_id:run.id,auto_associate_task:false,
+      text:[`运行发布方式：${name}`,target && `目标：${target}`].filter(Boolean).join('\n')});
+    return {id:snapshot.selected_session_id};
+  }
+
+  async function action(owner,run,input) {
+    if (!run.session_id) throw Error('此发布尚未建立 Agent 会话。');
+    const {chat}=chatFor(owner,run);
+    const args={...input,session_id:run.session_id};
+    if (input.action === 'snapshot') return chat.getSnapshot(args);
+    await verifyOwner(owner);
+    if (input.action === 'approval') return chat.decideApproval(args);
+    if (input.action === 'stop') return chat.interrupt(args);
+    throw Error('无效的发布会话操作。');
+  }
+
+  async function close(scope) {
+    for (const [id,item] of chats) {
+      if (scope && item.scope !== scope) continue;
+      await item.chat.close();
+      chats.delete(id);
+    }
+  }
+
+  return {start,action,close,isLive:id=>chats.get(id)?.live === true};
+}

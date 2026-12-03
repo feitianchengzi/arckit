@@ -390,7 +390,12 @@ const productSurface = createProductSurface({
 });
 const releaseSurface = createReleaseSurface({
   api, normalizeChatSnapshot, formatTime, performAction: runAction,
-  navigateSetup: () => showPage("command")
+  navigateSetup: () => showPage("command"),
+  navigateChat: async project => {
+    if (!project?.local_project_id) throw new Error("请先关联本地工作区。");
+    await chatStateCoordinator.newDraft(project.local_project_id, state.settings.codex.chat);
+    showPage("chat");
+  }
 });
 const engineeringSurface = createEngineeringSurface({root: document.getElementById('engineeringView'), api, navigate: showPage, chatButton: document.getElementById('chatSkillsButton')});
 

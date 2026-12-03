@@ -13,7 +13,7 @@
   - platform-composition-solution.md 平台组合方案：Work 投影、Feedback 协作、受限 IPC 与组织成员直接添加既有接口与客户端限制契约。✅ (438行)
   - realtime-synchronization-solution.md 可靠实时同步：定义项目对账、账号级协同投递、断线重放和 Gate 隔离。✅ (179行)
   - product-feedback-integration.md 产品反馈 SDK：定义 Project 107、受限 Electron WebContents、SDK 文档身份、草稿保持、Workshop 稳定身份和未读角标。✅ (67行)
-  - release-workspace-solution.md Release 本地能力：终端、仓库、文件、任务服务及场景 Agent。✅ (43行)
+  - release-workspace-solution.md Release：项目发布定义、执行与历史、工作区工具及 Agent。✅ (55行)
   - product-management-solution.md 产品资料方案：版本化记录、场景工具、接入恢复与独立 Git 资料分支。✅ (87行)
   - project-workbench-solution.md 项目事情台：独立场景、Chat 主会话/待办、项目文件观察与缓存对账、Git 路径投影、受限 IPC 及 Monaco 生命周期、同事协同判断。✅ (155行)
 - repository-governance/ 仓库治理：公开源码 monorepo、目录许可与私有运维边界。✅
