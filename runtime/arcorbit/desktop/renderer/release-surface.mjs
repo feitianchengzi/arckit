@@ -1,4 +1,4 @@
-import { publicationPanel, choosePublicationInputs, viewPublication } from './publication-panel.mjs';
+import { publicationOverview, publicationPanel, choosePublicationInputs, viewPublication } from './publication-panel.mjs';
 import { createConversationSurface } from './conversation-surface.mjs';
 import { createConversationComposer } from './conversation-composer.mjs';
 import { createChatStateCoordinator } from './chat-state-coordinator.mjs';
@@ -15,10 +15,90 @@ const vendor=()=>vendorPromise ||= import('./vendor/release-vendor.js').then(val
 });
 export function createReleaseSurface({api,normalizeChatSnapshot,formatTime,performAction,navigateSetup=()=>{},navigateChat=()=>{}}){
  const root=document.getElementById('releaseView');
- root.innerHTML=`<div class="release-shell"><header class="release-toolbar"><div><h1>发布</h1></div><div class="release-actions">${button('activities','本机活动')}${button('refresh','刷新')}${button('terminal','终端')}${button('agent','Agent')}</div></header><div id="releaseError" class="release-error hidden" role="alert"></div><div id="releaseContext" class="release-context"></div><div class="release-body"><div class="release-workspace"><nav id="releaseTabs" class="release-tabs"></nav><main id="releaseMain" class="release-main"></main><div id="releaseResize" class="release-resize" tabindex="0" role="separator" aria-label="调整终端高度" aria-orientation="horizontal"></div><section id="releaseTerminal" class="release-terminal hidden"><header><div id="releaseTerminalTabs"></div><div>${button('split','分屏')}${button('search-terminal','搜索')}${button('clear-terminal','清屏')}${button('terminal','＋')}${button('hide-terminal','收起')}</div></header><div id="releaseTerminalPanes" class="release-terminal-panes"></div></section></div><aside id="releaseAgent" class="release-agent hidden"><header><strong id="releaseAgentTitle">Agent</strong>${button('agent','收起')}</header><div id="releaseChatStatus" class="release-chat-status"></div><div id="releaseTranscript" class="release-transcript"></div><button id="releaseJump" class="secondary-button hidden">回到最新</button><div id="releaseComposer" class="release-composer"><textarea id="releaseChatInput" disabled placeholder="说明你希望 Agent 完成什么…"></textarea><div><span id="releaseChatHint"></span><button id="releaseChatSend" class="primary-button" disabled>发送</button><button id="releaseChatStop" class="secondary-button hidden">停止</button></div></div></aside></div></div>`;
- const el=id=>document.getElementById(id);const cache=new Map();const scopeSelections=new Map();const terminals=new Map();const chats=new Map();let selected='';let tab='publish';let visible=false;let contextKey='';let selectionEpoch=0;let editorRequest=0;let loadingDiff=0;let all={projects:[],records:[]};let scopeIds=[];let scopeId='all';let detail=null;let terminalId='';let split=false;let editor=null;let diffEditor=null;let currentFile=null;let filesPath='';let refreshTimer;let chat=null;let activePublication=null;let updating=false;
- const publicationFilters=new Map();
- const drafts=new Map();const commitDrafts=new Map();let gitStaged=false;let gitFile='';let gitDiff=null;
+ root.innerHTML = `
+  <div class="release-shell">
+   <header class="release-toolbar">
+    <h1>发布</h1>
+    <div class="release-actions">${button('activities','本机活动')}${button('refresh','刷新')}${button('terminal','终端')}</div>
+   </header>
+   <div id="releaseError" class="release-error hidden" role="alert"></div>
+   <div class="release-body">
+    <nav class="release-navigation" aria-labelledby="releaseProjectsTitle">
+     <h2 id="releaseProjectsTitle">项目</h2>
+     <div id="releaseProjects" class="release-project-list"></div>
+    </nav>
+    <div class="release-workspace">
+     <header id="releaseContext" class="release-context"></header>
+     <nav id="releaseTabs" class="release-tabs" aria-label="项目功能"></nav>
+     <main id="releaseMain" class="release-main" aria-labelledby="releaseProjectTitle"></main>
+     <div id="releaseResize" class="release-resize" tabindex="0" role="separator" aria-label="调整终端高度" aria-orientation="horizontal"></div>
+     <section id="releaseTerminal" class="release-terminal hidden" aria-label="终端">
+      <header>
+       <div id="releaseTerminalTabs"></div>
+       <div>${button('split','分屏')}${button('search-terminal','搜索')}${button('clear-terminal','清屏')}${button('terminal','＋','aria-label="新建终端"')}${button('hide-terminal','收起')}</div>
+      </header>
+      <div id="releaseTerminalPanes" class="release-terminal-panes"></div>
+     </section>
+    </div>
+    <aside class="release-inspector" aria-label="发布辅助面板">
+     <nav class="release-inspector-nav" aria-label="辅助面板视图">
+      ${button('overview','概览','aria-pressed="true" aria-controls="releaseOverview"')}
+      ${button('agent','Agent','aria-pressed="false" aria-controls="releaseAgent" disabled')}
+     </nav>
+     <section id="releaseOverview" class="release-overview" aria-label="发布概览"></section>
+     <section id="releaseAgent" class="release-agent hidden" aria-label="项目 Agent">
+      <header><strong id="releaseAgentTitle">Agent</strong>${button('project-agent','项目会话','id="releaseProjectAgent" hidden')}</header>
+      <div id="releaseChatStatus" class="release-chat-status"></div>
+      <div id="releaseTranscript" class="release-transcript"></div>
+      <button id="releaseJump" class="secondary-button hidden">回到最新</button>
+      <div id="releaseComposer" class="release-composer">
+       <textarea id="releaseChatInput" disabled placeholder="说明你希望 Agent 完成什么…"></textarea>
+       <div><span id="releaseChatHint"></span><button id="releaseChatSend" class="primary-button" disabled>发送</button><button id="releaseChatStop" class="secondary-button hidden">停止</button></div>
+      </div>
+     </section>
+    </aside>
+   </div>
+  </div>`;
+ const el = id => document.getElementById(id);
+ const cache = new Map();
+ const scopeSelections = new Map();
+ const terminals = new Map();
+ const chats = new Map();
+ const markupByPanel = new WeakMap();
+ const publicationFilters = new Map();
+ const drafts = new Map();
+ const commitDrafts = new Map();
+ const overviewButton = root.querySelector('[data-release="overview"]');
+ const agentButton = root.querySelector('[data-release="agent"]');
+ let selected = '', tab = 'publish', scopeId = 'all', scopeIds = [];
+ let visible = false, contextKey = '', selectionEpoch = 0, editorRequest = 0, loadingDiff = 0;
+ let all = {projects:[],records:[]}, detail = null, detailError = '', snapshotLoaded = false, activitiesOpen = false;
+ let terminalId = '', split = false, editor = null, diffEditor = null, currentFile = null, filesPath = '';
+ let refreshTimer, chat = null, activePublication = null, chatRequest = 0, updating = false;
+ let gitStaged = false, gitFile = '', gitDiff = null;
+
+ // Preserve the active control across background updates to a list or a panel.
+ function updatePanel(id, markup) {
+  const panel = el(id);
+  const previous = markupByPanel.get(panel);
+  if (previous?.markup === markup && previous.firstChild === panel.firstChild) return;
+  const activeControl = document.activeElement;
+  const focus = activeControl && panel.contains(activeControl) ? activeControl : null;
+  panel.innerHTML = markup;
+  markupByPanel.set(panel, {markup, firstChild:panel.firstChild});
+  if (!focus) return;
+  const controls = [...panel.querySelectorAll('[data-release]')];
+  const before = focus.dataset;
+  const match = focus.id ? el(focus.id) : controls.find(control => {
+   const after = control.dataset;
+   return after.release === before.release && after.id === before.id &&
+    after.project === before.project && after.method === before.method;
+  });
+  if (match) match.focus({preventScroll:true});
+  else if (id === 'releaseProjects') panel.querySelector('[aria-current="true"]')?.focus({preventScroll:true});
+  else if (id === 'releaseOverview') overviewButton.focus({preventScroll:true});
+ }
+
  function error(message='',kind='error'){el('releaseError').dataset.kind=kind;el('releaseError').textContent=message;el('releaseError').classList.toggle('hidden',!message);}
  async function action(fn){try{error();return await fn();}catch(e){error(e.message);throw e;}}
  const run=fn=>performAction(()=>action(fn));
@@ -27,19 +107,193 @@ export function createReleaseSurface({api,normalizeChatSnapshot,formatTime,perfo
  function clearDiffModel(){const models=diffEditor?.getModel();diffEditor?.setModel(null);models?.original.dispose();models?.modified.dispose();}
  function disposeEditors(){saveEditor();const model=editor?.getModel();editor?.dispose();model?.dispose();editor=null;clearDiffModel();diffEditor?.dispose();diffEditor=null;currentFile=null;}
 
- async function refresh(){if(updating)return;updating=true;const token=selectionEpoch;const id=selected;try{const snapshot=await api.releaseSnapshot();if(token!==selectionEpoch)return;all=snapshot;if(id){const value=await api.releaseDetail(id);cache.set(id,value);if(token!==selectionEpoch)return;const rebound=detail?.project.path&&detail.project.path!==value.project.path;detail=value;if(rebound){selectionEpoch++;disposeEditors();chat=null;activePublication=null;renderMain();if(!el('releaseAgent').classList.contains('hidden'))await loadChat();}}renderContext();if(editor&&currentFile){const f=currentFile;const disk=await command('files.read',{path:f.path,expected_workspace:f.expected_workspace},f.project).catch(()=>null);if(currentFile===f&&disk&&disk.revision!==f.revision){const title=el(tab==='git'?'releaseDiffActions':'releaseFileActions')?.querySelector('strong');if(title)title.textContent=f.path+' · 磁盘已变化，请对比后保存';}}if(!id||tab==='history'||tab==='publish')renderMain();else if(tab==='tasks'){const list=el('releaseTaskRecords');if(list)list.innerHTML=recordsHtml((detail.records||[]).slice(0,12));else renderMain();}else if(tab==='git'&&!editor&&!diffEditor&&!loadingDiff)renderMain();renderTerminalTabs();}finally{updating=false;}}
- async function select(projectId){loadingDiff=0;saveEditor();disposeEditors();selected=String(projectId||'');selectionEpoch++;detail=cache.get(selected)||null;gitFile='';gitDiff=null;filesPath='';chat=null;activePublication=null;renderChat();el('releaseTranscript').textContent='';const token=selectionEpoch,id=selected;if(id){const value=await api.releaseDetail(id);if(token!==selectionEpoch)return;detail=value;cache.set(id,value);}await refresh();if(token!==selectionEpoch)return;if(selected&&!el('releaseAgent').classList.contains('hidden'))await loadChat();renderMain();renderTerminalTabs();}
- function renderContext(){const p=detail?.project;el('releaseContext').innerHTML=selected?`<strong>${esc(p?.name||'项目')}</strong><code>${esc(p?.path||'')}</code>${detail?.repository?`<span>⑂ ${esc(detail.repository.branch)}</span>`:''}${scopeId==='all'?button('back','返回全部'):''}`:'使用顶部已有产品范围，或选择下面的项目。';el('releaseTabs').innerHTML=selected?[['publish','项目发布'],['tasks','本地运行'],['git','Git 变更'],['files','源码'],['history','本地执行记录']].map(([key,label])=>button(`tab:${key}`,label,`data-active="${tab===key}"`)).join(''):'';}
- const projectName=id=>all.projects.find(p=>p.id===id)?.name||id;
+ const projectById = id => all.projects.find(project => project.id === id);
+ const projectName = id => projectById(id)?.name || id;
+ const scopedProjects = () => all.projects.filter(project => scopeIds.includes(project.id) && (scopeId === 'all' || project.id === scopeId));
+ const isAgentOpen = () => !el('releaseAgent').classList.contains('hidden');
+
+ async function loadDetail(id) {
+  if (!id || !projectById(id)?.path) return {value:null, error:''};
+  try {
+   return {value:await api.releaseDetail(id), error:''};
+  } catch (error) {
+   return {value:null, error:error.message};
+  }
+ }
+
+ async function refresh() {
+  if (updating) return;
+  updating = true;
+  const token = selectionEpoch;
+  const id = selected;
+  try {
+   const snapshot = await api.releaseSnapshot();
+   if (token !== selectionEpoch) return;
+   all = snapshot;
+   snapshotLoaded = true;
+   const {value,error:message} = await loadDetail(id);
+   if (token !== selectionEpoch) return;
+   const rebound = detail?.project.path !== value?.project.path;
+   detail = value;
+   detailError = message;
+   if (value) cache.set(id,value);
+   else cache.delete(id);
+   if (rebound) {
+    selectionEpoch++;
+    chat = null;
+    activePublication = null;
+    renderChat();
+   }
+   renderContext();
+   if (!rebound && editor && currentFile) {
+    const file = currentFile;
+    const disk = await command('files.read',{path:file.path,expected_workspace:file.expected_workspace},file.project).catch(()=>null);
+    if (token !== selectionEpoch) return;
+    if (currentFile === file && disk && disk.revision !== file.revision) {
+     const title = el(tab === 'git' ? 'releaseDiffActions' : 'releaseFileActions')?.querySelector('strong');
+     if (title) title.textContent = file.path + ' · 磁盘已变化，请对比后保存';
+    }
+   }
+   if (activitiesOpen || !id || !detail || rebound || tab === 'history' || tab === 'publish') renderMain();
+   else if (tab === 'tasks') {
+    if (el('releaseTaskRecords')) updatePanel('releaseTaskRecords',recordsHtml((detail.records || []).slice(0,12)));
+    else renderMain();
+   } else if (tab === 'git' && !editor && !diffEditor && !loadingDiff) renderMain();
+   renderTerminalTabs();
+   if (rebound && detail && isAgentOpen()) await loadChat();
+  } finally {
+   updating = false;
+  }
+ }
+
+ async function select(projectId) {
+  const id = String(projectId || '');
+  const wasInActivities = activitiesOpen;
+  activitiesOpen = false;
+  if (id === selected && snapshotLoaded) {
+   if (wasInActivities) renderMain();
+   return;
+  }
+  loadingDiff = 0;
+  disposeEditors();
+  selected = id;
+  const token = ++selectionEpoch;
+  detail = null;
+  detailError = '';
+  gitFile = '';
+  gitDiff = null;
+  filesPath = '';
+  chat = null;
+  activePublication = null;
+  renderChat();
+  renderMain();
+  el('releaseMain').scrollTop = 0;
+  if (![...terminals.values()].some(item => item.record.project_id === id)) el('releaseTerminal').classList.add('hidden');
+  renderTerminalTabs();
+
+  if (!snapshotLoaded) {
+   const snapshot = await api.releaseSnapshot();
+   if (token !== selectionEpoch) return;
+   all = snapshot;
+   snapshotLoaded = true;
+   renderContext();
+  }
+  const {value,error:message} = await loadDetail(id);
+  if (token !== selectionEpoch) return;
+  detail = value;
+  detailError = message;
+  if (value) cache.set(id,value);
+  else cache.delete(id);
+  renderMain();
+  if (detail && isAgentOpen()) await loadChat();
+ }
+
+ function renderContext() {
+  const projects = scopedProjects();
+  const allLink = scopeId === 'all' && projects.length
+   ? button('back','全部项目',`aria-current="${!selected && !activitiesOpen}"`)
+   : '';
+  updatePanel('releaseProjects', allLink + (projects.map(project => `
+   <button type="button" class="release-project-option" data-release="project" data-project="${esc(project.id)}"
+    aria-current="${project.id === selected && !activitiesOpen}">
+    <span title="${esc(project.name)}">${esc(project.name)}</span>
+    ${project.path ? '' : '<small>未关联目录</small>'}
+   </button>`).join('') || ''));
+
+  const project = detail?.project || projectById(selected);
+  const title = activitiesOpen ? '本机活动' : selected ? project?.name || '项目' : '全部项目';
+  updatePanel('releaseContext', `
+   <h2 id="releaseProjectTitle" title="${esc(title)}">${esc(title)}</h2>
+   ${selected && !activitiesOpen ? `
+    <div class="release-project-meta">
+     ${detail?.repository?.branch ? `<span class="release-branch">分支 ${esc(detail.repository.branch)}</span>` : ''}
+     ${project?.path ? `<code title="${esc(project.path)}">${esc(project.path)}</code>` : ''}
+     ${project && !projects.some(item=>item.id === project.id) ? '<span>当前范围外</span>' : ''}
+    </div>` : ''}`);
+
+  const tabs = detail && !activitiesOpen ? [
+   ['publish','项目发布'],['tasks','本地运行'],['git','Git 变更'],['files','源码'],['history','本地执行记录']
+  ] : [];
+  updatePanel('releaseTabs',tabs.map(([key,label])=>button(`tab:${key}`,label,`data-active="${tab === key}" aria-current="${tab === key}"`)).join(''));
+  renderInspector();
+ }
+
+ function renderInspector() {
+  agentButton.disabled = !detail;
+  const agentOpen = isAgentOpen() && !!detail;
+  el('releaseAgent').classList.toggle('is-loading-project',!detail);
+  agentButton.setAttribute('aria-pressed', String(agentOpen));
+  overviewButton.setAttribute('aria-pressed', String(!agentOpen));
+  el('releaseOverview').classList.toggle('hidden',agentOpen);
+  const markup = detail
+   ? publicationOverview(detail.publications || [],formatTime)
+   : `<p class="release-empty">${selected ? '工作区就绪后可查看发布状态。' : '选择项目后查看发布状态。'}</p>`;
+  updatePanel('releaseOverview',markup);
+ }
+
+ function showAgent(open) {
+  el('releaseAgent').classList.toggle('hidden',!open);
+  renderInspector();
+ }
+
  function recordsHtml(records){return records.length?records.map(r=>`<article class="release-record"><div><strong>${esc(r.title)}</strong><small>${esc(projectName(r.project_id))} · ${esc(formatTime(r.created_at))} · ${esc(r.source?.commit?.slice(0,7)||'本机')}${r.source?.dirty?' · 未提交修改':''}</small></div><span class="release-state ${esc(r.status)}">${labels[r.status]||r.status}</span><div>${button('logs','日志',`data-id="${r.id}" data-project="${r.project_id}"`)}${active(r.status)?button('stop','停止',`data-id="${r.id}" data-project="${r.project_id}"`):r.kind==='task'?button('retry','重试',`data-id="${r.id}" data-project="${r.project_id}"`):''}${r.status==='failed'?button('analyze','分析失败',`data-id="${r.id}" data-project="${r.project_id}"`):''}</div></article>`).join(''):'<div class="release-empty">还没有执行记录。运行项目命令后，结果会保存在这里。</div>';}
  function renderMain(){editorRequest++;disposeEditors();const main=el('releaseMain');renderContext();
-  if(!selected){main.innerHTML=`<div class="release-section-title"><h2>当前产品集</h2><span>${scopeIds.length} 个项目</span></div><div class="release-projects">${all.projects.filter(p=>scopeIds.includes(p.id)).map(p=>`<article><h2>${esc(p.name)}</h2><code>${esc(p.path||'尚未关联本地目录')}</code>${button(p.path?'project':'setup',p.path?'进入工作台':'打开已有项目设置',`data-project="${p.id}"`)}</article>`).join('')||'<div class="release-empty">当前范围没有项目，请使用顶部已有的产品集管理。</div>'}</div><h2>最近执行</h2>${recordsHtml(all.records.filter(r=>scopeIds.includes(r.project_id)).slice(0,15))}`;return;}
-  if(!detail){main.innerHTML='<p>正在读取工作区…</p>';return;}
+  if (activitiesOpen) {
+   const accessible = new Set(all.projects.map(project => project.id));
+   updatePanel('releaseMain',`
+    <div class="release-section-title"><h3>全部可访问项目</h3>${button('return','返回工作台')}</div>
+    ${recordsHtml(all.records.filter(record => accessible.has(record.project_id) && active(record.status)))}`);
+   return;
+  }
+  if (!selected) {
+   const ids = new Set(scopedProjects().map(project => project.id));
+   if (!ids.size) {
+    const message = snapshotLoaded ? '当前范围没有项目。可在顶部管理产品集。' : '正在读取项目…';
+    updatePanel('releaseMain',`<p class="release-empty" role="status">${message}</p>`);
+    return;
+   }
+   updatePanel('releaseMain',`
+    <h3>最近执行</h3>
+    ${recordsHtml(all.records.filter(record => ids.has(record.project_id)).slice(0,15))}`);
+   return;
+  }
+  if (!detail) {
+   const project = projectById(selected);
+   const unbound = project && !project.path;
+   let message = '正在读取工作区…';
+   if (snapshotLoaded && !project) message = '当前账号无法访问这个项目。';
+   if (unbound) message = '项目尚未关联本地工作区。';
+   if (detailError) message = detailError;
+   updatePanel('releaseMain',`
+    <p class="release-empty" role="status">${esc(message)}</p>
+    ${unbound ? button('setup','打开项目设置') : detailError ? button('refresh','重新读取') : ''}`);
+   return;
+  }
   if(tab==='tasks')main.innerHTML=`<div class="release-section-title"><h2>运行项目命令</h2>${button('lazygit',detail.tools?.lazygit.available?'高级 Git · Lazygit':'Lazygit · 未安装')}</div><div class="release-scripts">${Object.entries(detail.scripts).map(([name,value])=>`<button data-release="script" data-script="${esc(name)}"><strong>${esc(name)}</strong><code>${esc(value)}</code><span>运行 →</span></button>`).join('')||'<p>当前目录没有 package scripts，可以直接输入项目命令。</p>'}</div><form id="releaseCommandForm" class="release-command-form"><input id="releaseCommandInput" placeholder="输入本机命令，例如 npm run build" value="${esc(drafts.get('command:'+selected)||'')}"><button class="primary-button">运行</button></form><h2>执行与运行实例</h2><div id="releaseTaskRecords">${recordsHtml((detail.records||[]).slice(0,12))}</div>`;
   if(tab==='history')main.innerHTML=`<h2>执行记录</h2>${recordsHtml(detail.records||[])}`;
   if(tab==='publish'){
    const filter=publicationFilters.get(selected)||'';
-   main.innerHTML=publicationPanel({definitions:detail.definitions,runs:detail.publications,filter,formatTime});
+   updatePanel('releaseMain',publicationPanel({definitions:detail.definitions,runs:detail.publications,filter,formatTime}));
    el('releasePublicationFilter').onchange=event=>{
     publicationFilters.set(selected,event.target.value);
     renderMain();
@@ -86,7 +340,7 @@ export function createReleaseSurface({api,normalizeChatSnapshot,formatTime,perfo
   const actions=el(tab==='git'?'releaseDiffActions':'releaseFileActions');actions.innerHTML=`<strong>${esc(relativePath)}</strong>${button('save-file','保存')}${button('compare-file','对比磁盘')}${button('reload-file','重新读取')}`;editor.onDidChangeModelContent(()=>{saveEditor();actions.querySelector('strong').textContent=relativePath+(editor.getValue()!==value.text?' · 未保存':'');});
  }
  async function loadChat(publication=null){
-  const id=selected,token=selectionEpoch;if(!id)return;
+  const id=selected,token=selectionEpoch,request=++chatRequest;if(!detail)return;
   const workspace=detail.project.path;
   const key=[id,workspace,publication?.id||''].join(':');
   if(!chats.has(key)){
@@ -98,26 +352,41 @@ export function createReleaseSurface({api,normalizeChatSnapshot,formatTime,perfo
    await coordinator.initialize(await call('snapshot'));
    chats.set(key,coordinator);
   }
-  if(token!==selectionEpoch)return;
+  if(token!==selectionEpoch || request!==chatRequest)return;
   activePublication=publication;
   chat=chats.get(key);
   await chat.refresh();
-  if(token===selectionEpoch)renderChat();
+  if(token===selectionEpoch && request===chatRequest)renderChat();
  }
  async function openPublicationAgent(publication){
-  el('releaseAgent').classList.remove('hidden');
+  showAgent(true);
+  agentButton.focus();
   await loadChat(publication);
   fitTerminals();
  }
  const conversation=createConversationSurface({element:el('releaseTranscript'),jumpButton:el('releaseJump'),formatTime,performAction,onApproval:(message,decision)=>run(async()=>{const c=chat;await c.decideApproval(message.approval_request_id,decision);renderChat();}),onExternalLink:url=>api.openWorkExternalLink(url)});
  const composer=createConversationComposer({input:el('releaseChatInput'),sendButton:el('releaseChatSend'),stopButton:el('releaseChatStop'),hint:el('releaseChatHint'),performAction:run,onInput:value=>{chat?.setDraft(value);renderChat();},onSend:async()=>{const c=chat;try{await c.send();}finally{renderChat();}},onStop:async()=>{await chat.interruptCurrentSession();renderChat();}});
- function renderChat(){const state=chat?.getState();const session=state?.snapshot.sessions.find(s=>s.id===state.owner.session_id);el('releaseAgentTitle').textContent=activePublication?.definition.name || `${detail?.project.name||'项目'} · Agent`;el('releaseChatStatus').textContent=state?.error||session?.error||(session?.status&&labels[session.status])||session?.status||'独立项目会话';conversation.render({contextId:session?.id||selected,messages:state?.snapshot.messages||[],emptyHtml:'<div class="release-empty">让 Agent 解释构建失败、检查源码或处理 Git。工具结果与左侧工作台同步。</div>'});el('releaseComposer').classList.toggle('publication-composer',!!activePublication);el('releaseComposer').classList.toggle('hidden',!!activePublication&&!active(session?.status)&&session?.status!=='waiting_approval'&&session?.status!=='interrupting');composer.render({draft:state?.draft||'',available:!!chat&&!activePublication,active:['starting','running','waiting_approval','interrupting'].includes(session?.status),sending:state?.sending,stopping:session?.status==='interrupting',waiting:session?.status==='waiting_approval'});}
+ function renderChat() {
+  const state = chat?.getState();
+  const session = state?.snapshot.sessions.find(item => item.id === state.owner.session_id);
+  const status = session?.status;
+  el('releaseAgentTitle').textContent = activePublication?.definition.name || `${detail?.project.name || '项目'} · Agent`;
+  el('releaseProjectAgent').hidden = !activePublication;
+  el('releaseChatStatus').textContent = state?.error || session?.error || labels[status] || status || '独立项目会话';
+  conversation.render({contextId:session?.id || selected,messages:state?.snapshot.messages || [],
+   emptyHtml:'<div class="release-empty">让 Agent 解释构建失败、检查源码或处理 Git。工具结果与项目详情同步。</div>'});
+  el('releaseComposer').classList.toggle('publication-composer',!!activePublication);
+  el('releaseComposer').classList.toggle('hidden',!!activePublication && !active(status) && status!=='waiting_approval' && status!=='interrupting');
+  composer.render({draft:state?.draft || '',available:!!chat && !activePublication,
+   active:['starting','running','waiting_approval','interrupting'].includes(status),sending:state?.sending,
+   stopping:status==='interrupting',waiting:status==='waiting_approval'});
+ }
  async function startTask(cmd,id=selected){const r=await command('task.start',{command:cmd},id);await refresh();if(selected===id)await openTerminal(r);}
  async function openTerminal(record){const v=await vendor();let item=terminals.get(record.id);if(!item){const node=document.createElement('div');node.className='release-terminal-pane';node.dataset.id=record.id;el('releaseTerminalPanes').append(node);const term=new v.Terminal({convertEol:record.kind!=='terminal',cursorBlink:true,disableStdin:record.kind!=='terminal',scrollback:5000,fontSize:13,fontFamily:'Menlo, monospace',theme:{background:getComputedStyle(node).getPropertyValue('--colors-ink-950').trim(),foreground:getComputedStyle(node).getPropertyValue('--colors-ink-200').trim()}});const fit=new v.FitAddon(),search=new v.SearchAddon();term.loadAddon(fit);term.loadAddon(search);term.loadAddon(new v.WebLinksAddon((_e,url)=>api.openWorkExternalLink(url)));term.open(node);item={record,node,term,fit,search,sequence:record.sequence||0};term.write(record.log||'');term.onData(data=>command('execution.control',{id:record.id,expected_workspace:record.workspace,action:'write',data},record.project_id).catch(e=>error(e.message)));term.onResize(({cols,rows})=>{if(record.kind==='terminal'&&active(item.record.status))command('execution.control',{id:record.id,expected_workspace:record.workspace,action:'resize',cols,rows},record.project_id).catch(()=>{});});terminals.set(record.id,item);item.pending=[];const latest=await command('execution.read',{id:record.id},record.project_id);term.reset();term.write(latest.log||'');item.sequence=latest.sequence||0;item.record=latest;for(const e of item.pending)if(e.sequence>item.sequence){term.write(e.data);item.sequence=e.sequence;}item.pending=null;}terminalId=record.id;el('releaseTerminal').classList.remove('hidden');renderTerminalTabs();setTimeout(()=>fitTerminals(),0);}
  function renderTerminalTabs(){const items=[...terminals.values()].filter(t=>t.record.project_id===selected);if(!items.some(t=>t.record.id===terminalId))terminalId=items.at(-1)?.record.id||'';el('releaseTerminalTabs').innerHTML=items.map(t=>`<span class="${t.record.id===terminalId?'is-active':''}">${button('terminal-tab',t.record.kind==='terminal'?t.record.title:t.record.title.slice(0,25),`data-id="${t.record.id}"`)}${button('terminal-close','×',`data-id="${t.record.id}" aria-label="关闭终端"`)}</span>`).join('');const shown=split?items.slice(-2):items.filter(t=>t.record.id===terminalId);for(const t of terminals.values())t.node.classList.toggle('hidden',!shown.includes(t));el('releaseTerminalPanes').classList.toggle('is-split',split);fitTerminals();}
  function fitTerminals(){for(const t of terminals.values())if(!t.node.classList.contains('hidden')&&visible&&!el('releaseTerminal').classList.contains('hidden')){try{t.fit.fit();}catch{}}}
- async function requireProject(){if(selected)return true;const options=all.projects.filter(p=>scopeIds.includes(p.id)&&p.path);if(!options.length){error('当前范围没有已关联工作区。');return false;}const id=await chooseProject(options);if(!id)return false;await select(id);return true;}
- async function activities(){all=await api.releaseSnapshot();el('releaseMain').innerHTML=`<div class="release-section-title"><h2>本机活动 · 全部可访问项目</h2>${button('return','返回工作台')}</div>${recordsHtml(all.records.filter(r=>active(r.status)))}`;}
+ async function requireProject(){if(selected)return !!detail;const options=scopedProjects().filter(project=>project.path);if(!options.length){error('当前范围没有已关联工作区。');return false;}const id=await chooseProject(options);if(!id)return false;await select(id);return !!detail;}
+ async function activities(){activitiesOpen=true;renderMain();await refresh();}
  async function startPublication(id,previous){
   const project=selected,workspace=detail.project.path;
   const item=detail.definitions?.find(entry=>entry.definition?.id===id);
@@ -141,11 +410,26 @@ export function createReleaseSurface({api,normalizeChatSnapshot,formatTime,perfo
    return viewPublication(result,{canRetry,onRetry:()=>run(()=>startPublication(result.definition.id,result)),onOpenAgent:()=>run(()=>openPublicationAgent(result))});
   }
 
-  if(name==='project')return select(b.dataset.project);if(name==='back')return select('');if(name==='setup')return navigateSetup();if(name==='activities')return activities();if(name==='refresh'){await refresh();return renderMain();}if(name==='return')return renderMain();
-  if(name.startsWith('tab:')){tab=name.slice(4);renderMain();return;}if(name==='agent'){if(!await requireProject())return;el('releaseAgent').classList.toggle('hidden');if(!el('releaseAgent').classList.contains('hidden'))await loadChat();fitTerminals();return;}
+  if(name==='project')return select(b.dataset.project);
+  if(name==='back')return select('');
+  if(name==='setup')return navigateSetup();
+  if(name==='activities')return activities();
+  if(name==='refresh')return refresh();
+  if(name==='return'){activitiesOpen=false;return renderMain();}
+  if(name.startsWith('tab:')){tab=name.slice(4);renderMain();el('releaseMain').scrollTop=0;return;}
+  if(name==='overview'){showAgent(false);return;}
+  if(name==='agent' || name==='project-agent'){
+   if(!detail)return;
+   showAgent(true);
+   if(!chat || activePublication){
+    if(name==='project-agent')agentButton.focus();
+    await loadChat();
+   }
+   return;
+  }
   if(['terminal','lazygit'].includes(name)){if(!await requireProject())return;const r=await command('terminal.start',{lazygit:name==='lazygit'});await openTerminal(r);return;}
   if(name==='script'){if(navigator.platform.startsWith('Win')){if(!/^[a-zA-Z0-9:._-]+$/.test(b.dataset.script))throw new Error('这个脚本名需要通过终端运行。');return startTask('npm run '+b.dataset.script);}const shellQuote=v=>"'"+v.replaceAll("'","'\\''")+"'";return startTask('npm run '+shellQuote(b.dataset.script));}
-  if(['logs','stop','retry','analyze'].includes(name)){const id=b.dataset.project;const r=await command('execution.read',{id:b.dataset.id},id);if(name==='stop'){await command('execution.control',{id:r.id,action:'stop'},id);return refresh();}if(name==='retry'){if(cache.get(id)?.project.path&&cache.get(id).project.path!==r.workspace)throw new Error('原工作区绑定已变化，不能自动重试旧任务。');const fresh=await api.releaseDetail(id);if(fresh.project.path!==r.workspace)throw new Error('原工作区绑定已变化，不能自动重试旧任务。');return startTask(r.command,id);}if(selected!==id)await select(id);if(name==='logs')return openTerminal(r);el('releaseAgent').classList.remove('hidden');await loadChat();chat.setDraft(`请分析并修复这次执行失败。任务 ID：${r.id}\n项目：${projectName(id)}\n目录：${r.workspace}\n命令：${r.command}\n退出码：${r.exit_code}\n请通过 release_task 读取真实日志，检查源码后修改，并重新验证。`);renderChat();return;}
+  if(['logs','stop','retry','analyze'].includes(name)){const id=b.dataset.project;const r=await command('execution.read',{id:b.dataset.id},id);if(name==='stop'){await command('execution.control',{id:r.id,action:'stop'},id);return refresh();}if(name==='retry'){if(cache.get(id)?.project.path&&cache.get(id).project.path!==r.workspace)throw new Error('原工作区绑定已变化，不能自动重试旧任务。');const fresh=await api.releaseDetail(id);if(fresh.project.path!==r.workspace)throw new Error('原工作区绑定已变化，不能自动重试旧任务。');return startTask(r.command,id);}if(selected!==id)await select(id);if(name==='logs')return openTerminal(r);if(!detail)return;showAgent(true);await loadChat();if(selected!==id || !chat)return;chat.setDraft(`请分析并修复这次执行失败。任务 ID：${r.id}\n项目：${projectName(id)}\n目录：${r.workspace}\n命令：${r.command}\n退出码：${r.exit_code}\n请通过 release_task 读取真实日志，检查源码后修改，并重新验证。`);renderChat();return;}
   if(name==='hide-terminal'){el('releaseTerminal').classList.add('hidden');return;}if(name==='split'){split=!split;renderTerminalTabs();return;}if(name==='terminal-tab'){terminalId=b.dataset.id;renderTerminalTabs();return;}
   if(name==='terminal-close'){const item=terminals.get(b.dataset.id);if(active(item.record.status)){if(!await confirmDialog('关闭终端','仍有程序运行。关闭会停止该会话。'))return;await command('execution.control',{id:item.record.id,action:'stop'},item.record.project_id);}item.term.dispose();item.node.remove();terminals.delete(item.record.id);renderTerminalTabs();return;}
   if(name==='clear-terminal'){terminals.get(terminalId)?.term.clear();return;}if(name==='search-terminal'){const q=await ask('搜索终端','搜索文本');if(q)terminals.get(terminalId)?.search.findNext(q);return;}
@@ -171,7 +455,7 @@ export function createReleaseSurface({api,normalizeChatSnapshot,formatTime,perfo
  el('releaseResize').onkeydown=e=>{if(['ArrowUp','ArrowDown'].includes(e.key)){e.preventDefault();root.style.setProperty('--release-terminal-height',Math.max(140,Math.min(600,el('releaseTerminal').getBoundingClientRect().height+(e.key==='ArrowUp'?20:-20)))+'px');}};
  window.addEventListener('keydown',e=>{if(visible&&(e.ctrlKey||e.metaKey)&&e.code==='Backquote'){e.preventDefault();el('releaseTerminal').classList.toggle('hidden');fitTerminals();}if(visible&&(e.ctrlKey||e.metaKey)&&e.key==='s'&&editor){e.preventDefault();run(()=>handle({dataset:{release:'save-file'}}));}});
  const polling=setInterval(()=>{if(visible)refresh().catch(()=>{});},5000);
- return {show({active:shown,projectId,workset}){visible=shown;if(!shown)return;scopeId=String(projectId||'all');scopeIds=(workset?.project_ids||[]).map(String);const key=scopeId+':'+workset?.id+':'+scopeIds.join(',');if(key!==contextKey){if(contextKey)scopeSelections.set(contextKey,selected);contextKey=key;const eligible=scopeId==='all'?scopeIds:scopeIds.filter(id=>id===scopeId);const remembered=scopeSelections.get(key)||'';const next=eligible.includes(selected)?selected:eligible.includes(remembered)?remembered:scopeId==='all'?'':eligible[0]||'';if(next!==selected)run(()=>select(next));else run(refresh);}else if(!all.projects.length)run(refresh);fitTerminals();},reset(){selectionEpoch++;disposeEditors();selected='';contextKey='';scopeSelections.clear();publicationFilters.clear();tab='publish';detail=null;all={projects:[],records:[]};chat=null;activePublication=null;chats.clear();drafts.clear();commitDrafts.clear();for(const t of terminals.values()){t.term.dispose();t.node.remove();}terminals.clear();conversation.render({contextId:'logout',messages:[]});},destroy(){clearInterval(polling);clearTimeout(refreshTimer);observer.disconnect();composer.destroy();}};
+ return {show({active:shown,projectId,workset}){const wasVisible=visible;visible=shown;if(!shown)return;scopeId=String(projectId||'all');scopeIds=(workset?.project_ids||[]).map(String);const key=scopeId+':'+workset?.id+':'+scopeIds.join(',');if(key!==contextKey){if(contextKey)scopeSelections.set(contextKey,selected);contextKey=key;const eligible=scopeId==='all'?scopeIds:scopeIds.filter(id=>id===scopeId);const remembered=scopeSelections.get(key)||'';const next=eligible.includes(selected)?selected:eligible.includes(remembered)?remembered:scopeId==='all'?'':eligible[0]||'';if(next!==selected)run(()=>select(next));else{renderContext();run(refresh);}}else if(!wasVisible||!snapshotLoaded)run(refresh);fitTerminals();},reset(){selectionEpoch++;disposeEditors();selected='';contextKey='';scopeSelections.clear();publicationFilters.clear();cache.clear();activitiesOpen=false;snapshotLoaded=false;tab='publish';detail=null;detailError='';showAgent(false);all={projects:[],records:[]};chat=null;activePublication=null;chats.clear();drafts.clear();commitDrafts.clear();for(const t of terminals.values()){t.term.dispose();t.node.remove();}terminals.clear();conversation.render({contextId:'logout',messages:[]});},destroy(){clearInterval(polling);clearTimeout(refreshTimer);observer.disconnect();composer.destroy();}};
 }
 export function splitPatch(patch){const lines=patch.split('\n');const first=lines.findIndex(l=>l.startsWith('@@ '));if(first<0||lines.some(l=>l.startsWith('GIT binary patch'))||!lines.some(l=>l.startsWith('--- ')))return [];const header=lines.slice(0,first).join('\n')+'\n';const starts=lines.map((l,i)=>l.startsWith('@@ ')?i:-1).filter(i=>i>=0);return starts.map((start,i)=>({label:lines[start],patch:header+lines.slice(start,starts[i+1]??lines.length).join('\n').replace(/\n*$/,'\n')}));}
 function language(path){return ({js:'javascript',mjs:'javascript',cjs:'javascript',ts:'typescript',tsx:'typescript',jsx:'javascript',json:'json',md:'markdown',css:'css',html:'html',py:'python',go:'go'})[path.split('.').pop()]||'plaintext';}

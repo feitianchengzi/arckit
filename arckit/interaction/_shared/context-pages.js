@@ -34,7 +34,8 @@
   }
   const items=records();
   if(changed){search='';lastScope=C.scopeKey();}
-  selected=C.select(page,items,selected);if(selected)C.remember(page,selected);
+  const choices=page==='Release'&&C.state.project==='all'?[{id:'all'},...items]:items;
+  selected=C.select(page,choices,page==='Release'&&changed?'':selected);if(selected)C.remember(page,selected);
   if(productPage&&C.state.project!=='all')selected=C.state.project;
   const item=items.find(x=>x.id===selected),detailProduct=productPage&&C.state.project!=='all';
   const heading=productPage?(detailProduct?item?.name||'产品详情':'Product'):page;
@@ -63,7 +64,10 @@
  root.addEventListener('change',e=>{if(e.target.matches('[data-auto-capability]')){C.state.engineeringAuto=e.target.value;C.save();root.querySelector('#gc-result').textContent='已保存 Auto 配置（本地模拟）；下一次运行生效。';}});
  root.addEventListener('click',e=>{
   const today=e.target.closest('[data-today-project]');if(today){chooseToday(today.dataset.todayProject);return;}
-  const object=e.target.closest('[data-object]');if(object){selected=object.dataset.object;C.remember(page,selected);render();}
+  const object=e.target.closest('[data-object]');if(object){
+   selected=object.dataset.object;C.remember(page,selected);render();
+   if(page==='Release')root.querySelector('[data-object][aria-current="true"]')?.focus({preventScroll:true});
+  }
   const product=e.target.closest('[data-product]');if(product){C.change(product.dataset.product);if(page==='Product')location.href='../product-detail/default.html';}
   if(e.target.closest('[data-new-idea]'))C.change('all');
   if(e.target.closest('[data-save]')){C.save();root.querySelector('#gc-result').textContent='已保存到此浏览器；未提交远端。';}

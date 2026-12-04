@@ -5,6 +5,27 @@ const escape = value => String(value ?? '').replace(/[&<>"']/g,char => ({
 const labels = {starting:'准备中',running:'运行中',awaiting_evidence:'待核验',completed:'已完成',
   failed:'失败',interrupted:'已中断',stopped:'已停止',stopping:'正在停止'};
 
+export function publicationOverview(runs, formatTime) {
+  const pending = [];
+  const finished = [];
+  for (const run of runs) {
+    const group = ['starting', 'running', 'stopping', 'awaiting_evidence'].includes(run.status) ? pending : finished;
+    group.push(run);
+  }
+
+  const runLink = run => `
+    <button type="button" class="release-overview-run" data-release="publication-detail" data-id="${escape(run.id)}">
+      <strong>${escape(run.definition.name)}</strong>
+      <span class="release-state ${escape(run.status)}">${escape(labels[run.status] || run.status)}</span>
+      <small>${escape(formatTime(run.created_at))}</small>
+    </button>`;
+
+  return `
+    ${pending.length ? `<section><h3>进行中与待核验</h3>${pending.map(runLink).join('')}</section>` : ''}
+    ${finished.length ? `<section><h3>近期发布</h3>${finished.slice(0, 5).map(runLink).join('')}</section>` : ''}
+    ${runs.length ? '' : '<p class="release-empty">暂无发布记录。</p>'}`;
+}
+
 export function publicationPanel({definitions = [],runs = [],filter = '',formatTime}) {
   const available = definitions.filter(item => item.definition);
   const options = new Map([...runs.map(run=>[run.definition.id,run.definition.name]),...available.map(({definition:d})=>[d.id,d.name])]);
