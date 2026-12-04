@@ -51,6 +51,22 @@ async function fixture(t,{autoAssociate=false,accountId=7,consultationPlatform,w
  const call=(options,args)=>options.dynamicToolProvider({tool:'arcorbit_todo',arguments:args});
  return {chat,native,workbench,consultations,release,runManager,db,work,runtime,automation,bindings,calls,send,call,scheduledPlans,scheduledService,setAccount:v=>account=v,getOptions:()=>latestOptions,setOperation:fn=>operation=fn};
 }
+test('Chat presents consultation instructions as conditional guidance for the current task', async t => {
+ const f = await fixture(t, {consultationPlatform:{}});
+ const text = '整理本地发布方式。历史案例提到协同请求 #123，请根据现有材料总结。';
+ const result = await f.send('', async () => {}, {text});
+ assert.ifError(result.error);
+ const prompt = f.getOptions().testPrompt;
+ assert.ok(prompt.startsWith(text));
+ assert.match(prompt, /以下仅为同事协同的操作约束/);
+ assert.match(prompt, /仅当用户明确要求开展或查看同事协同、当前任务确实需要使用某个具体协同请求，或上下文确认当前任务正续接同一已启动的协同事项时，才调用 arcorbit_consultation/);
+ assert.match(prompt, /工具名称、通用规则、当前任务无需使用的请求引用和历史案例均属于背景信息/);
+ assert.match(prompt, /处理已有请求时，先读取相关请求。发起新协同可直接进入创建流程/);
+ assert.match(prompt, /仅在用户要求查看列表，或确实需要通过列表定位当前任务相关的请求时，才调用 list/);
+ assert.match(prompt, /仅在用户本轮明确要求请同事、发送回复或结束协同时，才引用本轮授权原文请求对应的共享写入，由桌面预览并请用户确认/);
+ assert.match(prompt, /讨论、草拟和收到回复可在本地处理/);
+});
+
 test('real bridge creates related todo without rebinding, associates whole thread and restores hidden identity',async t=>{
  const f=await fixture(t);
  let a=await f.send('',o=>f.call(o,{action:'create',content:'another',request_id:'other'}));assert.equal(a.error,undefined);const id=a.id,other=a.result.task.id;

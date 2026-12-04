@@ -447,7 +447,11 @@ export function createChatNative({runManager,workSync,workbench,automation,chat,
   if(scheduled)return {prompt:`ArcOrbit 定时计划触发了本轮，关联待办 #${task.id}。按固定计划及本轮说明工作。收束前调用 arcorbit_scheduled_result 提交结论。完成须附具体产物或条件证据；缺用户输入时提交 waiting 并说明所需输入。${scheduled.allowAuto?'计划已授权在确有需要时提交 auto 交接。':''}\n\n${text}`,
    options:{...options,extraEnvironment:env,sceneSkillBinding:binding,threadId:threadBinding?.threadId||ctx.session.thread_id||'',
     onThreadBound:async b=>{const latest=await projectContext(project.id,sessionId);if(latest.scope!==ctx.scope||latest.session.task_id!==scheduled.taskId)throw Error('定时派发归属已变化。');await runManager.bindTaskThread(project.id,scheduled.taskId,b)}}};
-  const collaborationInstruction=consultations?'\n同事协同使用 arcorbit_consultation。先读取请求，明确请同事、发送回复或结束时才请求共享写入；讨论、草拟与收到回复不授权共享。':'';
+  const collaborationInstruction = consultations ? `
+以下仅为同事协同的操作约束。仅当用户明确要求开展或查看同事协同、当前任务确实需要使用某个具体协同请求，或上下文确认当前任务正续接同一已启动的协同事项时，才调用 arcorbit_consultation。
+工具名称、通用规则、当前任务无需使用的请求引用和历史案例均属于背景信息。普通本地任务继续使用完成任务所需的本地信息。
+处理已有请求时，先读取相关请求。发起新协同可直接进入创建流程。仅在用户要求查看列表，或确实需要通过列表定位当前任务相关的请求时，才调用 list。
+仅在用户本轮明确要求请同事、发送回复或结束协同时，才引用本轮授权原文请求对应的共享写入，由桌面预览并请用户确认。讨论、草拟和收到回复可在本地处理。` : '';
   const scheduleInstruction=scheduleCreation
    ? `\n本轮使用 arcorbit_scheduled_plan 保存真实计划。现在为 ${new Date().toISOString()}，本机时区为 ${Intl.DateTimeFormat().resolvedOptions().timeZone}。用户未指定其他时区时可使用本机时区。优先使用当前项目 ${ctx.project?.name || '（未确定，可调用 projects）'}。把此前提到的来源、范围、产物和验收整理成独立可执行说明，留空可选执行说明。必需信息仍不明确时调用 clarify 记录缺少的字段并只追问这些字段。用户消息授权原文用于 authorization_quote。只有工具保存成功才回显创建，工具回执自带打开计划入口。\n`
    : '';
