@@ -1,0 +1,178 @@
+name: Deploy Web Apps to OSS
+
+on:
+  push:
+    branches:
+      - release/v0.1.0
+  pull_request:
+    branches:
+      - release/v0.1.0
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: Validate web applications
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install workspace dependencies
+        run: npm ci -w @arckit/todo-web -w @arckit/feedback-console -w @arckit/feedback-sdk-web
+
+      - name: Build deployment candidates
+        run: |
+          npm run build --workspace @arckit/todo-web
+          npm run build:check --workspace @arckit/feedback-console
+          npm run build:check --workspace @arckit/feedback-sdk-web
+
+      - name: Run web application tests
+        run: |
+          npm test --workspace @arckit/todo-web
+          npm test --workspace @arckit/feedback-console
+          npm test --workspace @arckit/feedback-sdk-web
+
+  deploy:
+    name: Deploy SDK and host applications
+    if: github.event_name == 'push'
+    needs: validate
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Validate deployment configuration
+        shell: bash
+        env:
+          TODO_OSS_ACCESS_KEY_ID: ${{ secrets.TODO_OSS_ACCESS_KEY_ID }}
+          TODO_OSS_ACCESS_KEY_SECRET: ${{ secrets.TODO_OSS_ACCESS_KEY_SECRET }}
+          FEEDBACK_OSS_ACCESS_KEY_ID: ${{ secrets.FEEDBACK_OSS_ACCESS_KEY_ID }}
+          FEEDBACK_OSS_ACCESS_KEY_SECRET: ${{ secrets.FEEDBACK_OSS_ACCESS_KEY_SECRET }}
+          TODO_WEB_FEEDBACK_API_KEY: ${{ secrets.TODO_WEB_FEEDBACK_API_KEY }}
+          FEEDBACK_CONSOLE_SDK_API_KEY: ${{ secrets.FEEDBACK_CONSOLE_SDK_API_KEY }}
+          TODO_OSS_ENDPOINT: ${{ vars.TODO_OSS_ENDPOINT }}
+          TODO_OSS_BUCKET_NAME: ${{ vars.TODO_OSS_BUCKET_NAME }}
+          TODO_OSS_CUSTOM_DOMAIN: ${{ vars.TODO_OSS_CUSTOM_DOMAIN }}
+          FEEDBACK_OSS_ENDPOINT: ${{ vars.FEEDBACK_OSS_ENDPOINT }}
+          FEEDBACK_OSS_BUCKET_NAME: ${{ vars.FEEDBACK_OSS_BUCKET_NAME }}
+          FEEDBACK_OSS_CUSTOM_DOMAIN: ${{ vars.FEEDBACK_OSS_CUSTOM_DOMAIN }}
+          WORKSHOP_API_URL: ${{ vars.WORKSHOP_API_URL }}
+          GATEWAY_URL: ${{ vars.GATEWAY_URL }}
+          TODO_WEB_FEEDBACK_SDK_URL: ${{ vars.TODO_WEB_FEEDBACK_SDK_URL }}
+          FEEDBACK_CONSOLE_SDK_URL: ${{ vars.FEEDBACK_CONSOLE_SDK_URL }}
+          FEEDBACK_CONSOLE_SDK_PROJECT_ID: ${{ vars.FEEDBACK_CONSOLE_SDK_PROJECT_ID }}
+          FEEDBACK_SDK_PARENT_ORIGINS: ${{ vars.FEEDBACK_SDK_PARENT_ORIGINS }}
+        run: |
+          set -euo pipefail
+          required=(
+            TODO_OSS_ACCESS_KEY_ID TODO_OSS_ACCESS_KEY_SECRET
+            FEEDBACK_OSS_ACCESS_KEY_ID FEEDBACK_OSS_ACCESS_KEY_SECRET
+            TODO_WEB_FEEDBACK_API_KEY FEEDBACK_CONSOLE_SDK_API_KEY
+            TODO_OSS_ENDPOINT TODO_OSS_BUCKET_NAME TODO_OSS_CUSTOM_DOMAIN
+            FEEDBACK_OSS_ENDPOINT FEEDBACK_OSS_BUCKET_NAME FEEDBACK_OSS_CUSTOM_DOMAIN
+            WORKSHOP_API_URL GATEWAY_URL
+            TODO_WEB_FEEDBACK_SDK_URL FEEDBACK_CONSOLE_SDK_URL
+            FEEDBACK_CONSOLE_SDK_PROJECT_ID FEEDBACK_SDK_PARENT_ORIGINS
+          )
+          missing=()
+          for name in "${required[@]}"; do
+            if [[ -z "${!name:-}" ]]; then missing+=("$name"); fi
+          done
+          if (( ${#missing[@]} )); then
+            echo "Missing production secrets/variables: ${missing[*]}" >&2
+            exit 1
+          fi
+
+      - name: Install deployment dependencies
+        run: |
+          npm ci -w @arckit/todo-web -w @arckit/feedback-console -w @arckit/feedback-sdk-web
+          python -m pip install --disable-pip-version-check oss2==2.19.1 python-dotenv==1.2.1
+
+      - name: Build production SDK
+        working-directory: apps/feedback-sdk-web
+        env:
+          VITE_PUBLIC_BASE: /sdk
+          VITE_GATEWAY_URL: ${{ vars.GATEWAY_URL }}
+          VITE_SDK_PARENT_ORIGINS: ${{ vars.FEEDBACK_SDK_PARENT_ORIGINS }}
+          VITE_BUILD_ID: ${{ github.sha }}
+        run: npm run build
+
+      - name: Build production Todo Web
+        working-directory: apps/todo-web
+        env:
+          VITE_API_URL: ${{ vars.WORKSHOP_API_URL }}
+          VITE_GATEWAY_URL: ${{ vars.GATEWAY_URL }}
+          VITE_FEEDBACK_API_KEY: ${{ secrets.TODO_WEB_FEEDBACK_API_KEY }}
+          VITE_FEEDBACK_SDK_URL: ${{ vars.TODO_WEB_FEEDBACK_SDK_URL }}
+        run: npm run build
+
+      - name: Build production Feedback Console
+        working-directory: apps/feedback-console
+        env:
+          VITE_PUBLIC_BASE: /console
+          VITE_API_URL: ${{ vars.WORKSHOP_API_URL }}
+          VITE_GATEWAY_URL: ${{ vars.GATEWAY_URL }}
+          VITE_FEEDBACK_GATEWAY_URL: ${{ vars.GATEWAY_URL }}
+          VITE_FEEDBACK_SDK_URL: ${{ vars.FEEDBACK_CONSOLE_SDK_URL }}
+          VITE_FEEDBACK_SDK_API_KEY: ${{ secrets.FEEDBACK_CONSOLE_SDK_API_KEY }}
+          VITE_FEEDBACK_SDK_PROJECT_ID: ${{ vars.FEEDBACK_CONSOLE_SDK_PROJECT_ID }}
+          VITE_FEEDBACK_V2_PROJECT_IDS: ${{ vars.FEEDBACK_CONSOLE_V2_PROJECT_IDS }}
+          VITE_FEEDBACK_V2_NOTIFICATION_PROJECT_IDS: ${{ vars.FEEDBACK_CONSOLE_V2_NOTIFICATION_PROJECT_IDS }}
+          VITE_BUILD_ID: ${{ github.sha }}
+        run: npm run build
+
+      - name: Deploy Feedback SDK
+        env:
+          OSS_ACCESS_KEY_ID: ${{ secrets.FEEDBACK_OSS_ACCESS_KEY_ID }}
+          OSS_ACCESS_KEY_SECRET: ${{ secrets.FEEDBACK_OSS_ACCESS_KEY_SECRET }}
+          OSS_ENDPOINT: ${{ vars.FEEDBACK_OSS_ENDPOINT }}
+          OSS_BUCKET_NAME: ${{ vars.FEEDBACK_OSS_BUCKET_NAME }}
+          OSS_CUSTOM_DOMAIN: ${{ vars.FEEDBACK_OSS_CUSTOM_DOMAIN }}
+          OSS_PREFIX: sdk
+          ALLOW_ROOT_DEPLOY: '0'
+          SYNC_ROOT_INDEX: '0'
+        run: python apps/feedback-sdk-web/scripts/deploy-feedback-sdk.py
+
+      - name: Deploy Todo Web
+        env:
+          OSS_ACCESS_KEY_ID: ${{ secrets.TODO_OSS_ACCESS_KEY_ID }}
+          OSS_ACCESS_KEY_SECRET: ${{ secrets.TODO_OSS_ACCESS_KEY_SECRET }}
+          OSS_ENDPOINT: ${{ vars.TODO_OSS_ENDPOINT }}
+          OSS_BUCKET_NAME: ${{ vars.TODO_OSS_BUCKET_NAME }}
+          OSS_CUSTOM_DOMAIN: ${{ vars.TODO_OSS_CUSTOM_DOMAIN }}
+          OSS_PREFIX: ''
+        run: python apps/todo-web/script/deploy-oss.py
+
+      - name: Deploy Feedback Console
+        env:
+          OSS_ACCESS_KEY_ID: ${{ secrets.FEEDBACK_OSS_ACCESS_KEY_ID }}
+          OSS_ACCESS_KEY_SECRET: ${{ secrets.FEEDBACK_OSS_ACCESS_KEY_SECRET }}
+          OSS_ENDPOINT: ${{ vars.FEEDBACK_OSS_ENDPOINT }}
+          OSS_BUCKET_NAME: ${{ vars.FEEDBACK_OSS_BUCKET_NAME }}
+          OSS_CUSTOM_DOMAIN: ${{ vars.FEEDBACK_OSS_CUSTOM_DOMAIN }}
+          OSS_PREFIX: console
+          ALLOW_ROOT_DEPLOY: '0'
+          SYNC_ROOT_INDEX: '1'
+          ROOT_INDEX_TARGET: /console
+        run: python apps/feedback-console/script/deploy-feedback-console.py

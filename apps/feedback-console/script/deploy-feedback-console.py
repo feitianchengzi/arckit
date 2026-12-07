@@ -53,6 +53,14 @@ def parse_bool(value) -> bool:
     return (value or "").strip().lower() in {"1", "true", "yes", "on"}
 
 
+def config_value(file_env: dict, name: str, default: str = "") -> str:
+    """Prefer CI/process configuration, with .env as the local fallback."""
+    value = os.environ.get(name)
+    if value is None:
+        value = file_env.get(name, default)
+    return (value or "").strip()
+
+
 def normalize_root_index_target(target: str) -> str:
     t = (target or "").strip()
     if not t:
@@ -97,23 +105,20 @@ def load_config() -> dict:
     dist_dir = project_dir / "dist"
     env_file = project_dir / ".env"
 
-    if not env_file.exists():
-        fail(f"Missing .env file: {env_file}")
+    env = dotenv_values(env_file) if env_file.exists() else {}
 
-    env = dotenv_values(env_file)
-
-    access_key_id = (env.get("OSS_ACCESS_KEY_ID") or "").strip()
-    access_key_secret = (env.get("OSS_ACCESS_KEY_SECRET") or "").strip()
-    endpoint = (env.get("OSS_ENDPOINT") or "").strip()
-    bucket_name = (env.get("OSS_BUCKET_NAME") or "").strip()
-    custom_domain = (env.get("OSS_CUSTOM_DOMAIN") or "").strip()
-    prefix = normalize_prefix((env.get("OSS_PREFIX") or DEFAULT_PREFIX))
-    allow_root = parse_bool(env.get("ALLOW_ROOT_DEPLOY"))
-    sync_root_index = parse_bool(env.get("SYNC_ROOT_INDEX"))
-    root_index_target = normalize_root_index_target(env.get("ROOT_INDEX_TARGET") or "/console")
+    access_key_id = config_value(env, "OSS_ACCESS_KEY_ID")
+    access_key_secret = config_value(env, "OSS_ACCESS_KEY_SECRET")
+    endpoint = config_value(env, "OSS_ENDPOINT")
+    bucket_name = config_value(env, "OSS_BUCKET_NAME")
+    custom_domain = config_value(env, "OSS_CUSTOM_DOMAIN")
+    prefix = normalize_prefix(config_value(env, "OSS_PREFIX", DEFAULT_PREFIX))
+    allow_root = parse_bool(config_value(env, "ALLOW_ROOT_DEPLOY"))
+    sync_root_index = parse_bool(config_value(env, "SYNC_ROOT_INDEX"))
+    root_index_target = normalize_root_index_target(config_value(env, "ROOT_INDEX_TARGET", "/console"))
 
     if not all([access_key_id, access_key_secret, endpoint, bucket_name]):
-        fail("Missing required OSS config in .env")
+        fail("Missing required OSS config in the process environment or .env")
 
     if not dist_dir.exists() or not (dist_dir / "index.html").exists():
         fail(f"Missing build output: {dist_dir}/index.html")
@@ -136,47 +141,37 @@ def load_config() -> dict:
     }
 
 
-def clear_target(bucket: oss2.Bucket, prefix: str, allow_root: bool):
-    if prefix:
-        target = f"{prefix}/"
-        log(f"Clearing OSS prefix: {target}")
-        bucket.delete_object(prefix)
-        log(f"  deleted alias if existed: {prefix}")
-        iterator = oss2.ObjectIterator(bucket, prefix=target)
-    else:
-        if not allow_root:
-            fail("Root deploy is blocked.")
-        target = "(bucket root)"
-        log(f"Clearing OSS target: {target}")
-        iterator = oss2.ObjectIterator(bucket)
-
-    deleted = 0
-    for obj in iterator:
-        bucket.delete_object(obj.key)
-        deleted += 1
-        log(f"  deleted: {obj.key}")
-
-    log(f"Cleared objects: {deleted}")
-
-
 def upload_dist(bucket: oss2.Bucket, dist_dir: Path, prefix: str):
     uploaded = 0
     total_size = 0
     prefix_path = f"{prefix}/" if prefix else ""
+    files = [path for path in dist_dir.rglob("*") if path.is_file()]
 
-    for root, _, files in os.walk(dist_dir):
-        for filename in files:
-            local_file = Path(root) / filename
-            relative = str(local_file.relative_to(dist_dir)).replace("\\", "/")
-            object_key = f"{prefix_path}{relative}"
-            size = local_file.stat().st_size
+    def priority(path: Path):
+        relative = path.relative_to(dist_dir).as_posix()
+        if relative.startswith("assets/"):
+            return (0, relative)
+        if relative == "index.html":
+            return (2, relative)
+        return (1, relative)
 
-            headers = HTML_CACHE_HEADERS if relative.endswith(".html") else None
+    # Never clear the live prefix first. Hashed resources arrive before the HTML
+    # entry so a failed upload leaves the previous application bootable.
+    for local_file in sorted(files, key=priority):
+        relative = local_file.relative_to(dist_dir).as_posix()
+        object_key = f"{prefix_path}{relative}"
+        size = local_file.stat().st_size
+        if relative == "index.html":
+            headers = HTML_CACHE_HEADERS
+        elif relative.startswith("assets/"):
+            headers = {"Cache-Control": "public, max-age=31536000, immutable"}
+        else:
+            headers = {"Cache-Control": "public, max-age=300"}
 
-            bucket.put_object_from_file(object_key, str(local_file), headers=headers)
-            uploaded += 1
-            total_size += size
-            log(f"  uploaded: {object_key} ({format_size(size)})")
+        bucket.put_object_from_file(object_key, str(local_file), headers=headers)
+        uploaded += 1
+        total_size += size
+        log(f"  uploaded: {object_key} ({format_size(size)})")
 
     log(f"Uploaded files: {uploaded}")
     log(f"Uploaded size: {format_size(total_size)}")
@@ -233,7 +228,7 @@ def main():
     except Exception as exc:
         fail(f"OSS connection failed: {exc}")
 
-    clear_target(bucket, cfg["prefix"], cfg["allow_root"])
+    log("Publishing non-destructively; existing objects are preserved for rollback/cache compatibility.")
     upload_dist(bucket, cfg["dist_dir"], cfg["prefix"])
     upload_spa_aliases(bucket, cfg["dist_dir"], cfg["prefix"])
     if cfg["sync_root_index"]:

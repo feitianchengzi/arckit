@@ -1,5 +1,7 @@
 # feedback-sdk-web
 
+`/sdk` 的 GitHub Actions 配置见 [Web 应用部署说明](../../docs/workshop/web-apps-github-actions-deployment.md)。
+
 Web-first SDK component workspace for feedback submission and status tracking.
 
 ## Scope (Production)
@@ -35,7 +37,7 @@ npm run deploy:oss
 部署安全规则：
 
 - 默认前缀：`OSS_PREFIX=sdk`
-- 仅清理并上传该前缀目录
+- 保留现有对象，先上传静态资源，再更新 `index.html` 和 SPA alias
 - 默认禁止根目录部署（需显式 `ALLOW_ROOT_DEPLOY=1` 才允许）
 - 如需部署 SDK 后同步外层根入口，设置 `SYNC_ROOT_INDEX=1`
 - 根入口目标由 `ROOT_INDEX_TARGET` 控制，当前推荐保持 `/console`，避免 SDK 部署把默认首页切到组件页

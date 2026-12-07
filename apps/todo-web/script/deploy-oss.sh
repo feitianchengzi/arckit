@@ -62,21 +62,23 @@ else
     echo -e "${GREEN}   ✓ python-dotenv 已安装${NC}"
 fi
 
-# 检查 .env 文件
+# 本地部署可以继续使用 .env；CI 直接注入同名环境变量，避免把密钥写入工作区文件。
 echo -e "\n${YELLOW}🔍 检查环境配置...${NC}"
 if [ ! -f ".env" ]; then
-    echo -e "${RED}❌ 未找到 .env 文件${NC}"
-    echo -e "${YELLOW}   请创建 .env 文件并配置以下参数:${NC}"
-    echo -e "${BLUE}   OSS_ACCESS_KEY_ID=your-access-key-id${NC}"
-    echo -e "${BLUE}   OSS_ACCESS_KEY_SECRET=your-access-key-secret${NC}"
-    echo -e "${BLUE}   OSS_ENDPOINT=http://oss-cn-qingdao.aliyuncs.com${NC}"
-    echo -e "${BLUE}   OSS_BUCKET_NAME=your-bucket-name${NC}"
-    echo -e "${BLUE}   OSS_PREFIX=${NC}  # 可选，默认为空（根目录）${NC}"
-    echo -e "\n${YELLOW}   参考 .env.example 文件（如果存在）${NC}"
-    exit 1
+    missing=()
+    for name in OSS_ACCESS_KEY_ID OSS_ACCESS_KEY_SECRET OSS_ENDPOINT OSS_BUCKET_NAME; do
+        if [ -z "${!name:-}" ]; then
+            missing+=("$name")
+        fi
+    done
+    if [ ${#missing[@]} -gt 0 ]; then
+        echo -e "${RED}❌ 未找到 .env，且环境变量配置不完整: ${missing[*]}${NC}"
+        exit 1
+    fi
+    echo -e "${GREEN}   ✓ 使用进程环境变量${NC}"
+else
+    echo -e "${GREEN}   ✓ 找到 .env 文件${NC}"
 fi
-
-echo -e "${GREEN}   ✓ 找到 .env 文件${NC}"
 
 # 自动执行构建
 echo -e "\n${YELLOW}🔨 自动执行构建...${NC}"

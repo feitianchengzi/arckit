@@ -82,6 +82,8 @@ python3 script/deploy-oss.py
 
 ### 1. 创建 `.env` 文件
 
+本地部署使用 `.env`；GitHub Actions 可直接注入同名进程环境变量，不需要生成包含密钥的文件。
+
 在 `frontend/` 目录下创建 `.env` 文件，配置以下内容：
 
 ```env

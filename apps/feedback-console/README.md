@@ -1,5 +1,8 @@
 # Todo 管理系统 - 前端
 
+生产环境由合并到受保护发布分支触发 GitHub Actions；环境配置、Secrets 和回滚方式见
+[`docs/workshop/web-apps-github-actions-deployment.md`](../../docs/workshop/web-apps-github-actions-deployment.md)。
+
 基于 **Vite + React + TypeScript + React Router v6** 构建的现代化前端应用。
 
 ## 快速开始
