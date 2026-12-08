@@ -3,6 +3,7 @@ import test from 'node:test';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 import {parseHTML} from 'linkedom';
+import {taskAttachmentIdentityKey} from '../src/work-task-attachment-cache.mjs';
 const source=readFileSync(new URL('../desktop/renderer/renderer.js',import.meta.url),'utf8');
 export const detailSource=source.slice(source.indexOf('async function openWorkTaskChat('),source.indexOf('\nfunction taskCreatorName'));
 const tick=()=>new Promise(r=>setTimeout(r,0));
@@ -13,6 +14,7 @@ function fixture(){
  let session={id:'s1',project_id:'local',remote_project_id:'107',task_id:'1'},deferred=null;
  const calls=[];
  const context={document,state,els:{chatSessionList:document.getElementById('chatSessionList'),newChatButton:document.getElementById('newChatButton'),platformWorkInspector:document.getElementById('platformWorkInspector'),chatTaskInspector:document.getElementById('chatTaskInspector')},
+  taskAttachmentIdentityKey,productWorkspace:{isDetailOpen:()=>true},
   chatWorkSurface:{paintSidebars(){}},renderAutoChat(){},
   consultationSurface:{mountTaskLinks:(target,task)=>{target.mountedTask=task.id;}},taskInspectorRenders:new WeakMap(),chatTaskPanelMode:'detail',chatTaskDetailOwner:'',chatTaskDetailStatus:'idle',chatTaskDetailError:'',chatGitSurface:{render:()=>{}},
   selectedChatSession:()=>session,refreshSnapshot:()=>deferred?new Promise((resolve,reject)=>{deferred.resolve=resolve;deferred.reject=reject}):Promise.resolve(),

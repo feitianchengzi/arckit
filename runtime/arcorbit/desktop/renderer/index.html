@@ -20,6 +20,7 @@
     <link rel="stylesheet" href="./global-context.css">
     <link rel="stylesheet" href="./chat-native.css">
     <link rel="stylesheet" href="./scheduled-tasks.css">
+    <link rel="stylesheet" href="./product-workspace.css">
 </head>
   <body class="auth-pending">
     <svg class="icon-sprite" aria-hidden="true">
@@ -137,24 +138,15 @@
         <nav id="legacyPagesMenu" class="primary-nav" aria-label="主导航">
 
           <p class="nav-label">产品</p>
-          <button class="nav-item nav-experimental" data-page="product" type="button" title="Product：实验功能，开发探索中，暂不建议使用" aria-describedby="navExperimentNotice"><svg class="ui-icon" aria-hidden="true"><use href="#icon-work"></use></svg><strong>Product</strong><span class="nav-item-status"><span class="nav-experiment-badge">实验中</span></span></button>
+          <button class="nav-item" data-page="product" type="button" title="产品" aria-label="产品"><svg class="ui-icon" aria-hidden="true"><use href="#icon-work"></use></svg><strong>产品</strong></button>
           <button class="nav-item" data-page="chat" type="button" title="Chat" aria-label="Chat"><svg class="ui-icon" aria-hidden="true"><use href="#icon-chat"></use></svg><strong>Chat</strong><em>Codex</em></button>
-          <button class="nav-item" data-page="scheduled" type="button" title="定时任务" aria-label="定时任务"><svg class="ui-icon" aria-hidden="true"><use href="#icon-clock"></use></svg><strong>定时任务</strong></button>
-          <p class="nav-label">生命周期</p>
-          <button class="nav-item nav-experimental" data-page="idea" type="button" title="Idea：实验功能，开发探索中，暂不建议使用" aria-describedby="navExperimentNotice"><svg class="ui-icon" aria-hidden="true"><use href="#icon-idea"></use></svg><strong>Idea</strong><span class="nav-item-status"><span class="nav-experiment-badge">实验中</span></span></button>
-          <button class="nav-item" data-page="work" type="button" title="Work" aria-label="Work"><svg class="ui-icon" aria-hidden="true"><use href="#icon-work"></use></svg><strong>Work</strong><em id="workNavCount">0</em></button>
-          <button class="nav-item" data-page="command" type="button" title="Automation" aria-label="Automation"><svg class="ui-icon" aria-hidden="true"><use href="#icon-automation"></use></svg><strong>Automation</strong><em id="automationNavCount">0</em></button>
-          <button class="nav-item nav-experimental" data-page="release" type="button" title="Release：实验功能，开发探索中，暂不建议使用" aria-describedby="navExperimentNotice"><svg class="ui-icon" aria-hidden="true"><use href="#icon-release"></use></svg><strong>Release</strong><span class="nav-item-status"><span class="nav-experiment-badge">实验中</span></span></button>
-          <button class="nav-item nav-experimental" data-page="operations" type="button" title="Operations：实验功能，开发探索中，暂不建议使用" aria-describedby="navExperimentNotice"><svg class="ui-icon" aria-hidden="true"><use href="#icon-operations"></use></svg><strong>Operations</strong><span class="nav-item-status"><span class="nav-experiment-badge">实验中</span></span></button>
-          <button class="nav-item" data-page="feedback" type="button" title="Feedback" aria-label="Feedback"><svg class="ui-icon" aria-hidden="true"><use href="#icon-feedback"></use></svg><strong>Feedback</strong><em id="feedbackQueueNavCount">0</em></button>
+
 
           <p class="nav-label">组织</p>
           <button class="nav-item" data-page="organization" type="button" title="Organization" aria-label="Organization"><svg class="ui-icon" aria-hidden="true"><use href="#icon-organization"></use></svg><strong>Organization</strong><em id="organizationNavCount">0</em></button>
           <button class="nav-item" data-page="engineering" type="button" title="Engineering" aria-label="Engineering"><svg class="ui-icon" aria-hidden="true"><use href="#icon-engineering"></use></svg><strong>Engineering</strong></button>
 
         </nav>
-
-        <p id="navExperimentNotice" class="nav-experiment-notice">标有「实验中」的功能仍在开发探索，暂不建议使用。</p>
 
         <div class="sidebar-footer">
           <button id="accountButton" aria-label="账户" title="账户" class="profile-button" type="button"><span id="accountAvatar" class="account-avatar">W</span><strong id="accountName">Workshop 账户</strong><small id="accountStatus">未登录</small></button>
@@ -201,7 +193,33 @@
           </div>
         </header>
 
-        <div class="view-host">
+        <div id="productWorkspace" class="view-host">
+          <aside id="productWorkspaceCatalog" class="product-workspace-catalog" aria-label="组织与产品" hidden>
+            <button id="productCatalogToggle" class="secondary-button product-catalog-toggle" type="button" aria-controls="productCatalogBody" aria-expanded="false">选择产品</button>
+            <div id="productCatalogBody" class="product-catalog-body">
+              <div class="product-catalog-heading"><strong>组织与产品</strong><button id="productDirectoryButton" class="text-button" type="button">产品目录</button></div>
+              <div id="productWorkspaceProjects" class="product-workspace-projects"></div>
+            </div>
+          </aside>
+          <nav id="productWorkspaceStages" class="product-workspace-stages" aria-label="产品功能" hidden>
+            <select id="productStageSelect" class="product-stage-select" aria-label="产品功能"></select>
+          <button class="nav-item" data-page="scheduled" type="button" title="定时任务" aria-label="定时任务"><svg class="ui-icon" aria-hidden="true"><use href="#icon-clock"></use></svg><strong>定时任务</strong></button>
+          <p class="nav-label">生命周期</p>
+          <button class="nav-item nav-experimental" data-page="idea" type="button" title="Idea：实验功能，开发探索中，暂不建议使用" aria-describedby="navExperimentNotice"><svg class="ui-icon" aria-hidden="true"><use href="#icon-idea"></use></svg><strong>Idea</strong><span class="nav-item-status"><span class="nav-experiment-badge">实验中</span></span></button>
+          <button class="nav-item" data-page="work" type="button" title="Work" aria-label="Work"><svg class="ui-icon" aria-hidden="true"><use href="#icon-work"></use></svg><strong>Work</strong><em id="workNavCount">0</em></button>
+          <button class="nav-item" data-page="command" type="button" title="Automation" aria-label="Automation"><svg class="ui-icon" aria-hidden="true"><use href="#icon-automation"></use></svg><strong>Automation</strong><em id="automationNavCount">0</em></button>
+          <button class="nav-item nav-experimental" data-page="release" type="button" title="Release：实验功能，开发探索中，暂不建议使用" aria-describedby="navExperimentNotice"><svg class="ui-icon" aria-hidden="true"><use href="#icon-release"></use></svg><strong>Release</strong><span class="nav-item-status"><span class="nav-experiment-badge">实验中</span></span></button>
+          <button class="nav-item nav-experimental" data-page="operations" type="button" title="Operations：实验功能，开发探索中，暂不建议使用" aria-describedby="navExperimentNotice"><svg class="ui-icon" aria-hidden="true"><use href="#icon-operations"></use></svg><strong>Operations</strong><span class="nav-item-status"><span class="nav-experiment-badge">实验中</span></span></button>
+          <button class="nav-item" data-page="feedback" type="button" title="Feedback" aria-label="Feedback"><svg class="ui-icon" aria-hidden="true"><use href="#icon-feedback"></use></svg><strong>Feedback</strong><em id="feedbackQueueNavCount">0</em></button>
+            <p id="navExperimentNotice" class="sr-only">标有「实验中」的功能仍在开发探索，暂不建议使用。</p>
+          </nav>
+          <aside id="productWorkspaceDetail" class="product-workspace-detail" aria-labelledby="productWorkspaceDetailTitle" hidden>
+            <header class="product-workspace-detail-bar">
+              <strong id="productWorkspaceDetailTitle"></strong>
+              <button type="button" id="productWorkspaceDetailClose" class="secondary-button">关闭详情</button>
+            </header>
+            <div id="productWorkspaceDetailBody" class="product-workspace-detail-body"></div>
+          </aside>
           <section id="chatView" class="app-view" data-page-view="chat">
 
             <div class="chat-workspace">
@@ -233,7 +251,7 @@
             </div>
           </section>
 
-          <section id="productView" class="app-view" data-page-view="product"><div id="productListHost" class="product-page"></div></section>
+          <section id="productView" class="app-view" data-page-view="product-directory"><div id="productListHost" class="product-page"></div></section>
           <section id="productDetailView" class="app-view" data-page-view="product-detail"><div id="productDetailHost" class="product-page"></div></section>
           <section id="ideaView" class="app-view" data-page-view="idea"><div id="ideaListHost" class="product-page"></div></section>
           <section id="ideaAddView" class="app-view" data-page-view="idea-add">
@@ -258,18 +276,18 @@
           </section>
 
           <section id="workView" class="app-view" data-page-view="work">
-            <div class="page platform-page primary-workspace-page work-primary-workspace"><section class="panel-card primary-control-rail work-control-rail" aria-label="Work 页面控制轨"><strong class="control-rail-identity">Work</strong><div id="workStateFilters" class="work-state-filters" aria-label="待办七状态筛选"></div><label class="work-state-compact"><span class="sr-only">当前状态</span><select id="workStateSelect" aria-label="当前待办状态"></select></label><input id="platformWorkFilter" class="platform-filter" type="search" placeholder="搜索标题与内容" aria-label="搜索待办"><details class="work-filter-menu unified-work-filter" data-work-filter-menu><summary><span>筛选</span><strong id="workFilterSummary">全部</strong></summary><div class="work-filter-popover work-filter-groups"><section data-work-filter-group><h3>创建人</h3><div id="workCreatorFilter" role="group" aria-label="创建人"></div></section><section data-work-filter-group><h3>执行人</h3><div id="workExecutorFilter" role="group" aria-label="执行人"></div></section><section data-work-filter-group><h3>标签</h3><div id="workTagFilter" role="group" aria-label="标签"></div></section><section data-work-filter-group><h3>优先级</h3><div id="workPriorityFilter" role="group" aria-label="优先级"></div></section><section class="work-date-group" data-work-filter-group><h3>创建日期</h3><label><span>从</span><input id="workStartDateFilter" type="date"></label><label><span>至</span><input id="workEndDateFilter" type="date"></label></section></div></details><details class="control-rail-more"><summary aria-label="更多 Work 操作">更多</summary><div><button id="openTaskReferenceButton" class="secondary-button" type="button">打开任务引用</button><button id="resetWorkFiltersButton" class="secondary-button" type="button">重置筛选</button><button id="createTagButton" class="secondary-button" type="button">管理标签</button></div></details><button id="createTaskButton" class="primary-button" type="button">创建待办</button></section><div id="platformWorkLayout" class="platform-work-layout"><section class="panel-card work-list-panel"><div class="section-title-row"><div><span class="section-icon">≡</span><div><h2>待办列表</h2><p id="workStateSummary"></p></div></div></div><div id="platformWorkTable" class="workspace-pane-scroll"></div></section><div id="workInspectorSeparator" class="work-inspector-separator" role="separator" aria-label="调整待办详情宽度" aria-orientation="vertical" aria-valuemin="360" aria-valuemax="640" aria-valuenow="440" tabindex="0"></div><aside class="inspector-card task-inspector platform-work-inspector"><div class="section-title-row"><div><span class="section-icon">◇</span><div><h2>待办详情</h2><p>当前选择与完整协作上下文</p></div></div></div><div id="platformWorkInspector" class="workspace-pane-scroll"></div></aside></div></div>
+            <div class="page platform-page primary-workspace-page work-primary-workspace"><section class="panel-card primary-control-rail work-control-rail" aria-label="Work 页面控制轨"><strong class="control-rail-identity">Work</strong><div id="workStateFilters" class="work-state-filters" aria-label="待办七状态筛选"></div><label class="work-state-compact"><span class="sr-only">当前状态</span><select id="workStateSelect" aria-label="当前待办状态"></select></label><input id="platformWorkFilter" class="platform-filter" type="search" placeholder="搜索标题与内容" aria-label="搜索待办"><details class="work-filter-menu unified-work-filter" data-work-filter-menu><summary><span>筛选</span><strong id="workFilterSummary">全部</strong></summary><div class="work-filter-popover work-filter-groups"><section data-work-filter-group><h3>创建人</h3><div id="workCreatorFilter" role="group" aria-label="创建人"></div></section><section data-work-filter-group><h3>执行人</h3><div id="workExecutorFilter" role="group" aria-label="执行人"></div></section><section data-work-filter-group><h3>标签</h3><div id="workTagFilter" role="group" aria-label="标签"></div></section><section data-work-filter-group><h3>优先级</h3><div id="workPriorityFilter" role="group" aria-label="优先级"></div></section><section class="work-date-group" data-work-filter-group><h3>创建日期</h3><label><span>从</span><input id="workStartDateFilter" type="date"></label><label><span>至</span><input id="workEndDateFilter" type="date"></label></section></div></details><details class="control-rail-more"><summary aria-label="更多 Work 操作">更多</summary><div><button id="openTaskReferenceButton" class="secondary-button" type="button">打开任务引用</button><button id="resetWorkFiltersButton" class="secondary-button" type="button">重置筛选</button><button id="createTagButton" class="secondary-button" type="button">管理标签</button></div></details><button id="createTaskButton" class="primary-button" type="button">创建待办</button></section><div id="platformWorkLayout" class="platform-work-layout"><section class="panel-card work-list-panel"><div class="section-title-row"><div><span class="section-icon">≡</span><div><h2>待办列表</h2><p id="workStateSummary"></p></div></div></div><div id="platformWorkTable" class="workspace-pane-scroll"></div></section><aside class="inspector-card task-inspector platform-work-inspector" data-product-detail="work" hidden><div id="workInspectorSeparator" class="work-inspector-separator" role="separator" aria-label="调整待办详情宽度" aria-orientation="vertical" aria-valuemin="360" aria-valuemax="640" aria-valuenow="440" tabindex="0"></div><div class="section-title-row"><div><span class="section-icon">◇</span><div><h2>待办详情</h2><p>当前选择与完整协作上下文</p></div></div></div><div id="platformWorkInspector" class="workspace-pane-scroll"></div></aside></div></div>
           </section>
 
           <section id="feedbackView" class="app-view" data-page-view="feedback">
-            <div class="page platform-page feedback-page primary-workspace-page"><section class="panel-card primary-control-rail feedback-toolbar" aria-label="Feedback 页面控制轨"><strong class="control-rail-identity">Feedback</strong><label class="control-rail-search"><span class="sr-only">搜索</span><input id="feedbackSearchInput" type="search" placeholder="搜索内容、用户或项目"></label><label class="control-rail-select"><span class="sr-only">处理状态</span><select id="feedbackStateFilter"><option value="all">全部状态</option><option value="pending">待处理</option><option value="accepted">已确认</option><option value="in_progress">开发中</option><option value="completed">已完成</option><option value="converted">已转待办</option><option value="ignored">已忽略</option></select></label><details class="feedback-more-menu"><summary aria-label="更多 Feedback 操作">更多</summary><div class="feedback-secondary-controls"><label><span class="sr-only">排序</span><select id="feedbackSortSelect"><option value="newest">最新反馈</option><option value="oldest">最早反馈</option><option value="priority">优先级</option></select></label><button id="feedbackKnowledgeButton" class="secondary-button" type="button" hidden>知识库仓库</button><button id="feedbackRefreshButton" class="secondary-button" type="button">刷新</button></div></details></section><div class="feedback-workbench-layout"><section class="panel-card feedback-list-panel" aria-label="反馈列表"><div class="section-title-row"><div><span class="section-icon">◌</span><div><h2>反馈列表</h2><p>选择反馈后在右侧查看和处理</p></div></div><span id="feedbackListSummary" class="status-pill muted">0 条</span></div><div id="ordinaryFeedbackTable" class="feedback-list workspace-pane-scroll"></div></section><aside class="inspector-card feedback-inspector" aria-label="反馈详情"><div class="section-title-row"><div><span class="section-icon">◇</span><div><h2>反馈详情</h2><p>原文、处理状态与沟通记录</p></div></div></div><div id="feedbackInspector" class="feedback-inspector-body"><div class="feedback-inspector-scroll"><div class="empty-panel"><strong>选择一条反馈</strong><p>这里将显示不可编辑的用户反馈事实和可用处理动作。</p></div></div></div></aside></div></div>
+            <div class="page platform-page feedback-page primary-workspace-page"><section class="panel-card primary-control-rail feedback-toolbar" aria-label="Feedback 页面控制轨"><strong class="control-rail-identity">Feedback</strong><label class="control-rail-search"><span class="sr-only">搜索</span><input id="feedbackSearchInput" type="search" placeholder="搜索内容、用户或项目"></label><label class="control-rail-select"><span class="sr-only">处理状态</span><select id="feedbackStateFilter"><option value="all">全部状态</option><option value="pending">待处理</option><option value="accepted">已确认</option><option value="in_progress">开发中</option><option value="completed">已完成</option><option value="converted">已转待办</option><option value="ignored">已忽略</option></select></label><details class="feedback-more-menu"><summary aria-label="更多 Feedback 操作">更多</summary><div class="feedback-secondary-controls"><label><span class="sr-only">排序</span><select id="feedbackSortSelect"><option value="newest">最新反馈</option><option value="oldest">最早反馈</option><option value="priority">优先级</option></select></label><button id="feedbackKnowledgeButton" class="secondary-button" type="button" hidden>知识库仓库</button><button id="feedbackRefreshButton" class="secondary-button" type="button">刷新</button></div></details></section><div class="feedback-workbench-layout"><section class="panel-card feedback-list-panel" aria-label="反馈列表"><div class="section-title-row"><div><span class="section-icon">◌</span><div><h2>反馈列表</h2><p>选择反馈后在右侧查看和处理</p></div></div><span id="feedbackListSummary" class="status-pill muted">0 条</span></div><div id="ordinaryFeedbackTable" class="feedback-list workspace-pane-scroll"></div></section><aside data-product-detail="feedback" hidden class="inspector-card feedback-inspector" aria-label="反馈详情"><div class="section-title-row"><div><span class="section-icon">◇</span><div><h2>反馈详情</h2><p>原文、处理状态与沟通记录</p></div></div></div><div id="feedbackInspector" class="feedback-inspector-body"><div class="feedback-inspector-scroll"><div class="empty-panel"><strong>选择一条反馈</strong><p>这里将显示不可编辑的用户反馈事实和可用处理动作。</p></div></div></div></aside></div></div>
           </section>
 
           <section id="commandView" class="app-view" data-page-view="command">
             <div class="page page-dashboard">
               <div class="page-heading split-heading">
                 <div><p class="eyebrow">AUTOMATION COMMAND CENTER</p><h1 id="commandHeading">执行态势</h1><p id="commandSummary">同步项目和任务后显示自动化队列。</p></div>
-                <div class="heading-actions"><button id="acceptanceFeedbackOnlyButton" class="filter-toggle" type="button" aria-pressed="false">仅看验收问题</button><span id="healthBadge" class="health-badge">任务源未配置</span></div>
+                <div class="heading-actions"><button id="automationDetailButton" class="secondary-button" type="button">运行与项目详情</button><button id="acceptanceFeedbackOnlyButton" class="filter-toggle" type="button" aria-pressed="false">仅看验收问题</button><span id="healthBadge" class="health-badge">任务源未配置</span></div>
               </div>
 
               <div id="metricGrid" class="metric-grid"></div>
@@ -285,11 +303,6 @@
                     <p class="automation-decision-status" role="status" data-decision-status hidden></p>
                     <div data-decision-list></div>
                   </section>
-                  <section class="panel-card current-run-card">
-                    <div class="section-title-row"><div><span class="section-icon">▶</span><div><h2>当前运行</h2><p>Runtime、Codex thread、Agent Loop 与 ledger 的收束状态</p></div></div><div id="currentRunActions"></div></div>
-                    <div id="currentRunPanel" class="current-run-panel"></div>
-                  </section>
-
                   <section id="ordinaryQueueCard" class="panel-card queue-card">
                     <div class="section-title-row"><div><span class="section-icon">≡</span><div><h2>普通待办队列</h2><p>独立的远端待处理任务队列</p></div></div><button id="viewPendingButton" class="text-button" type="button">查看全部待处理</button></div>
                     <div id="queueTable"></div>
@@ -310,7 +323,13 @@
                   </section>
                 </div>
 
-                <aside class="command-inspector">
+                <aside class="command-inspector" data-product-detail="command" hidden>
+                  <section class="panel-card current-run-card">
+                    <div class="section-title-row"><div><span class="section-icon">▶</span><div><h2>当前运行</h2><p>Runtime、Codex thread、Agent Loop 与 ledger 的收束状态</p></div></div><div id="currentRunActions"></div></div>
+                    <div id="currentRunPanel" class="current-run-panel"></div>
+                  </section>
+
+
                   <section class="inspector-card"><h3>项目源</h3><div id="projectSourceSummary"></div></section>
                   <section class="inspector-card"><h3>执行边界</h3><div id="executionBoundary"></div></section>
                   <section class="inspector-card"><h3>项目绑定</h3><div id="projectBindingList"></div></section>

@@ -16,7 +16,7 @@
 - setup-readiness/ 环境准备页面：冷启动与新关联检查、无副作用项目查看、Codex installation inventory/安装建议/owner-specific 更新、无默认值显式认证、私有技能目录、旧项目 Arckit 自动清理与阻塞恢复。✅
   - default.html 环境准备线框：检查触发边界、Codex 缺失/安装/认证选择/登录复核、可见项目写入摘要、managed-stale 清理、执行、完成、升级迁移和失败恢复。✅ (177行)
   - interaction.md 环境准备交互：冷启动/新关联/主动重试、纯查看不检查、Codex inventory/安装建议/更新状态、两级无默认认证、用户级 managed 迁移、备份恢复与异常恢复。✅ (49行)
-- platform-workspace/ 多产品平台应用壳：以四组主导航连接个人协作、产品全生命周期和组织能力，并保留真实 Workset、会话新鲜度与同记录恢复的主工作台式 Feedback 和 Organization 行为。✅
+- platform-workspace/ 多产品平台应用壳：组织分组选择产品，定时任务与生命周期集中在产品工作台，Work 与 Feedback 使用按需右侧详情。✅
   - default.html 统一顶部与范围内对象的可操作入口：范围切换、草稿恢复及本地模拟。✅
   - page-states.html 平台应用壳线框：四组导航、全局产品范围、Feedback 单行控制轨、会话未读与刷新、窄窗口收敛、剩余高度双栏、已忽略恢复和转待办恢复状态。辅助状态说明 (180行)
   - collaboration-views.html 治理线框：组织概览矩阵、成员已有关系、直接添加入口、项目邀请及任意成员本地绑定与管理员授权分界。✅ (12行)
@@ -41,10 +41,10 @@
   - verify-unified.cjs / verify-unified-projects.cjs 可重复的核心与项目协作验证，证据输出临时目录。
   - legacy-* 与原有根目录脚本保留历史对照；旧独立会话/后关联待办模式不再作为本轮交互入口。
 
-- release-workspace/ Release：三栏项目列表、发布详情与发布概览／Agent。✅
+- release-workspace/ Release：复用产品选择，保留本机发布、工作区和按需概览／Agent。✅
   - default.html 统一顶部与范围内对象的可操作入口：范围切换、草稿恢复及本地模拟。✅
   - page-states.html Release 状态线框：全部项目、执行、Git、冲突与中断恢复。辅助状态说明 (10行)
-  - interaction.md Release 交互：三栏切换、发布方式、运行历史与执行证据。✅ (35行)
+  - interaction.md Release 交互：三栏切换、发布方式、运行历史与执行证据。✅ (36行)
 - operations-workspace/ Operations 页面：外部市场动作、渠道内容、负责人、时间窗口和效果信号回流。✅
   - default.html 统一顶部与范围内对象的可操作入口：范围切换、草稿恢复及本地模拟。✅
   - page-states.html Operations 线框：运营动作、受众与渠道、内容主题和示意效果信号。辅助状态说明 (14行)
@@ -66,13 +66,13 @@
   - runtime-recovery.html 恢复中心线框：领取冲突、启动失败、Case 绑定待确认、用户说明续跑、安全停止、lane 局部外部变化与 Work Sync 异常。✅ (152行)
   - eligibility-guidance.html 资格引导子视图：成员本地目录动作、待评审、全局总闸和项目授权责任的原位解释。✅ (39行)
   - interaction.md 自动化指挥中心交互：自动领取与恢复、统一待办会话、决策快捷复核及导航。✅ (469行)
-- task-browser/ Work 同屏任务浏览：以本地 Task Projection、单行控制轨和剩余高度列表/可持久调宽 Inspector 创建、分区检查、协作、验收并同步待办。✅
+- task-browser/ Work 待办工作台：本地 Task Projection、单行控制轨、任务树和按需右侧详情。✅
   - default.html 统一顶部与范围内对象的可操作入口：范围切换、草稿恢复及本地模拟。✅
   - page-states.html Work 任务浏览线框：顶部产品范围、Inspector 引导动作、编辑兜底提示、Automation 消费、运行/验收、恢复与冲突。辅助状态说明 (218行)
   - daily-work.html Work 日常管理子视图：本地状态/搜索/筛选控制轨、窄窗口收敛、可调宽分区 Inspector 与图片浏览。✅ (96行)
   - task-form.html 待办表单子视图：创建/编辑产品切换、Automation 合并提示、跨产品复制确认、目标字段联动和分步失败恢复。✅ (46行)
   - readiness-guidance.html 执行资格子视图：待评审确认、执行人不匹配、成员本地连接动作和远端治理责任交接。✅ (39行)
-  - interaction.md 任务浏览交互：本地七状态计数、Work-owned 同步、沿用上次创建设置、新建 Automation 状态/原因/开启方法、编辑七状态兜底、Inspector 引导动作、持久宽度、紧凑分区、跨产品受控替换与图片浏览。✅ (357行)
+  - interaction.md 任务浏览交互：本地七状态计数、Work-owned 同步、沿用上次创建设置、新建 Automation 状态/原因/开启方法、编辑七状态兜底、Inspector 引导动作、持久宽度、紧凑分区、跨产品受控替换与图片浏览。✅ (359行)
   - verify-automation-hint.cjs 合并提示的本地场景、动态更新和主题验证；证据目录可配置。
   - verify-create-settings.cjs 复用设置的本地原型验证；ARCORBIT_TEST_OUTPUT 指定证据输出，默认临时目录。
 - product-list/ Product 列表：浏览全部可访问项目与本机 Idea，查找并进入产品长期上下文。✅

@@ -16,7 +16,7 @@ const planStatus = plan => !plan.enabled ? '已暂停' : plan.next_at == null ? 
 const canStop = status => ['dispatched', 'followup_pending', 'resume_pending', 'waiting'].includes(status);
 const canResume = status => ['interrupted', 'waiting', 'blocked'].includes(status);
 
-export function createScheduledTasksPage({ root, command, openChat }) {
+export function createScheduledTasksPage({ root, command, openChat, getProjectIds = () => null }) {
   const list = root.querySelector('[data-plans]');
   const detail = root.querySelector('[data-plan-detail]');
   const create = root.querySelector('[data-new]');
@@ -27,8 +27,12 @@ export function createScheduledTasksPage({ root, command, openChat }) {
   let state = { projects: [], plans: [], runs: [] };
   let selected = '', editPlan = null, creationRequest = '', returnFocus;
   let refreshId = 0, timer, shown = false, busy = false;
+  let scopeKey;
   const projectFor = id => state.projects.find(project => project.id === id);
-  const current = () => state.plans.find(plan => plan.id === selected);
+  const inScope = id => getProjectIds()?.includes(String(id)) ?? true;
+  const scopedPlans = () => state.plans.filter(plan => inScope(plan.definition.project_id));
+  const availableProjects = () => state.projects.filter(project => project.workspace_id && inScope(project.id));
+  const current = () => scopedPlans().find(plan => plan.id === selected);
   const runsFor = id => state.runs.filter(run => run.plan_id === id).sort((left, right) => right.scheduled_at - left.scheduled_at);
 
   async function refresh() {
@@ -49,13 +53,14 @@ export function createScheduledTasksPage({ root, command, openChat }) {
   }
 
   function render() {
-    create.disabled = !state.projects.some(project => project.workspace_id);
-    if (!current()) selected = state.plans[0]?.id || '';
+    create.disabled = !availableProjects().length;
+    const plans = scopedPlans();
+    if (!current()) selected = plans[0]?.id || '';
     const focus = document.activeElement;
     const focusKey = root.contains(focus) ? focus.dataset?.key : null;
     const definitionExpanded = Boolean(detail.querySelector('[data-plan-definition][open]'));
     const expandedRuns = new Set([...detail.querySelectorAll('[data-run] details[open]')].map(item => item.closest('[data-run]').dataset.run));
-    list.innerHTML = state.plans.map(plan => {
+    list.innerHTML = plans.map(plan => {
       const recent = runsFor(plan.id)[0];
       const project = projectFor(plan.definition.project_id);
       return `<button type="button" class="scheduled-plan" aria-current="${plan.id === selected}" data-plan="${escape(plan.id)}" data-key="${escape(plan.id)}">
@@ -65,7 +70,7 @@ export function createScheduledTasksPage({ root, command, openChat }) {
         ${recent ? `<small>最近 ${statuses[recent.status] || escape(recent.status)}</small>` : ''}
       </button>`;
     }).join('') || '<p>还没有定时计划。</p>';
-    if (!state.projects.some(project => project.workspace_id)) list.insertAdjacentHTML('beforeend', '<p>创建计划前，请为项目绑定本机工作区。</p>');
+    if (!availableProjects().length && getProjectIds()?.length !== 0) list.insertAdjacentHTML('beforeend', '<p>创建计划前，请为项目绑定本机工作区。</p>');
 
     const plan = current();
     detail.hidden = !plan;
@@ -131,7 +136,7 @@ export function createScheduledTasksPage({ root, command, openChat }) {
     form.reset();
     const definition = plan?.definition;
     dialog.querySelector('h2').textContent = plan ? '编辑定时计划' : '新建定时计划';
-    fields.project.replaceChildren(...state.projects.filter(project => project.workspace_id).map(project => {
+    fields.project.replaceChildren(...availableProjects().map(project => {
       const option = document.createElement('option');
       option.value = project.id;
       option.textContent = project.name;
@@ -220,17 +225,19 @@ export function createScheduledTasksPage({ root, command, openChat }) {
   });
 
   return {
-    show(active) {
-      if (active === shown) return;
+    show(active, nextScopeKey) {
+      if (active === shown && (!active || nextScopeKey === scopeKey)) return;
+      scopeKey = nextScopeKey;
       shown = active;
       clearInterval(timer);
+      if (dialog.open) dialog.close();
       if (active) { render(); void refresh(); timer = setInterval(refresh, 5000); }
     },
-    async open(planId) {
+    async open(planId, snapshot) {
       const id = ++refreshId;
-      const next = await command('snapshot');
+      const next = snapshot ?? await command('snapshot');
       if (id !== refreshId || !shown) return;
-      if (!next.plans.some(plan => plan.id === planId)) throw new Error('该计划不可访问。');
+      if (!next.plans.some(plan => plan.id === planId && inScope(plan.definition.project_id))) throw new Error('该计划不可访问。');
       state = next;
       selected = planId;
       render();

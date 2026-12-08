@@ -120,8 +120,11 @@ test('scene store accepts identical requests once and refuses reused ids with di
  const root=await mkdtemp(join(tmpdir(),'scene-store-'));t.after(()=>rm(root,{recursive:true,force:true}));const s=createSceneStore({dataDir:root});const args={expected_revision:0,request_id:'one',action:'plan.set',input:{items:['a']}};let count=0;await s.change('u','1',args,scene=>{scene.plan=['a'];count++;});await s.change('u','1',args,()=>count++);assert.equal(count,1);await assert.rejects(s.change('u','1',{...args,input:{items:['b']}},()=>{}),/其他操作/);
 });
 test('task leases permit independent tasks and reject two owners of the same task',()=>{const a=acquireTaskTurn('project','a','chat');assert.throws(()=>acquireTaskTurn('project','a','auto'),/已有 Agent/);const b=acquireTaskTurn('project','b','auto');a();b();});
-test('primary navigation contains one legacy menu with every former main page',async()=>{
- const html=await readFile(new URL('../desktop/renderer/index.html',import.meta.url),'utf8');const legacy=html.split('id="legacyPagesMenu"')[1].split('id="accountButton"')[0];for(const id of ['chat','product','idea','work','command','release','operations','feedback','organization','engineering'])assert.match(legacy,new RegExp(`data-page="${id}"`));
+test('primary navigation exposes Product and keeps the stage entries inside its workspace',async()=>{
+ const html=await readFile(new URL('../desktop/renderer/index.html',import.meta.url),'utf8');
+ const pages=id=>[...html.split(`id="${id}"`)[1].split('</nav>')[0].matchAll(/data-page="([^"]+)"/g)].map(match=>match[1]);
+ assert.deepEqual(pages('legacyPagesMenu'),['product','chat','organization','engineering']);
+ assert.deepEqual(pages('productWorkspaceStages'),['scheduled','idea','work','command','release','operations','feedback']);
  assert.doesNotMatch(html,/projectWorkbenchView|data-page="project-workbench"/);
 });
 test('runtime bridge uses real loopback transport and revokes a run grant',async t=>{

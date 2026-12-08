@@ -910,7 +910,7 @@ test("desktop primary surface is a simultaneous multi-product platform while pre
   assert.match(html, /data-page-view="feedback"/);
   assert.match(html, /id="worksetSelect"/);
   assert.match(html, /项目遵循顶部产品范围/);
-  assert.match(source, /page: "command"/);
+  assert.match(source, /page: "scheduled"/);
   assert.match(source, /api\.platformSnapshot/);
   assert.match(source, /api\.setActiveWorkset/);
   assert.match(source, /api\.updateWorkset\(\{ id: activeWorkset\.id, project_ids: projectIds \}\)/);
@@ -1026,7 +1026,7 @@ test("desktop primary surface is a simultaneous multi-product platform while pre
   assert.match(source, /api\.automationSnapshot/);
   assert.match(source, /invalidateTaskAttachmentCaches\(state, \{ clearPending: identityChanged \}\)/);
   assert.match(source, /taskAttachmentIdentityKey\(\{ platform: state\.platform, authentication: state\.authentication \}\)/);
-  assert.match(source, /state\.authentication = normalizeAuthentication\(result\.authentication\);\s+globalThis\.arcorbitChatFiles\?\.reset\(\);\s+(?:globalThis\.\w+\?\.reset\(\);\s+)*(?:chatGitSurface\.reset\(\);\s+)?productSurface\.reset\(\);\s+releaseSurface\.reset\(\);\s+scheduledTasksPage\.clear\(\);\s+invalidatePlatformTaskSelectionContext\(\);\s+state\.settings = normalizeSettings\(await api\.getSettings\(\)\);[\s\S]+state\.platform = emptyPlatformSnapshot\(\);[\s\S]+invalidateTaskAttachmentCaches\(state, \{ clearPending: true \}\)/);
+  assert.match(source, /state\.authentication = normalizeAuthentication\(result\.authentication\);\s+globalThis\.arcorbitChatFiles\?\.reset\(\);\s+(?:globalThis\.\w+\?\.reset\(\);\s+)*(?:chatGitSurface\.reset\(\);\s+)?productSurface\.reset\(\);\s+releaseSurface\.reset\(\);\s+scheduledTasksPage\.clear\(\);[\s\S]+invalidatePlatformTaskSelectionContext\(\);\s+state\.settings = normalizeSettings\(await api\.getSettings\(\)\);[\s\S]+state\.platform = emptyPlatformSnapshot\(\);[\s\S]+invalidateTaskAttachmentCaches\(state, \{ clearPending: true \}\)/);
   assert.match(source, /captureTaskAttachmentRequest\(state\)[\s\S]+task\.attachments\.list[\s\S]+isTaskAttachmentRequestCurrent\(state, request\)/);
   assert.match(source, /captureTaskAttachmentRequest\(state, \{ identityOnly: true \}\)[\s\S]+pickWorkTaskAttachment[\s\S]+isTaskAttachmentRequestCurrent\(state, request\)/);
   assert.match(source, /api\.setAutomationEnabled/);
@@ -1076,7 +1076,7 @@ test("desktop primary surface is a simultaneous multi-product platform while pre
   assert.match(styles, /\.chat-workspace \{/);
 });
 
-test("desktop keeps the remaining lifecycle previews inert while Chat is a real isolated Codex surface", async () => {
+test("desktop groups lifecycle entries in Product while Chat remains an isolated Codex surface", async () => {
   const [source, html, styles] = await Promise.all([
     readFile(rendererPath, "utf8"),
     readFile(rendererHtmlPath, "utf8"),
@@ -1088,19 +1088,11 @@ test("desktop keeps the remaining lifecycle previews inert while Chat is a real 
   assert.match(html, /id="legacyPagesButton"[^>]+aria-controls="legacyPagesMenu"/);
   assert.match(sidebar, /class="primary-nav"/);
   assert.doesNotMatch(html, /id="projectWorkbenchNav"|class="legacy-pages-menu"/);
-  const orderedLabels = [
-    "产品", "Product", "Chat",
-    "Idea", "Work", "Automation", "Release", "Operations", "Feedback",
-    "组织", "Organization", "Engineering"
-  ];
-  let cursor = -1;
-  for (const label of orderedLabels) {
-    const next = sidebar.indexOf(label, cursor + 1);
-    assert.ok(next > cursor, `${label} should appear in the planned navigation order`);
-    cursor = next;
-  }
+  const pagesIn = markup => [...markup.matchAll(/data-page="([^"]+)"/g)].map(match => match[1]);
+  const productStages = html.slice(html.indexOf('id="productWorkspaceStages"'), html.indexOf('id="chatView"'));
+  assert.deepEqual(pagesIn(sidebar), ["product", "chat", "organization", "engineering"]);
+  assert.deepEqual(pagesIn(productStages), ["scheduled", "idea", "work", "command", "release", "operations", "feedback"]);
   for (const page of ["chat", "idea", "release", "operations", "engineering"]) {
-    assert.match(sidebar, new RegExp(`data-page="${page}"`));
     assert.match(html, new RegExp(`data-page-view="${page}"`));
   }
   assert.match(html, /class="commandbar"/);
@@ -1352,6 +1344,8 @@ test("Feedback V2 read state respects notification capability and refreshes visi
     }
   };
   const context = {
+    document: { activeElement: null, querySelector: () => null },
+    productWorkspace: { isDetailOpen: () => true },
     state: {
       platform: {
         product_workspaces: [workspace],
@@ -1370,6 +1364,7 @@ test("Feedback V2 read state respects notification capability and refreshes visi
       feedbackListSummary: { textContent: "stale summary" },
       ordinaryFeedbackTable: {
         innerHTML: "stale list",
+        contains: () => false,
         querySelectorAll: () => []
       }
     },
@@ -1418,6 +1413,7 @@ test("Feedback V2 conversation freshness composes automatic and manual reload tr
   const helpersEnd = source.indexOf("\nfunction renderFeedbackConversation", helpersStart);
   const helpersSource = source.slice(helpersStart, helpersEnd);
   const calls = [];
+  let detailOpen = true;
   const feedback = { id: 51, project_id: 7, feedback_source: "v2" };
   const workspace = {
     id: 7,
@@ -1428,6 +1424,7 @@ test("Feedback V2 conversation freshness composes automatic and manual reload tr
     }
   };
   const context = {
+    productWorkspace: { isDetailOpen: () => detailOpen },
     state: {
       page: "feedback",
       selectedFeedbackId: "51",
@@ -1449,6 +1446,9 @@ test("Feedback V2 conversation freshness composes automatic and manual reload tr
   vm.runInNewContext(`${helpersSource}\nglobalThis.feedbackConversationNeedsLoad = feedbackConversationNeedsLoad; globalThis.refreshFeedbackWorkspace = refreshFeedbackWorkspace;`, context);
 
   assert.equal(context.feedbackConversationNeedsLoad(feedback), true);
+  detailOpen = false;
+  assert.equal(context.feedbackConversationNeedsLoad(feedback), false);
+  detailOpen = true;
   context.state.feedbackConversations["51"].last_unread_refresh_epoch = 7;
   assert.equal(context.feedbackConversationNeedsLoad(feedback), false);
   context.state.page = "work";
@@ -1712,7 +1712,7 @@ test("ADVANCE owns one top product-set scope while Work and Automation own their
   assert.match(source, /该待办已验收，不再接受新的验收问题/);
   assert.doesNotMatch(html.slice(html.indexOf('id="feedbackView"'), html.indexOf('id="commandView"')), /验收问题队列|验收反馈|acceptanceFeedbackPlatformTable/);
   assert.match(source, /state\.platform\.feedback_v1 \|\| \[\]\)\.filter\(platformItemMatchesSelectedProject\)\.length/);
-  assert.match(source, /function activeExecutionMatchesSelectedProject\(active\) \{\s+return Boolean\(active\);/);
+  assert.match(source, /function activeExecutionMatchesSelectedProject\(active\) \{\s+return Boolean\(active && scopedTaskFilter\(active\)\);/);
   assert.match(source, /snapshot\.recovery_items\.filter/);
   assert.match(source, /state\.acceptanceFeedbackOnly = !state\.acceptanceFeedbackOnly/);
   assert.match(source, /els\.ordinaryQueueCard\.classList\.toggle\("hidden", state\.acceptanceFeedbackOnly\)/);

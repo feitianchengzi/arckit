@@ -40,6 +40,7 @@ app.whenReady().then(async () => {
       document.querySelector('#productScopeSelect').value = '11';
       document.querySelector('#productScopeSelect').dispatchEvent(new Event('change', { bubbles: true }));
       await wait();
+      click('[data-platform-task-select="W-11"]');
       click('[data-work-inspector-edit="W-11"]');
       await wait();
 

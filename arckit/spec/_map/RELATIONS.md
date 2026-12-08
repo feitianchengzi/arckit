@@ -48,4 +48,4 @@ Release 本地交付工作台：产品源为 arckit/spec/agentic-software-develo
 
 - Work 待办详情 → Chat 绑定会话 → 右栏会话列表/同源待办详情切换；原生 read/update 与 Work 同步共享业务事实。参见 `../agentic-software-development/arcorbit-planned-workspaces.md`。
 
-`agentic-software-development/arcorbit-scheduled-tasks.md` 定义独立的定时计划、触发及本机恢复。派发使用 Work 的待办生命周期，执行复用 Chat 与明确授权的 Auto。
+`agentic-software-development/arcorbit-scheduled-tasks.md` 定义定时计划、触发、本机恢复和产品工作台默认页。工作台导航与观察范围见 `agentic-software-development/arcorbit-product-management.md`。派发使用 Work 的待办生命周期，执行复用 Chat 与明确授权的 Auto。

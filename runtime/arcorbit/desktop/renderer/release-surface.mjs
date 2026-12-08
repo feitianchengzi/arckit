@@ -13,17 +13,17 @@ const vendor=()=>vendorPromise ||= import('./vendor/release-vendor.js').then(val
  window.addEventListener('arcorbit:appearance', () => value.monaco.editor.setTheme(editorTheme()));
  return value;
 });
-export function createReleaseSurface({api,normalizeChatSnapshot,formatTime,performAction,navigateSetup=()=>{},navigateChat=()=>{}}){
+export function createReleaseSurface({api,normalizeChatSnapshot,formatTime,performAction,navigateSetup=()=>{},navigateChat=()=>{},openDetails}){
  const root=document.getElementById('releaseView');
  root.innerHTML = `
   <div class="release-shell">
    <header class="release-toolbar">
     <h1>发布</h1>
-    <div class="release-actions">${button('activities','本机活动')}${button('refresh','刷新')}${button('terminal','终端')}</div>
+    <div class="release-actions">${openDetails ? button('details','概览／Agent','id="releaseDetailsButton"') : ''}${button('activities','本机活动')}${button('refresh','刷新')}${button('terminal','终端')}</div>
    </header>
    <div id="releaseError" class="release-error hidden" role="alert"></div>
    <div class="release-body">
-    <nav class="release-navigation" aria-labelledby="releaseProjectsTitle">
+    <nav class="release-navigation" ${openDetails ? 'hidden' : ''} aria-labelledby="releaseProjectsTitle">
      <h2 id="releaseProjectsTitle">项目</h2>
      <div id="releaseProjects" class="release-project-list"></div>
     </nav>
@@ -40,7 +40,7 @@ export function createReleaseSurface({api,normalizeChatSnapshot,formatTime,perfo
       <div id="releaseTerminalPanes" class="release-terminal-panes"></div>
      </section>
     </div>
-    <aside class="release-inspector" aria-label="发布辅助面板">
+    <aside class="release-inspector" ${openDetails ? 'data-product-detail="release" hidden' : ''} aria-label="发布辅助面板">
      <nav class="release-inspector-nav" aria-label="辅助面板视图">
       ${button('overview','概览','aria-pressed="true" aria-controls="releaseOverview"')}
       ${button('agent','Agent','aria-pressed="false" aria-controls="releaseAgent" disabled')}
@@ -70,6 +70,7 @@ export function createReleaseSurface({api,normalizeChatSnapshot,formatTime,perfo
  const commitDrafts = new Map();
  const overviewButton = root.querySelector('[data-release="overview"]');
  const agentButton = root.querySelector('[data-release="agent"]');
+ const inspector = root.querySelector('.release-inspector');
  let selected = '', tab = 'publish', scopeId = 'all', scopeIds = [];
  let visible = false, contextKey = '', selectionEpoch = 0, editorRequest = 0, loadingDiff = 0;
  let all = {projects:[],records:[]}, detail = null, detailError = '', snapshotLoaded = false, activitiesOpen = false;
@@ -252,6 +253,7 @@ export function createReleaseSurface({api,normalizeChatSnapshot,formatTime,perfo
  }
 
  function showAgent(open) {
+  if (open) openDetails?.();
   el('releaseAgent').classList.toggle('hidden',!open);
   renderInspector();
  }
@@ -400,6 +402,7 @@ export function createReleaseSurface({api,normalizeChatSnapshot,formatTime,perfo
   if(!result.cancelled){await refresh();if(selected===project&&result.session_id)await openPublicationAgent(result);}
  }
  async function handle(b){const name=b.dataset.release;
+  if(name==='details'){openDetails?.();return;}
   if(name==='publication-chat')return navigateChat(detail.project);
   if(name==='publication-start')return startPublication(b.dataset.method);
   if(name==='publication-detail'){
@@ -448,7 +451,9 @@ export function createReleaseSurface({api,normalizeChatSnapshot,formatTime,perfo
   if(name==='save-file'){saveEditor();const file={...drafts.get(currentFile.key)};const result=await command('files.save',file,file.project);const latest=drafts.get(file.key);if(latest?.text===file.text)drafts.delete(file.key);else if(latest)drafts.set(file.key,{...latest,revision:result.revision});if(currentFile?.key===file.key){currentFile={...currentFile,revision:result.revision};error('已保存','success');}return;}
   if(name==='reload-file'){if(!await confirmDialog('重新读取文件','放弃此编辑器内尚未保存的草稿并重新读取？'))return;const path=currentFile.path;drafts.delete(currentFile.key);editor?.getModel()?.dispose();editor?.dispose();editor=null;currentFile=null;return openFile(path);}
  }
- root.addEventListener('click',e=>{const b=e.target.closest('[data-release]');if(b)run(()=>handle(b));});
+ const handleClick=e=>{const b=e.target.closest('[data-release]');if(b)run(()=>handle(b));};
+ root.addEventListener('click',e=>{if(!inspector.contains(e.target))handleClick(e);});
+ inspector.addEventListener('click',handleClick);
  api.onReleaseEvent?.(event=>{if(event.type==='output'){const t=terminals.get(event.id);if(t?.pending){t.pending.push(event);return;}if(t&&event.sequence>t.sequence){t.term.write(event.data);t.sequence=event.sequence;}return;}if(event.record){const t=terminals.get(event.id);if(t)t.record=event.record;}if(event.type==='chat'){const key=[event.project_id,event.workspace,event.publication_id||''].join(':');const session=chats.get(key);if(session)session.refresh().then(()=>{if(chat===session)renderChat();}).catch(e=>error(e.message));}else if(visible){clearTimeout(refreshTimer);refreshTimer=setTimeout(()=>refresh().catch(e=>error(e.message)),200);}});
  const observer=new ResizeObserver(()=>fitTerminals());observer.observe(el('releaseTerminalPanes'));
  el('releaseResize').onpointerdown=e=>{const start=e.clientY,height=el('releaseTerminal').getBoundingClientRect().height;const move=e=>{root.style.setProperty('--release-terminal-height',Math.max(140,Math.min(600,height+start-e.clientY))+'px');fitTerminals();};const up=()=>{window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',up);};window.addEventListener('pointermove',move);window.addEventListener('pointerup',up);};

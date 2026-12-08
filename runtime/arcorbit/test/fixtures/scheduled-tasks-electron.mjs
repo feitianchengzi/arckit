@@ -176,8 +176,13 @@ try {
   await win.loadFile(fileURLToPath(new URL('../../desktop/renderer/index.html', import.meta.url)));
   await wait('Boolean(globalThis.arcorbitChatFiles)');
   await wait('document.documentElement.dataset.theme === "light"');
-  assert.equal(await run('document.querySelector("[data-page=chat]").nextElementSibling.dataset.page'), 'scheduled');
-  await click('[data-page=scheduled]');
+  assert.deepEqual(await run('Array.from(document.querySelectorAll("#legacyPagesMenu [data-page]"), item => item.dataset.page)'), ['product','chat','organization','engineering']);
+  assert.deepEqual(await run('Array.from(document.querySelectorAll("#productWorkspaceStages [data-page]"), item => item.dataset.page)'), ['scheduled','idea','work','command','release','operations','feedback']);
+  await click('[data-page=product]');
+  await wait('document.querySelector("#scheduledTasksView").classList.contains("is-active")');
+  assert.match(await run('document.querySelector("#productWorkspaceProjects summary").textContent'), /飞天橙子/);
+  await click('[data-workspace-product="11"]');
+  await wait(`document.querySelector('[data-workspace-product="11"]').getAttribute("aria-current") === "true"`);
   await wait('!document.querySelector("[data-new]").disabled');
   await click('[data-new]');
   await run(`(() => {
@@ -191,6 +196,10 @@ try {
   await wait('document.querySelector(".scheduled-plan")?.textContent.includes("已启用")');
   const saved = (await service.snapshot(account)).plans[0];
   assert.equal(saved.definition.workspace_id, project.workspace_id);
+  await click('[data-workspace-product="12"]');
+  await wait('document.getElementById("productScopeSelect").value === "12" && !document.querySelector(".scheduled-plan")');
+  await click('[data-workspace-product="11"]');
+  await wait('document.querySelector(".scheduled-plan")?.textContent.includes("反馈摘要")');
   await click('[data-action=enable]');
   await wait('document.querySelector(".scheduled-plan")?.textContent.includes("已暂停")');
   await click('[data-action=enable]');
@@ -209,6 +218,7 @@ try {
   })()`);
   await wait('document.querySelector("[data-plan-detail] details")?.textContent.includes("先读取，再汇总")');
   await click('[data-page=chat]');
+  await changeScope('all');
   await wait('Boolean(document.querySelector("[data-chat-project-group=local-12]"))');
   now += 3600_000;
   await dispatcher.reconcile(account);

@@ -36,8 +36,13 @@ try{
  console.log('loading renderer');await window.loadFile(join(runtimeRoot,'desktop/renderer/index.html'));
  console.log('renderer loaded');const js=code=>window.webContents.executeJavaScript(code);await js(`window.addEventListener('error',e=>console.error('UNCAUGHT '+e.message));window.addEventListener('unhandledrejection',e=>console.error('REJECTION '+e.reason));`);
  const wait=async(code,label)=>{for(let n=0;n<200;n++){if(await js(`Boolean(${code})`))return;await new Promise(r=>setTimeout(r,50));}throw new Error('Timeout: '+label+'; '+await js(`document.querySelector('#releaseError')?.textContent`));};
- await wait(`!!document.querySelector('[data-page="release"]')`,'shell');await new Promise(r=>setTimeout(r,250));await js(`document.querySelector('[data-page="release"]').click()`);await wait(`!!document.querySelector('[data-release="project"][data-project="11"]')`,'overview');console.log('check reached');checks.push('actual Release overview');await mkdir(evidence,{recursive:true});await window.capturePage().then(image=>writeFile(join(evidence,'release-overview.png'),image.toPNG()));
- await js(`document.querySelector('[data-release="project"][data-project="11"]').click()`);await wait(`!!document.querySelector('[data-release="tab:tasks"]')`,'project publish');await wait(`!!document.querySelector('[data-method="fixture-command"]')`,'shared command method');
+ await wait(`Boolean(document.querySelector('[data-workspace-product="11"]'))`,'product catalog');
+ await js(`document.querySelector('[data-page="release"]').click()`);
+ const selectProject=id=>js(`document.querySelector('#productWorkspaceProjects [data-workspace-product="${id}"]').click()`);
+ await selectProject('11');
+ await wait(`Boolean(document.querySelector('[data-release="tab:tasks"]'))`,'project publish');
+ await wait(`Boolean(document.querySelector('[data-method="fixture-command"]'))`,'shared command method');
+ await mkdir(evidence,{recursive:true});
  await js(`document.querySelector('[data-method="fixture-command"]').click();document.querySelector('dialog[open] button[value="prepare"]').click()`);
  await wait(`document.querySelector('#releaseMain').textContent.includes('已完成')`,'project publication command result');
  await js(`document.querySelector('[data-method="fixture-agent"]').click();document.querySelector('dialog[open] button[value="prepare"]').click()`);
@@ -53,25 +58,31 @@ try{
  await new Promise(r=>setTimeout(r,150));
  await window.capturePage().then(image=>writeFile(join(evidence,'release-three-pane.png'),image.toPNG()));
 
- const selectProject=id=>js(`document.querySelector('#releaseProjects [data-project="${id}"]').click()`);
  await selectProject('12');
  await wait(`document.querySelector('#releaseProjectTitle').textContent === 'Workshop Todo' && document.querySelector('#releasePublicationFilter')`,'second project detail');
  assert(await js(`
-  document.querySelector('#releaseProjects [data-project="12"]').getAttribute('aria-current') === 'true' &&
+  document.querySelector('#productWorkspaceProjects [data-workspace-product="12"]').getAttribute('aria-current') === 'true' &&
   document.querySelector('#releaseOverview').textContent.includes('暂无发布记录') &&
   !document.querySelector('#releaseMain').textContent.includes('验收包')`));
  await selectProject('11');
  await wait(`document.querySelector('#releaseOverview').textContent.includes('验收包')`,'first project overview restored');
- await js(`document.querySelector('#releaseProjects [data-project="11"]').focus();document.querySelector('[data-release="refresh"]').click()`);
- await wait(`document.activeElement?.dataset.project === '11'`,'focused project survives refresh');
- checks.push('three-pane project switching and shared recent-release details');
+ await js(`document.querySelector('#productWorkspaceProjects [data-workspace-product="11"]').focus();document.querySelector('[data-release="refresh"]').click()`);
+ await wait(`document.activeElement?.dataset.workspaceProduct === '11'`,'focused project survives refresh');
+ checks.push('shared product selection and recent-release details');
 
  await js(`document.querySelector('[data-release="tab:tasks"]').click()`);await wait(`!!document.querySelector('[data-release="script"]')`,'project scripts');await js(`document.querySelector('[data-release="script"]').click()`);await wait(`document.querySelector('#releaseTerminalPanes .xterm')`,'real task terminal');
  await wait(`document.querySelector('#releaseMain').textContent.includes('已完成')`,'build result');console.log('check reached');checks.push('real shell task exits successfully');
  await js(`document.querySelector('[data-release="tab:git"]').click()`);await wait(`document.querySelector('[data-release="diff"]')`,'git');await js(`document.querySelector('[data-release="diff"]').click()`);await wait(`document.querySelector('.monaco-diff-editor')`,'Monaco diff');await new Promise(r=>setTimeout(r,1000));console.log('check reached');checks.push('offline ESM Monaco diff worker');await window.capturePage().then(image=>writeFile(join(evidence,'release-git.png'),image.toPNG()));
- await js(`document.querySelector('[data-release="stage-file"]').click()`);await wait(`!document.querySelector('[data-release="stage-file"]')`,'stage');await js(`var t=document.querySelector('#releaseCommitMessage');t.value='Release UI verified';t.dispatchEvent(new Event('input'));document.querySelector('[data-release="commit"]').click()`);await wait(`document.querySelector('#releaseMain').textContent.includes('Release UI verified')`,'commit');assert.equal((await simpleGit(projects[0].local_project_path).log()).latest.message,'Release UI verified');console.log('check reached');checks.push('real stage and commit');
+ await js(`document.querySelector('[data-release="stage-file"]').click()`);await wait(`!document.querySelector('[data-release="stage-file"]')`,'stage');await js(`var t=document.querySelector('#releaseCommitMessage');t.value='Release UI verified';t.dispatchEvent(new Event('input'));document.querySelector('[data-release="commit"]').click()`);const releaseRepo=simpleGit(projects[0].local_project_path);
+ let message;
+ for(let attempt=0;attempt<100;attempt++){
+   message=(await releaseRepo.log()).latest.message;
+   if(message==='Release UI verified')break;
+   await new Promise(resolve=>setTimeout(resolve,50));
+ }
+ assert.equal(message,'Release UI verified');console.log('check reached');checks.push('real stage and commit');
  await js(`document.querySelector('[data-release="tab:files"]').click()`);await wait(`document.querySelector('[data-release="file"][data-path="example.js"]')`,'file tree');await js(`document.querySelector('[data-release="file"][data-path="example.js"]').click()`);await wait(`document.querySelector('[data-release="save-file"]')`,'editor');await js(`(async()=>{const {monaco}=await import(${JSON.stringify(pathToFileURL(join(runtimeRoot,'desktop/renderer/vendor/release-vendor.js')).href)});monaco.editor.getModels().find(m=>m.getValue().includes('const answer')).setValue(${JSON.stringify('const answer = 43;\n')});document.querySelector('[data-release="save-file"]').click();})()`);await wait(`document.querySelector('#releaseError').textContent==='已保存'`,'save');assert.equal(await readFile(join(projects[0].local_project_path,'example.js'),'utf8'),'const answer = 43;\n');console.log('check reached');checks.push('real Monaco edit and atomic save');
- await js(`document.querySelector('.release-inspector-nav [data-release="agent"]').click()`);await wait(`!document.querySelector('#releaseChatInput').disabled`,'composer');await js(`var t=document.querySelector('#releaseChatInput');t.value='读取当前 Git';t.dispatchEvent(new Event('input'));document.querySelector('#releaseChatSend').click()`);await wait(`document.querySelector('#releaseTranscript').textContent.includes('真实 Git 已读取')`,'scene tool');console.log('check reached');checks.push('shared Chat components with real scene tool');
+ await js(`document.querySelector('#releaseDetailsButton').click();document.querySelector('.release-inspector-nav [data-release="agent"]').click()`);await wait(`!document.querySelector('#releaseChatInput').disabled`,'composer');await js(`var t=document.querySelector('#releaseChatInput');t.value='读取当前 Git';t.dispatchEvent(new Event('input'));document.querySelector('#releaseChatSend').click()`);await wait(`document.querySelector('#releaseTranscript').textContent.includes('真实 Git 已读取')`,'scene tool');console.log('check reached');checks.push('shared Chat components with real scene tool');
  const terminal=await c.command('terminal.start',{project_id:'11'});assert.equal(terminal.status,'running',terminal.log);await c.command('execution.control',{project_id:'11',id:terminal.id,action:'write',data:"printf 'REAL_PTY_123\\n'\r"});await c.command('execution.control',{project_id:'11',id:terminal.id,action:'resize',cols:90,rows:20});let output;for(let n=0;n<100;n++){output=await c.command('execution.read',{project_id:'11',id:terminal.id});if(output.log.includes('REAL_PTY_123\r\n'))break;await new Promise(r=>setTimeout(r,100));}assert(output.log.includes('REAL_PTY_123'));console.log('check reached');checks.push('Electron utilityProcess PTY input and resize');await c.command('execution.control',{project_id:'11',id:terminal.id,action:'stop'});
  const a=await c.command('task.start',{project_id:'11',command:'sleep 2; echo PROJECT_A'});const b=await c.command('task.start',{project_id:'12',command:'echo PROJECT_B'});await assert.rejects(c.command('execution.read',{project_id:'12',id:a.id}),/不属于/);await new Promise(r=>setTimeout(r,2800));assert((await c.command('execution.read',{project_id:'11',id:a.id})).log.includes('PROJECT_A'));assert((await c.command('execution.read',{project_id:'12',id:b.id})).log.includes('PROJECT_B'));console.log('check reached');checks.push('parallel project ownership');
  await window.capturePage().then(image=>writeFile(join(evidence,'release-workspace.png'),image.toPNG()));
@@ -82,21 +93,22 @@ try{
   await new Promise(r=>setTimeout(r,120));
   geometry.push(await js(`(() => {
    const rect = selector => document.querySelector(selector).getBoundingClientRect();
-   const nav = rect('.release-navigation'), detail = rect('.release-workspace'), aside = rect('.release-inspector');
+   const detail = rect('.release-workspace'), drawer = rect('#productWorkspaceDetail');
+   const stages = rect('#productWorkspaceStages');
    const terminal = rect('.release-terminal');
    const release = document.querySelector('.release-body');
    return {width:innerWidth,scroll:document.body.scrollWidth,
     releaseWidth:release.clientWidth,releaseScroll:release.scrollWidth,
-    columns:nav.right <= detail.left+1 && detail.right <= aside.left+1 && aside.width > 0,
-    stacked:nav.bottom <= detail.top+1 && detail.bottom <= aside.top+1 && aside.height > 0,
+    drawerCoversStages: drawer.right >= stages.right - 1 && drawer.left < detail.right,
+    singleProjectPicker: document.querySelector('.release-navigation').hidden,
     terminalWithinDetail:terminal.top >= detail.top && terminal.bottom <= detail.bottom+1};
   })()`));
  }
  assert(geometry.slice(0,3).every(g=>g.width===g.scroll),JSON.stringify(geometry));
- assert(geometry.slice(0,3).every(g=>g.columns),JSON.stringify(geometry));
+ assert(geometry.every(g=>g.drawerCoversStages && g.singleProjectPicker),JSON.stringify(geometry));
  const narrow=geometry.at(-1);
- assert(narrow.stacked && narrow.terminalWithinDetail && narrow.releaseWidth===narrow.releaseScroll,JSON.stringify(geometry));
- console.log('check reached');checks.push('three desktop viewports and one stacked narrow viewport');assert.equal(errors.length,0,errors.join('\n'));const report={ok:true,checks,geometry,errors,runtime_root:runtimeRoot,bundled_lazygit:flag('--lazygit')};await writeFile(join(evidence,'release-electron.json'),JSON.stringify(report,null,2));console.log(JSON.stringify(report));
-}catch(e){console.error(e.stack,errors);if(window)await window.capturePage().then(image=>writeFile(join(evidence,'release-failure.png'),image.toPNG()));failed=true;}finally{clearTimeout(deadline);await c?.close();window?.destroy();await rm(base,{recursive:true,force:true});app.exit(failed?1:0);}
+ assert(narrow.terminalWithinDetail && narrow.releaseWidth===narrow.releaseScroll,JSON.stringify(geometry));
+ console.log('check reached');checks.push('shared product catalog and right detail at four viewport sizes');assert.equal(errors.length,0,errors.join('\n'));const report={ok:true,checks,geometry,errors,runtime_root:runtimeRoot,bundled_lazygit:flag('--lazygit')};await writeFile(join(evidence,'release-electron.json'),JSON.stringify(report,null,2));console.log(JSON.stringify(report));
+}catch(e){console.error(e.stack,errors);if(window)await window.capturePage().then(image=>writeFile(join(evidence,'release-failure.png'),image.toPNG()));failed=true;}finally{clearTimeout(deadline);await c?.close();window?.destroy();await rm(base,{recursive:true,force:true,maxRetries:5,retryDelay:80});app.exit(failed?1:0);}
 
 }).catch(e=>{console.error(e);app.exit(1);});

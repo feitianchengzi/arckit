@@ -11,18 +11,9 @@ Chat 是由 Codex app-server 驱动、与待办共享身份的项目协作工作
 
 左侧主导航保留既有职责组并增加 Product 入口，并在英文界面中保持统一英文入口名：
 
-1. `PERSONAL`：Today、Chat。
-2. `PRODUCT`：Product。
-3. `PRODUCT LIFECYCLE`：Idea、Work、Automation、Release、Operations、Feedback。
-4. `ORGANIZATION`：Organization、Engineering。
+主导航包含「产品」、Chat、Organization 与 Engineering。「产品」工作台承载定时任务与 Idea、Work、Automation、Release、Operations、Feedback 六个生命周期阶段；页面顺序和产品范围按 [Product 管理](arcorbit-product-management.md#product-页面) 的工作台规则统一。
 
-中文语义分别为“个人”“产品全生命周期”“组织能力”。`发布` 在英文界面中显示为 `Release`，`运营` 显示为 `Operations`；同一界面不混用中英文入口名。
-
-Today 仍是跨产品的今日推进摘要。Chat 位于 Today 下方，提供同一待办内的人工讨论与显式 Auto 接力；普通讨论不要求创建 Case。
-
-Idea 位于 Work 上方，作为产品全生命周期的起点。Work、Automation 和 Feedback 保留既有真实能力；Release 和 Operations 位于 Automation 与 Feedback 之间，表达研发完成后的发布与外部运营阶段。
-
-Organization 保留组织治理职责。Engineering 位于其下方，是本机 ArcOrbit 内置 Skills 的安装后管理入口；组织级 Domain Profile 不属于当前能力。
+Chat 提供同一待办内的人工讨论与显式 Auto 接力，普通讨论可以在无 Case 的对话中进行。Organization 管理组织治理，Engineering 管理本机 ArcOrbit 内置 Skills。
 
 ## 统一工作空间边界
 

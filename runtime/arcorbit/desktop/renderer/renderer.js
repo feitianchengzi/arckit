@@ -22,6 +22,7 @@ import { applyWorkSyncHealth } from './work-sync-health.mjs';
 import { openMemberAddSheet } from "./project-member-add.mjs";
 import { createEngineeringSurface } from './engineering-surface.mjs';
 import { createScheduledTasksPage } from './scheduled-tasks.mjs';
+import { createProductWorkspace, isProductWorkspacePage, productStage } from './product-workspace.mjs';
 import { createReleaseSurface } from "./release-surface.mjs";
 import { createProductSurface } from "./product-surface.mjs";
 import { createConversationComposer } from "./conversation-composer.mjs";
@@ -65,7 +66,6 @@ import { initializeWindowControls } from "./window-controls.mjs";
 import { activityOwnerMatchesRun, applyRunActivityPatch, createSingleFlightActivitySync } from "./run-activity-sync.mjs";
 import {
   createWorkInspectorWidthPersistence,
-  effectiveWorkInspectorWidth,
   normalizeWorkInspectorWidth,
   workInspectorKeyboardWidth,
   workInspectorPointerWidth,
@@ -167,7 +167,7 @@ const state = {
   codexAuthMethod: "",
   codexAuthFlow: "",
   codexInstallMethod: "",
-  page: "command",
+  page: "scheduled",
   selectedProjectId: "all",
   selectedState: "pending",
   acceptanceFeedbackOnly: false,
@@ -339,6 +339,8 @@ function changeGlobalScope(projectId, worksetId = '', options = {}) {
   return request;
 }
 async function performGlobalScopeChange(projectId, worksetId = '', {skipProduct = false} = {}) {
+  productWorkspace.closeDetails(false);
+  scheduledReferencedProject = null;
   const epoch = ++globalScopeEpoch;
   const previousObjects=rememberScopeViews();
   chatScopeController.capture();
@@ -357,7 +359,7 @@ async function performGlobalScopeChange(projectId, worksetId = '', {skipProduct 
   await refreshSnapshot({quiet:true,afterMutation:true});
   if (epoch !== globalScopeEpoch) return;
   await chatScopeController.reconcile();
-  if (!skipProduct && ['product','product-detail','idea','idea-add'].includes(state.page)) await productSurface.scopeChanged();
+  if (!skipProduct && ['product-directory','product-detail','idea','idea-add'].includes(state.page)) await productSurface.scopeChanged();
   const remembered=rememberedScopeViews();
   const work=previousObjects.work&&includesProject(globalScope(),previousObjects.work.project_id)?String(previousObjects.work.id):remembered.work||'';
   setPlatformTaskSelectionIntent(work);
@@ -389,12 +391,27 @@ const productSurface = createProductSurface({
   navigate: async (page, projectId, feedbackId) => {
     if (projectId && state.selectedProjectId !== String(projectId)) await changeGlobalScope(String(projectId), '', {skipProduct:true});
     if (feedbackId) state.selectedFeedbackId = String(feedbackId);
-    showPage(page);
+    showPage(page === 'product' ? 'product-directory' : page);
     if (["feedback", "organization", "command"].includes(page)) await refreshSnapshot();
+    if (page === 'feedback' && feedbackId && state.selectedFeedbackId === String(feedbackId)) openProductFeedbackDetail(feedbackId);
   }
+});
+let scheduledReferencedProject = null;
+const productWorkspace = createProductWorkspace({
+  root: document.getElementById('productWorkspace'),
+  getProjects: advanceProjectsInActiveWorkset,
+  getOrganizations: () => [...(state.platform.organization_scopes || []), ...(state.platform.organizations || [])],
+  selectProject: id => runAction(async () => {
+    if (scheduledReferencedProject?.id === id) return;
+    scheduledReferencedProject = null;
+    if (state.selectedProjectId !== id) await changeGlobalScope(id);
+    else render();
+  }),
+  openDirectory: () => showPage('product-directory')
 });
 const releaseSurface = createReleaseSurface({
   api, normalizeChatSnapshot, formatTime, performAction: runAction,
+  openDetails: () => productWorkspace.openDetails('release', '发布详情', () => document.getElementById('releaseDetailsButton')),
   navigateSetup: () => showPage("command"),
   navigateChat: async project => {
     if (!project?.local_project_id) throw new Error("请先关联本地工作区。");
@@ -405,12 +422,18 @@ const releaseSurface = createReleaseSurface({
 const engineeringSurface = createEngineeringSurface({root: document.getElementById('engineeringView'), api, navigate: showPage, chatButton: document.getElementById('chatSkillsButton')});
 const scheduledTasksPage = createScheduledTasksPage({
   root: document.getElementById('scheduledTasksView'),
-  command: (action, input) => api.scheduledTasks(action, input),
+  command: (action, input) => api.scheduledTasks
+    ? api.scheduledTasks(action, input)
+    : Promise.resolve({ projects: [], plans: [], runs: [] }),
+  getProjectIds: () => scheduledReferencedProject ? [scheduledReferencedProject.id] : globalScope().projectIds,
   async openChat(target) {
-    if (!includesProject(globalScope(), target.project_id)) await changeGlobalScope(target.project_id);
-    const snapshot = await chatStateCoordinator.selectSession(target.session_id);
-    if (snapshot.selected_session_id !== target.session_id) throw new Error('无法打开原待办 Chat。');
-    globalThis.arcorbitChatFiles?.showChat();
+    const inside = includesProject(globalScope(), target.project_id);
+    const page = state.page;
+    if (inside) await chatStateCoordinator.selectSession(target.session_id);
+    else await chatScopeController.selectDirectSession(target.session_id, () => state.page === page);
+    if (state.page !== page) return;
+    if (chatState().owner.session_id !== target.session_id) throw new Error('无法打开原待办 Chat。');
+    globalThis.arcorbitChatFiles?.showChat({ followOwner: !inside });
     setChatTaskPanel('detail');
     showPage('chat');
   }
@@ -427,9 +450,30 @@ function updateScheduledSource(session) {
     if (scheduledSourceSession === sessionId) scheduledSourceButton.hidden = !source;
   }).catch(() => {});
 }
-function showScheduledPlan(planId) {
+let scheduledNavigationEpoch = 0;
+async function showScheduledPlan(planId) {
+  const epoch = ++scheduledNavigationEpoch;
+  const snapshot = await api.scheduledTasks('snapshot');
+  if (epoch !== scheduledNavigationEpoch) return;
+  const plan = snapshot.plans.find(item => item.id === planId);
+  if (!plan) throw new Error('该计划不可访问。');
+  const projectId = String(plan.definition.project_id);
+  const workset = (state.platform.worksets || []).find(item => item.project_ids.map(String).includes(projectId));
+  const inActiveWorkset = (state.platform.active_workset?.project_ids || []).map(String).includes(projectId);
+  if (!inActiveWorkset && !workset) {
+    const project = snapshot.projects.find(item => String(item.id) === projectId);
+    if (!project) throw new Error('该计划所属产品不可访问。');
+    const catalogProject = state.platform.projects.find(item => String(item.id) === projectId);
+    scheduledReferencedProject = { ...catalogProject, ...project, id: projectId };
+  } else {
+    scheduledReferencedProject = null;
+    if (!inActiveWorkset || state.selectedProjectId !== projectId) {
+      await changeGlobalScope(projectId, inActiveWorkset ? '' : workset.id);
+    }
+  }
+  if (epoch !== scheduledNavigationEpoch) return;
   showPage('scheduled');
-  return scheduledTasksPage.open(planId);
+  return scheduledTasksPage.open(planId, snapshot);
 }
 scheduledSourceButton.onclick = () => runAction(async () => {
   if (!els.chatSessionMenu.hidden) setChatSessionMenuOpen(false, { restoreFocus:true });
@@ -690,7 +734,7 @@ async function boot() {
     // 否则给出通知提醒（unread badge 由 snapshot 刷新更新）。
     if (event?.type === "feedback.message.created" && event?.feedback_id != null) {
       const eventFeedbackId = String(event.feedback_id);
-      const viewingThisFeedback = state.page === "feedback" && String(state.selectedFeedbackId) === eventFeedbackId;
+      const viewingThisFeedback = productWorkspace.isDetailOpen('feedback') && String(state.selectedFeedbackId) === eventFeedbackId;
       if (viewingThisFeedback) {
         refreshFeedbackWorkspace({ quiet: true }).then(() => scrollFeedbackConversationToBottom()).catch((error) => console.error("feedback realtime refresh failed:", error));
         return;
@@ -1119,7 +1163,7 @@ function wireEvents() {
     scheduleWorkFilterRefresh();
   });
   els.workStateSelect.addEventListener("change", () => openWorkState(els.workStateSelect.value));
-  els.platformWorkTable.addEventListener("click", (event) => {
+  const selectWorkRow = (event) => {
     const row = event.target.closest("[data-platform-task-select]");
     if (row && els.platformWorkTable.contains(row)) {
       setPlatformTaskSelectionIntent(row.dataset.platformTaskSelect);
@@ -1128,7 +1172,7 @@ function wireEvents() {
         item.classList.toggle("selected", selected);
         item.setAttribute("aria-selected", String(selected));
       });
-      renderPlatformWorkInspector(findPlatformTask(state.selectedPlatformTaskId));
+      openProductWorkDetail(state.selectedPlatformTaskId);
       return;
     }
     const pageButton = event.target.closest("[data-work-query-offset]");
@@ -1136,6 +1180,21 @@ function wireEvents() {
     state.workQueryOffset = Math.max(0, Number(pageButton.dataset.workQueryOffset) || 0);
     setPlatformTaskSelectionIntent("");
     refreshWorkQuery().catch((error) => showToast(error.message));
+  };
+  els.platformWorkTable.addEventListener("click", selectWorkRow);
+  els.ordinaryFeedbackTable.addEventListener("click", event => {
+    const row = event.target.closest("[data-feedback-select]");
+    if (row) openProductFeedbackDetail(row.dataset.feedbackSelect);
+  });
+  document.getElementById("automationDetailButton").onclick = () =>
+    productWorkspace.openDetails('command', '运行与项目详情', () => document.getElementById("automationDetailButton"));
+  els.currentRunPanel.addEventListener("click", event => {
+    const execution = event.target.closest("[data-automation-execution]");
+    if (!execution) return;
+    runAction(async () => {
+      state.snapshot = await api.selectAutomationExecution(execution.dataset.automationExecution);
+      renderCommandCenter();
+    });
   });
   [els.workCreatorFilter, els.workExecutorFilter, els.workTagFilter, els.workPriorityFilter, els.workStartDateFilter, els.workEndDateFilter].forEach((element) => element.addEventListener("change", () => {
     readWorkFiltersFromControls();
@@ -1290,8 +1349,10 @@ function applyWorkInspectorWidth(requestedWidth = state.workInspectorWidthPx) {
   const separator = els.workInspectorSeparator;
   if (!layout || !separator) return;
   const savedWidth = normalizeWorkInspectorWidth(requestedWidth);
-  const effectiveWidth = effectiveWorkInspectorWidth(savedWidth, layout.clientWidth);
+  const root = document.getElementById('productWorkspace');
+  const effectiveWidth = Math.min(savedWidth, root.clientWidth || savedWidth);
   layout.style.setProperty("--work-inspector-width", `${effectiveWidth}px`);
+  root.style.setProperty("--product-work-detail-width", `${effectiveWidth}px`);
   layout.classList.toggle("is-inspector-narrow", effectiveWidth < 400);
   separator.setAttribute("aria-valuenow", String(savedWidth));
   separator.setAttribute("aria-valuetext", effectiveWidth === savedWidth
@@ -2401,13 +2462,20 @@ function renderPageVisibility() {
     void api.setWorkspaceSurface?.(workspaceSurface);
   }
   engineeringSurface.show(state.page === 'engineering', state.page === 'chat');
-  scheduledTasksPage.show(state.page === 'scheduled');
+  const schedulingScope = scheduledReferencedProject?.id || globalScope().key;
+  scheduledTasksPage.show(state.page === 'scheduled', schedulingScope);
   if(state.page==='operations')renderOperationsScope();
   releaseSurface.show({active:state.page === "release", projectId:state.selectedProjectId, workset:state.platform.active_workset});
   document.querySelectorAll("[data-page-view]").forEach((view) => view.classList.toggle("is-active", view.dataset.pageView === state.page));
   if(state.page==='chat')chatConversationSurface.setSuspended(Boolean(globalThis.arcorbitChatFiles?.fileActive()));
-  const navigationPage = autoChatTarget && state.page==="chat" ? "command" : state.page === "product-detail" ? "product" : state.page === "idea-add" ? "idea" : state.page === "tasks" ? "work" : state.page;
-  document.querySelectorAll("[data-page]").forEach((button) => button.classList.toggle("is-active", button.dataset.page === navigationPage));
+  const workspaceActive = isProductWorkspacePage(state.page);
+  productWorkspace.render(state.page, scheduledReferencedProject?.id || state.selectedProjectId, scheduledReferencedProject, globalScope().key);
+  document.querySelectorAll("#legacyPagesMenu [data-page]").forEach((button) => {
+    button.classList.toggle("is-active", button.dataset.page === (workspaceActive ? "product" : state.page));
+  });
+  document.querySelectorAll("#productWorkspaceStages [data-page]").forEach((button) => {
+    button.classList.toggle("is-active", button.dataset.page === productStage(state.page));
+  });
 }
 
 function renderNavigation() {
@@ -2453,14 +2521,14 @@ function renderGlobalStatus() {
 }
 
 function renderCommandBar() {
-  const project = currentProject();
+  const project = scheduledReferencedProject || currentProject();
   const organizationScope = currentOrganizationScope();
   const organizationCapabilityPage = ["organization", "engineering"].includes(state.page);
-  els.scopeTitle.textContent = state.page === 'scheduled' ? '所有项目' : state.page === 'engineering' ? '本机全局配置' : organizationCapabilityPage
+  els.scopeTitle.textContent = state.page === 'engineering' ? '本机全局配置' : organizationCapabilityPage
     ? organizationScope?.name || "个人项目"
     : project?.name || state.platform.active_workset?.name || "项目集全部";
   els.pageTitle.textContent = {
-    chat: "Chat", scheduled: "定时任务", product: "Product", "product-detail": "产品详情", "idea-add": "添加 Idea", idea: "Idea", organization: "Organization", engineering: "Engineering",
+    chat: "Chat", scheduled: "定时任务", "product-directory": "产品目录", "product-detail": "产品详情", "idea-add": "添加 Idea", idea: "Idea", organization: "Organization", engineering: "Engineering",
     work: "Work", feedback: "Feedback", command: "Automation", release: "Release", operations: "Operations",
     tasks: STATE_LABELS[state.selectedState]
   }[state.page] || "ArcOrbit";
@@ -2494,7 +2562,7 @@ function renderWorkset() {
   ].join("");
   els.productScopeSelect.value = projects.some((project) => String(project.id) === state.selectedProjectId) ? state.selectedProjectId : "all";
   els.productScopeSelect.disabled = projects.length === 0;
-  document.getElementById('globalScopeSummary').textContent=currentProject()?.name || state.platform.active_workset?.name || '产品范围';
+  document.getElementById('globalScopeSummary').textContent=scheduledReferencedProject?.name || currentProject()?.name || state.platform.active_workset?.name || '产品范围';
 }
 
 function renderOperationsScope() {
@@ -2560,6 +2628,7 @@ function openWorkGuidanceTask(task, targetState = task?.state || "pending") {
   state.platformWorkFilters = defaultWorkFilters();
   state.workQueryOffset = 0;
   showPage("work");
+  if (task?.id) openProductWorkDetail(task.id);
 }
 
 async function bindProjectWorkspace(workspace, { surface = "inline" } = {}) {
@@ -2773,8 +2842,17 @@ function renderPlatformWork() {
   const previousOffset = Math.max(0, Number(windowInfo.offset || 0) - WORK_QUERY_WINDOW_SIZE);
   const nextOffset = Number(windowInfo.offset || 0) + Number(windowInfo.returned || 0);
   const pager = Number(windowInfo.total || 0) > 0 ? `<div class="work-query-pager"><span>显示 ${Number(windowInfo.offset || 0) + 1}–${Number(windowInfo.offset || 0) + Number(windowInfo.returned || 0)} / ${Number(windowInfo.total || 0)}</span><div><button type="button" data-work-query-offset="${previousOffset}" ${Number(windowInfo.offset || 0) === 0 ? "disabled" : ""}>上一页</button><button type="button" data-work-query-offset="${nextOffset}" ${windowInfo.has_more ? "" : "disabled"}>下一页</button></div></div>` : "";
-  els.platformWorkTable.innerHTML = `${table}${pager}`;
-  els.platformWorkTable.querySelectorAll("[data-platform-task-select]").forEach((row) => wireSelectableRow(row, {
+  const tableMarkup = `${table}${pager}`;
+  if (els.platformWorkTable._renderedMarkup !== tableMarkup) {
+    const { scrollTop } = els.platformWorkTable;
+    const focusedId = els.platformWorkTable.contains(document.activeElement) ? document.activeElement.dataset.platformTaskSelect : '';
+    els.platformWorkTable.innerHTML = tableMarkup;
+    els.platformWorkTable._renderedMarkup = tableMarkup;
+    els.platformWorkTable.scrollTop = scrollTop;
+    if (focusedId) [...els.platformWorkTable.querySelectorAll("[data-platform-task-select]")]
+      .find(row => row.dataset.platformTaskSelect === focusedId)?.focus({ preventScroll: true });
+  }
+  els.platformWorkTable.querySelectorAll("[data-platform-task-select]:not([tabindex])").forEach((row) => wireSelectableRow(row, {
     selected: String(row.dataset.platformTaskSelect) === String(state.selectedPlatformTaskId)
   }));
   renderPlatformWorkInspector(selectedTask);
@@ -2984,8 +3062,16 @@ function refreshTaskInspectors(taskId) {
   if (state.page === 'chat' && String(selectedChatSession()?.task_id) === String(taskId)) renderChatTaskPanel();
 }
 
+function openProductWorkDetail(taskId) {
+  const id = String(taskId);
+  productWorkspace.openDetails('work', '待办详情', () =>
+    [...els.platformWorkTable.querySelectorAll('[data-platform-task-select]')].find(row => row.dataset.platformTaskSelect === id)
+  );
+  renderPlatformWorkInspector(findPlatformTask(id));
+}
+
 function renderPlatformWorkInspector(task) {
-  renderTaskDetail(task, els.platformWorkInspector);
+  if (productWorkspace.isDetailOpen('work')) renderTaskDetail(task, els.platformWorkInspector);
 }
 
 function renderTaskDetail(task, host) {
@@ -3082,11 +3168,21 @@ function renderInlineGuidance(guidance) {
 }
 
 function updateTaskInspector(host, taskId, html) {
-  const platformWorkInspectorRender = taskInspectorRenders.get(host) || { taskId: "", html: "" };
-  const sameTask = platformWorkInspectorRender.taskId === taskId;
+  const identity = taskAttachmentIdentityKey(state);
+  const platformWorkInspectorRender = taskInspectorRenders.get(host) || { taskId: "", html: "", identity, drafts: new Map() };
+  const sameAccount = platformWorkInspectorRender.identity === identity;
+  const drafts = sameAccount ? platformWorkInspectorRender.drafts : new Map();
+  const sameTask = sameAccount && platformWorkInspectorRender.taskId === taskId;
   if (sameTask && platformWorkInspectorRender.html === html) return false;
+  const editors = ["[data-task-comment-input]", "#workAcceptanceFeedbackInput"];
+  if (sameAccount && !sameTask && platformWorkInspectorRender.taskId) {
+    drafts.set(platformWorkInspectorRender.taskId, {
+      scrollTop: host.scrollTop,
+      text: editors.map(selector => host.querySelector(selector)?.value)
+    });
+  }
   const preservedEditors = sameTask
-    ? ["[data-task-comment-input]", "#workAcceptanceFeedbackInput"]
+    ? editors
       .map((selector) => [selector, host.querySelector(selector)])
       .filter(([, editor]) => editor)
     : [];
@@ -3095,12 +3191,17 @@ function updateTaskInspector(host, taskId, html) {
   for (const [selector, editor] of preservedEditors) {
     template.content.querySelector(selector)?.replaceWith(editor);
   }
-  const scrollTop = sameTask ? host.scrollTop : 0;
+  const saved = !sameTask && drafts.get(taskId);
+  if (saved) editors.forEach((selector, index) => {
+    const editor = template.content.querySelector(selector);
+    if (editor && typeof saved.text[index] === 'string') editor.value = saved.text[index];
+  });
+  const scrollTop = sameTask ? host.scrollTop : saved?.scrollTop || 0;
   const focused = host.contains(document.activeElement) ? document.activeElement : null;
   host.replaceChildren(template.content);
   host.scrollTop = scrollTop;
   if (focused?.isConnected) focused.focus({ preventScroll: true });
-  taskInspectorRenders.set(host, { taskId, html });
+  taskInspectorRenders.set(host, { taskId, html, identity, drafts });
   return true;
 }
 
@@ -3154,6 +3255,7 @@ async function openWorkTaskReference(suppliedReference) {
     await refreshSnapshot();
     const restored = state.platform.tasks.some((task) => String(task.project_id) === target.project_id && String(task.id) === target.task_id);
     if (!restored) throw new Error("引用待办已不可见，请刷新后重试。");
+    openProductWorkDetail(target.task_id);
     showToast(`已恢复 ${projectName(target.project_id)} 的待办 ${target.task_id}。`);
   } catch (error) {
     Object.assign(state, previous);
@@ -3303,6 +3405,14 @@ function taskAttachmentPreviewKey(taskId, attachmentId, objectKey) {
   return `${taskId}:${attachmentId}:${objectKey}`;
 }
 
+function openProductFeedbackDetail(id) {
+  state.selectedFeedbackId = String(id);
+  productWorkspace.openDetails('feedback', '反馈详情', () =>
+    [...els.ordinaryFeedbackTable.querySelectorAll('[data-feedback-select]')].find(row => row.dataset.feedbackSelect === String(id))
+  );
+  renderPlatformFeedback();
+}
+
 function renderPlatformFeedback() {
   els.feedbackSearchInput.value = state.feedbackFilter;
   els.feedbackStateFilter.value = state.feedbackState;
@@ -3318,22 +3428,31 @@ function renderPlatformFeedback() {
   const selected = ordinary.find((item) => String(item.id) === String(state.selectedFeedbackId)) || null;
   const managementUnread = (state.platform.product_workspaces || []).filter(platformItemMatchesSelectedProject).reduce((total, workspace) => total + Number(workspace.feedback_management?.unread_count || 0), 0);
   els.feedbackListSummary.textContent = `${filtered.length === scoped.length ? `${scoped.length} 条` : `${filtered.length} / ${scoped.length} 条`}${managementUnread ? ` · ${managementUnread} 未读` : ""}`;
-  els.ordinaryFeedbackTable.innerHTML = ordinary.length ? ordinary.map((item) => {
+  const listMarkup = ordinary.length ? ordinary.map((item) => {
     const processingState = feedbackProcessingState(item);
     const workspace = feedbackWorkspace(item);
     const unread = workspace?.feedback_management?.unread_feedback_ids?.map(String).includes(String(item.id));
     return `<button class="feedback-list-item ${String(item.id) === state.selectedFeedbackId ? "is-active" : ""}" data-feedback-select="${escapeHtml(item.id)}" type="button"><span class="feedback-list-copy"><strong>${unread ? `<i class="feedback-unread-dot" aria-label="有未读回复"></i>` : ""}${escapeHtml(item.title || feedbackExcerpt(item.content) || "未命名反馈")}</strong><small>${escapeHtml(item.short_id || item.id)} · ${escapeHtml(item.project_name || "未知产品")}</small></span><span class="feedback-list-meta"><em class="feedback-priority ${item.priority ? "has-priority" : ""}">${escapeHtml(item.priority || "未定级")}</em><span class="status-pill ${escapeHtml(processingState)}">${escapeHtml(FEEDBACK_STATE_LABELS[processingState])}</span><time>${escapeHtml(formatFeedbackDate(item.created_at || item.updated_at))}</time></span></button>`;
   }).join("") : `<div class="empty-state">${scoped.length ? "没有符合搜索或筛选条件的反馈。" : "当前产品集没有用户反馈。"}</div>`;
-  els.ordinaryFeedbackTable.querySelectorAll("[data-feedback-select]").forEach((button) => button.addEventListener("click", () => {
-    state.selectedFeedbackId = button.dataset.feedbackSelect;
-    renderPlatformFeedback();
-  }));
-  renderFeedbackInspector(selected);
+  if (els.ordinaryFeedbackTable._renderedMarkup !== listMarkup) {
+    const { scrollTop } = els.ordinaryFeedbackTable;
+    const focused = els.ordinaryFeedbackTable.contains(document.activeElement) ? document.activeElement.dataset.feedbackSelect : '';
+    els.ordinaryFeedbackTable.innerHTML = listMarkup;
+    els.ordinaryFeedbackTable._renderedMarkup = listMarkup;
+    els.ordinaryFeedbackTable.scrollTop = scrollTop;
+    if (focused) [...els.ordinaryFeedbackTable.querySelectorAll("[data-feedback-select]")].find(button => button.dataset.feedbackSelect === focused)?.focus({ preventScroll: true });
+  }
+  if (productWorkspace.isDetailOpen('feedback')) renderFeedbackInspector(selected);
 }
 
 function renderFeedbackInspector(feedback) {
   const currentScroll = els.feedbackInspector.querySelector(".feedback-inspector-scroll");
-  const previousScrollTop = feedback && currentScroll?.dataset.feedbackId === String(feedback.id) ? currentScroll.scrollTop : 0;
+  const sameFeedback = feedback && currentScroll?.dataset.feedbackId === String(feedback.id) && currentScroll?.dataset.feedbackProject === String(feedback.project_id);
+  const previousScrollTop = sameFeedback ? currentScroll.scrollTop : 0;
+  const previousReply = sameFeedback && currentScroll.querySelector("[data-feedback-reply]");
+  const replySelection = previousReply && previousReply === document.activeElement
+    ? [previousReply.selectionStart, previousReply.selectionEnd, previousReply.selectionDirection]
+    : null;
   if (!feedback) {
     els.feedbackInspector.innerHTML = `<div class="feedback-inspector-scroll"><div class="empty-panel"><strong>选择一条反馈</strong><p>右侧将显示不可编辑的用户反馈事实和可用处理动作。</p></div></div>`;
     return;
@@ -3378,7 +3497,14 @@ function renderFeedbackInspector(feedback) {
   els.feedbackInspector.querySelector("[data-ai-triage-adjust]")?.addEventListener("click", () => runAction(() => adjustAITriage(feedback)));
   wireFeedbackImages(feedback);
   wireFeedbackConversation(feedback, feedbackManagement);
-  els.feedbackInspector.querySelector(".feedback-inspector-scroll").scrollTop = previousScrollTop;
+  const scroll = els.feedbackInspector.querySelector(".feedback-inspector-scroll");
+  scroll.dataset.feedbackProject = String(feedback.project_id);
+  scroll.scrollTop = previousScrollTop;
+  if (replySelection) {
+    const reply = scroll.querySelector("[data-feedback-reply]");
+    reply?.focus({ preventScroll: true });
+    reply?.setSelectionRange(...replySelection);
+  }
   if (feedbackConversationNeedsLoad(feedback, useV2)) {
     void loadFeedbackConversation(feedback, {
       force: Boolean(state.feedbackConversations[String(feedback.id)])
@@ -3453,7 +3579,7 @@ function feedbackConversationRequestIsCurrent(id, requestId, requestKey) {
 }
 
 function feedbackConversationNeedsLoad(feedback, useV2 = feedbackUsesV2(feedback)) {
-  if (!useV2 || state.page !== "feedback") return false;
+  if (!useV2 || state.page !== "feedback" || !productWorkspace.isDetailOpen('feedback')) return false;
   const conversation = state.feedbackConversations[String(feedback.id)];
   if (!conversation) return true;
   return feedbackIsUnread(feedback) && conversation.last_unread_refresh_epoch !== state.feedbackSnapshotEpoch;
@@ -5327,7 +5453,7 @@ function renderCommandSyncSummary() {
 function renderCommandCenter() {
   automationDecisionReviews.update();
   const snapshot = state.snapshot;
-  renderRecovery(els.recoveryList, (snapshot.recovery_items || []).filter(item => !item.task_id || !autoWorkspace(item)));
+  renderRecovery(els.recoveryList, (snapshot.recovery_items || []).filter(item => (!item.task_id || !autoWorkspace(item)) && scopedTaskFilter(item)));
   const worksetProjects = automationProjectsInActiveWorkset();
   const scopedProjects = state.selectedProjectId === "all" ? worksetProjects : worksetProjects.filter((project) => String(project.id) === state.selectedProjectId);
   const scopedQueue = snapshot.queue.filter(scopedTaskFilter);
@@ -5345,7 +5471,7 @@ function renderCommandCenter() {
   els.ordinaryQueueCard.classList.toggle("hidden", state.acceptanceFeedbackOnly);
   els.recentCompletionsCard.classList.toggle("hidden", state.acceptanceFeedbackOnly);
 
-  const runningCount = (snapshot.active_executions || []).length;
+  const runningCount = (snapshot.active_executions || []).filter(scopedTaskFilter).length;
   const humanAttentionCount = snapshot.attention_items.filter(scopedTaskFilter).length;
   const recoveryCount = snapshot.recovery_items.filter(item=>item.freeze_scope==="global" || scopedTaskFilter(item)).length;
   const attentionCount = humanAttentionCount + recoveryCount;
@@ -5459,6 +5585,7 @@ function renderAttention(blockedPendingTasks = []) {
         showToast("已允许此项目自动领取");
         return;
       }
+      productWorkspace.openDetails('command', '运行与项目详情', () => document.getElementById("automationDetailButton"));
       els.projectBindingList.scrollIntoView({ behavior: "smooth", block: "center" });
     }));
     return;
@@ -5478,32 +5605,29 @@ function renderAttention(blockedPendingTasks = []) {
 }
 
 function renderCurrentRun(blockedPendingTasks = []) {
-  const executions = state.snapshot.active_executions || [];
+  const executions = (state.snapshot.active_executions || []).filter(scopedTaskFilter);
   const active = state.snapshot.active_task;
   const run = state.snapshot.active_run;
-  if (!activeExecutionMatchesSelectedProject(active)) {
+  const activeInScope = activeExecutionMatchesSelectedProject(active);
+  const executionSelector = executions.length > 1 || (executions.length > 0 && !activeInScope)
+    ? `<div class="execution-lane-list" aria-label="活动项目执行">${executions.map(execution => `<button class="execution-lane ${execution.execution_id === state.snapshot.selected_execution_id ? "is-active" : ""}" data-automation-execution="${escapeHtml(execution.execution_id)}" type="button"><span><strong>${escapeHtml(projectName(execution.project_id))}</strong><small>${escapeHtml(taskDisplayTitle(execution.task_title, execution.task_id))}</small></span><em>${escapeHtml(automationPhaseLabel(execution.phase))}</em></button>`).join("")}</div>`
+    : "";
+  if (!activeInScope) {
     const stopped = [...(state.snapshot.stopped_executions || [])].reverse().find(scopedTaskFilter);
-    els.currentRunPanel.innerHTML = stopped
+    els.currentRunPanel.innerHTML = executionSelector || (stopped
       ? `<div class="run-empty"><div><strong>执行已停止</strong><p>${escapeHtml(taskDisplayTitle(stopped.task_title, stopped.task_id))}</p><p>${escapeHtml(stopped.execution_outcome?.reason || "已保留未完成事项。")}</p><small>待办状态保持不变；请在下方“执行历史与恢复”中恢复原执行。</small></div></div>`
-      : `<div class="run-empty"><div><strong>没有活动任务</strong><p>${state.snapshot.queue.some(scopedTaskFilter) ? "自动化将从下一队列领取一项任务。" : blockedPendingTasks.length ? "存在待处理任务，但项目尚未满足自动执行条件。" : "同步后继续监听待处理任务。"}</p></div></div>`;
+      : `<div class="run-empty"><div><strong>没有活动任务</strong><p>${state.snapshot.queue.some(scopedTaskFilter) ? "自动化将从下一队列领取一项任务。" : blockedPendingTasks.length ? "存在待处理任务，但项目尚未满足自动执行条件。" : "同步后继续监听待处理任务。"}</p></div></div>`);
     els.currentRunActions.innerHTML = "";
     delete els.currentRunActions.dataset.renderKey;
     return;
   }
   const phases = runtimeStages(active.phase, run);
   const executionRef = active.case_id || active.run_id || "等待 Runtime 启动";
-  const executionSelector = executions.length > 1
-    ? `<div class="execution-lane-list" aria-label="活动项目执行">${executions.map((execution) => `<button class="execution-lane ${execution.execution_id === state.snapshot.selected_execution_id ? "is-active" : ""}" data-automation-execution="${escapeHtml(execution.execution_id)}" type="button"><span><strong>${escapeHtml(projectName(execution.project_id))}</strong><small>${escapeHtml(taskDisplayTitle(execution.task_title, execution.task_id))}</small></span><span class="status-pill in_progress">${escapeHtml(automationPhaseLabel(execution.phase))}</span></button>`).join("")}</div>`
-    : "";
   const externalDependency = ["waiting_external", "awaiting_human"].includes(active.phase) && active.intervention_kind === "external_dependency";
   const externalDependencyNotice = externalDependency
     ? `<div class="empty-state"><strong>等待外部结果</strong><br>${escapeHtml(active.intervention_reason || "存在 Automation 无法自行完成的外部依赖。")}${active.intervention_resume_condition ? `<br><small>恢复条件：${escapeHtml(active.intervention_resume_condition)}</small>` : ""}</div>`
     : "";
   els.currentRunPanel.innerHTML = `${executionSelector}<div class="run-heading"><div><h3>${escapeHtml(taskDisplayTitle(active.task_title, active.task_id))}</h3><p>${escapeHtml(projectName(active.project_id))} · ${escapeHtml(active.workspace_key || active.local_project_id || "未绑定工作区")} · ${escapeHtml(executionRef)}</p></div><span class="status-pill in_progress">${escapeHtml(automationPhaseLabel(active.phase))}</span></div><div class="stage-grid">${phases.map((phase) => `<div class="stage-item ${phase.state}">${escapeHtml(phase.label)}</div>`).join("")}</div>${externalDependencyNotice}`;
-  els.currentRunPanel.querySelectorAll("[data-automation-execution]").forEach((button) => button.addEventListener("click", () => runAction(async () => {
-    state.snapshot = await api.selectAutomationExecution(button.dataset.automationExecution);
-    renderCommandCenter();
-  })));
   const actionMode = active.phase === "cli_handoff" ? "cli" : active.phase === "switching_to_cli" ? "switching" : ["starting", "running", "continuing"].includes(active.phase) ? "running" : externalDependency ? "external" : "review";
   const actionKey = JSON.stringify([active.execution_id || active.task_id, actionMode]);
   if (els.currentRunActions.dataset.renderKey === actionKey) return;
@@ -6086,6 +6210,7 @@ function openTaskBrowser(taskState = "pending", taskId = "") {
 }
 
 function openWorkState(taskState = "pending") {
+  productWorkspace.closeDetails();
   state.selectedState = TASK_STATES.includes(taskState) ? taskState : "pending";
   setPlatformTaskSelectionIntent("");
   state.workQueryOffset = 0;
@@ -6108,6 +6233,11 @@ function invalidatePlatformTaskSelectionContext() {
 }
 
 function showPage(page, autoTarget=null) {
+  if (page !== 'scheduled') {
+    ++scheduledNavigationEpoch;
+    scheduledReferencedProject = null;
+  }
+  if (page === 'product') page = 'scheduled';
   taskChatOpenVersion++;
   autoChatTarget=autoTarget;
   if(autoTarget){
@@ -6127,9 +6257,9 @@ function showPage(page, autoTarget=null) {
   state.page = page;
   void chatSessionDecisions.sync();
   automationDecisionReviews.update();
-  if (["product", "product-detail", "idea", "idea-add"].includes(page)) {
+  if (["product-directory", "product-detail", "idea", "idea-add"].includes(page)) {
     renderPageVisibility(); renderNavigation(); renderCommandBar();
-    productSurface.show(page).catch(error => showToast(error.message));
+    productSurface.show(page === "product-directory" ? "product" : page).catch(error => showToast(error.message));
     return;
   }
   if (page === "chat") {
@@ -6305,6 +6435,9 @@ async function login() {
     productSurface.reset();
     releaseSurface.reset();
     scheduledTasksPage.clear();
+    productWorkspace.closeDetails(false);
+    scheduledReferencedProject = null;
+    ++scheduledNavigationEpoch;
     workQueryState.clear();
     state.workQuery = { key: "", projection: null, loading: false, error: "" };
     els.authCode.value = "";
@@ -6338,6 +6471,9 @@ async function logout() {
     productSurface.reset();
     releaseSurface.reset();
     scheduledTasksPage.clear();
+    productWorkspace.closeDetails(false);
+    scheduledReferencedProject = null;
+    ++scheduledNavigationEpoch;
     invalidatePlatformTaskSelectionContext();
     state.settings = normalizeSettings(await api.getSettings());
     state.snapshot = emptySnapshot();
@@ -6507,7 +6643,7 @@ function currentWorkshopUserName() {
 }
 
 function activeExecutionMatchesSelectedProject(active) {
-  return Boolean(active);
+  return Boolean(active && scopedTaskFilter(active));
 }
 
 function projectName(projectId) {
