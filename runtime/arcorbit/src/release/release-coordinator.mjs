@@ -6,7 +6,7 @@ import { createProductStore } from '../product-store.mjs';
 import { createRepositoryService, serial } from './repository-service.mjs';
 import { createProcessService } from './process-service.mjs';
 import { digest, listWorkspaceFiles, readWorkspaceFile, saveWorkspaceFile, searchWorkspace, workspacePath } from './workspace-files.mjs';
-import { listReleaseDefinitions, saveReleaseDefinition, normalizeReleaseDefinition } from './release-definitions.mjs';
+import { listReleaseDefinitions, readReleaseDefinition, saveReleaseDefinition, normalizeReleaseDefinition } from './release-definitions.mjs';
 import { createPublicationService } from './publication-service.mjs';
 import { createPublicationAgents } from './publication-agent.mjs';
 import { publicationTool } from './publication-tool.mjs';
@@ -20,7 +20,7 @@ const TOOLS=[
  tool('release_git','执行当前仓库的 Git 操作；危险或外部写入通过应用原生确认，返回真实结果。',{action:str,input:{type:'object'}}),
  tool('release_task','启动、读取或停止当前项目任务。启动需要应用确认；长任务返回 id。',{action:{type:'string',enum:['start','read','stop']},command:str,id:str,offset:{type:'integer',minimum:0}}),
 ];
-export function createReleaseCoordinator({dataDir,getPlatform,getAccountScope,getSettings,getCodexExecutable,assertCodexReady=async()=>{},resolveSceneSkills=async()=>null,createAdapter,spawnHost,confirm=async()=>false,openPath=async()=>{},lazygitPath=''}){
+export function createReleaseCoordinator({dataDir,getPlatform,getAccountScope,getSettings,getCodexExecutable,assertCodexReady=async()=>{},resolveSceneSkills=async()=>null,createAdapter,spawnHost,confirm=async()=>false,confirmMaintenance=confirm,openPath=async()=>{},revealPath=openPath,openExternal=async()=>{},lazygitPath=''}){
  const lazygit=createLazygitDiscovery(lazygitPath);const events=new EventEmitter();const git=createRepositoryService();const processes=createProcessService({dataDir,spawnHost});const chats=new Map();let lastScope='';let closed=false;
  async function scope(){const current=await getAccountScope();if(lastScope&&current!==lastScope){const previous=lastScope;lastScope=current;await processes.stopScope(previous);await agents.close(previous);for(const [key,value] of chats){await value.chat.close();chats.delete(key);}}lastScope=current;if(!current)throw new Error('请先登录 ArcOrbit。');if(closed)throw new Error('Release 已关闭。');return current;}
  async function projects(){const currentScope=await scope();const platform=await getPlatform();return {scope:currentScope,projects:(platform.projects||[]).map(p=>({id:String(p.id),name:p.name,path:p.local_project_path||'',local_project_id:p.local_project_id||''}))};}
@@ -32,21 +32,50 @@ export function createReleaseCoordinator({dataDir,getPlatform,getAccountScope,ge
  const publications=createPublicationService({dataDir,processes,git,verifyOwner:checkOwner,confirm,runtimeEnv,onChange:emit,agents});
  processes.onEvent(event=>{if(!event.scope||event.scope===lastScope)events.emit('event',event);});
  async function snapshot(){const context=await projects();return {...context,records:await processes.list(context.scope)};}
+ async function historyOwner(id){
+  const context=await projects();
+  const project=context.projects.find(item=>item.id===String(id));
+  if(!project)throw Error('当前账号无法访问这个项目。');
+  const path=project.path?await realpath(project.path).catch(()=> ''):'';
+  return {...project,path,scope:context.scope};
+ }
+ async function publicationDetail(id){
+  const project=await historyOwner(id);
+  const [definitions,runs]=await Promise.all([project.path?listReleaseDefinitions(project.path):[],publications.list(project)]);
+  return {project,definitions,publications:runs};
+ }
  async function detail(id){const p=await owner(id);let repository=null,gitError='';try{repository=await git.snapshot(p.path);}catch(e){gitError=e.message;}
   let scripts={};try{const pkg=JSON.parse(await readFile(join(p.path,'package.json'),'utf8'));scripts=Object.fromEntries(Object.entries(pkg.scripts||{}).filter(([k,v])=>typeof v==='string').slice(0,100));}catch{}
   const [definitions,publicationsHistory]=await Promise.all([listReleaseDefinitions(p.path),publications.list(p)]);
   return {project:p,repository,gitError,scripts,definitions,publications:publicationsHistory,tools:{lazygit:await lazygit()},records:(await processes.list(p.scope)).filter(r=>r.project_id===p.id&&r.workspace===p.path)};
  }
- async function execute(p,action,input={},agent=false,verifyTurn=async()=>{}){await checkOwner(p);
+ async function execute(p,action,input={},agent=false,verifyTurn=async()=>{},maintenance){await checkOwner(p);
   if(action==='publication.list')return listReleaseDefinitions(p.path);
-  if(action==='publication.save'){
-   const definition=normalizeReleaseDefinition(input.definition);
-   if(agent&&!await confirm({title:'保存项目发布方式',message:[p.name,definition.name,definition.target,definition.executor.command || definition.executor.prompt].filter(Boolean).join('\n'),detail:'.arcorbit/releases/ 中的项目文件。'}))return {cancelled:true};
+  if(action==='publication.save'||action==='publication.archive'){
+   const archiving=action==='publication.archive';
+   const draft=archiving?null:normalizeReleaseDefinition(input.definition);
+   if(archiving&&input.revision===null)throw Error('归档需要提供当前版本。');
+   if(input.revision!==null&&(typeof input.revision!=='string'||!/^[a-f0-9]{64}$/.test(input.revision)))throw Error('需要提供当前发布方式版本。');
+   const existing=input.revision===null?null:await readReleaseDefinition(p.path,archiving?input.id:draft.id);
+   if(existing&&existing.revision!==input.revision)throw Error('发布方式已被其他操作更新，请重新读取。');
+   const definition=archiving?{...existing.definition,archived:true}:{
+    ...(existing?.definition.archived ? {archived:true} : {}),...draft
+   };
+   const operation=archiving?'归档':existing?'更新':'创建';
+   if(agent&&!maintenance?.approved){
+    const approved=await confirmMaintenance({title:`${operation}项目发布方式`,
+     message:[p.name,definition.name,definition.target,definition.executor.command || definition.executor.prompt].filter(Boolean).join('\n'),
+     detail:`${operation} .arcorbit/releases/${definition.id}.json`,allowTurn:!!maintenance});
+    if(!approved)return {cancelled:true};
+    await verifyTurn();
+    await checkOwner(p);
+    if(approved==='turn'&&maintenance)maintenance.approved=true;
+   }
    await verifyTurn();
    await checkOwner(p);
    const saved=await saveReleaseDefinition(p.path,definition,input.revision);
    emit(p);
-   return saved;
+   return {...saved,project_id:p.id,operation};
   }
   if(action==='publication.start')return publications.start(p,input,agent?'chat':'release',{verifyTurn});
   if(action==='publication.history')return publications.list(p,input);
@@ -91,19 +120,38 @@ export function createReleaseCoordinator({dataDir,getPlatform,getAccountScope,ge
    }}};
   }});chats.set(key,{chat,owner:p,key});chat.onEvent(event=>{if(lastScope===p.scope)events.emit('event',{...event,type:'chat',scope:p.scope,project_id:p.id,workspace:p.path});});return chat;
  }
- async function chatAction(input){const p=await owner(input.project_id);if(input.expected_workspace&&input.expected_workspace!==p.path)throw new Error('工作区绑定已变化，请重新进入项目。');
+ async function chatAction(input){const p=input.publication_id&&input.action==='snapshot'?await historyOwner(input.project_id):await owner(input.project_id);if(input.expected_workspace&&input.expected_workspace!==p.path)throw new Error('工作区绑定已变化，请重新进入项目。');
   if(input.publication_id){const run=await publications.read(p,input.publication_id);
    if(run.definition.executor.kind!=='agent')throw Error('此发布没有 Agent 会话。');
    if(input.action!=='snapshot'&&run.workspace!==p.path)throw Error('发布会话属于原工作区。');
    return agents.action(p,run,input);
   }
   const chat=await chatFor(p);const methods={snapshot:'getSnapshot',draft:'createDraft',send:'send',stop:'interrupt',approval:'decideApproval',new:'createDraft',select:'select'};const method=methods[input.action];if(!method||typeof chat[method]!=='function')throw new Error('未知场景会话操作。');const {project_id,action,...args}=input;const key=digest(`${p.scope}\0${p.id}\0${p.path}`);return chat[method]({...args,project_id:key});}
- async function projectTool(projectId,workspace,args,verifyTurn){
+ async function projectTool(projectId,workspace,args,verifyTurn,maintenance){
   const p=await owner(projectId);
   if(p.path!==await realpath(workspace))throw Error('Chat 与发布工作区不匹配。');
-  return execute(p,`publication.${args.action}`,args,true,verifyTurn);
+  return execute(p,`publication.${args.action}`,args,true,verifyTurn,maintenance);
  }
  return {snapshot,detail,chatAction,projectTool,command:async(action,input)=>{
+   if(action==='publication.detail')return publicationDetail(input.project_id);
+   if(['publication.history','publication.read','publication.stop','publication.open-result'].includes(action)){
+    const project=await historyOwner(input.project_id);
+    if(action==='publication.history')return publications.list(project,input);
+    if(action==='publication.read')return publications.read(project,input.id);
+    if(action==='publication.stop')return publications.stop(project,input.id);
+    const result=await publications.result(project,input.id,input.key);
+    if(result.kind==='artifact'&&result.availability==='present'){
+     await checkOwner(project);
+     if(input.reveal)await revealPath(result.location);
+     else await openPath(result.location);
+    }else if(result.url&&result.availability!=='stopped'){
+     const current=await historyOwner(input.project_id);
+     if(current.scope!==project.scope)throw Error('账号已变化。');
+     await openExternal(result.url);
+    }
+    const {location,...state}=result;
+    return state;
+   }
    // Old records remain readable/stoppable after a binding changes. They never
    // gain stdin or filesystem access in the new binding.
    if(action==='execution.read'||(action==='execution.control'&&input.action==='stop')){

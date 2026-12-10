@@ -1,26 +1,31 @@
 .release-preview {
   display: grid;
-  grid-template-columns: minmax(145px, 1fr) minmax(0, 3fr) minmax(175px, 1.35fr);
-  gap: 16px;
-  align-items: start;
+  grid-template-columns: minmax(8rem, 12rem) minmax(0, 1fr);
+  gap: 1rem;
 }
-
-.release-preview > nav,
-.release-preview > aside {
-  min-width: 0;
-  padding: 12px;
-  border: 1px solid var(--semantic-divider);
-  border-radius: 10px;
-  background: var(--semantic-sidebar);
+.release-preview-row, .release-preview-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .5rem 1rem;
 }
-
-.release-preview h2 { margin-top: 0; }
-.release-preview aside > button { width: 100%; text-align: start; }
-.release-preview textarea { width: 100%; }
-.release-preview-views { display: flex; gap: 6px; }
-.release-preview-views [aria-pressed="true"] { background: var(--colors-accent-faint); }
-
-@media (max-width: 930px) {
+.release-preview-row {
+  padding-block: .5rem;
+  border-bottom: 1px solid var(--colors-ink-150);
+}
+.release-preview-row small { display: block; }
+.release-preview button, .release-preview select { min-height: 36px; }
+.release-preview dialog {
+  color: var(--colors-ink-900);
+  background: var(--colors-ink-50);
+  border: 1px solid var(--colors-ink-200);
+  border-radius: .75rem;
+  padding: 1.25rem;
+  max-width: min(34rem, 94vw);
+}
+.release-preview dialog label { display: block; margin-block: .75rem; }
+.release-preview section + section { margin-block-start: 1rem; }
+@media (max-width: 600px) {
   .release-preview { grid-template-columns: minmax(0, 1fr); }
-  .release-preview > nav { max-height: 180px; overflow: auto; }
 }

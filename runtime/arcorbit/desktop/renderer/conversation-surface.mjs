@@ -314,6 +314,11 @@ export function renderConversationSurfaceMessage(message, { formatTime = (value)
       <small>${escapeHtml(plan.project_name)} · ${plan.enabled ? '已启用' : '已暂停'}</small>
       <small>下次运行 ${escapeHtml(timing)} · ${escapeHtml(plan.time_zone)}</small></span><span>打开计划 →</span></button>`;
   }
+  if (type === 'tool' && message.native_result?.action === 'publication.start') {
+    const run = message.native_result;
+    return `<button type="button" class="chat-native-result" ${identity} data-publication-run="${escapeHtml(run.run_id)}" data-publication-project="${escapeHtml(run.project_id)}">
+      <span><strong>${escapeHtml(run.name)}</strong><small>发布运行已记录</small></span><span>查看发布记录 →</span></button>`;
+  }
   if (type === "tool" && message.native_result?.task) {
     const r=message.native_result,t=r.task;
     if (['read','update','review'].includes(r.action)) return `<details class="chat-native-result" ${identity}><summary>待办 #${escapeHtml(t.id)} · ${r.action==='update'?'已更新':r.action==='review'?'已核对':'已读取'}</summary><button type="button" data-native-task="${escapeHtml(t.id)}">打开待办对话</button></details>`;

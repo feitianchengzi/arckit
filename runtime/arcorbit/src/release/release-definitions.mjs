@@ -31,10 +31,11 @@ function relativePath(value, field) {
 }
 
 export function normalizeReleaseDefinition(definition, fileId) {
-  const { version, id, name, purpose, target, inputs = [], source = 'workspace', executor, completion } = object(definition, '发布方式');
+  const { version, id, name, purpose, target, archived, inputs = [], source = 'workspace', executor, completion } = object(definition, '发布方式');
   if (version !== 1) throw Error('不支持此发布配置版本。');
   if (typeof id !== 'string' || !ID.test(id) || (fileId !== undefined && fileId !== id)) throw Error('发布方式 ID 必须匹配 JSON 文件名。');
   if (!['workspace', 'clean-head'].includes(source)) throw Error('无效的代码来源规则。');
+  if (archived !== undefined && typeof archived !== 'boolean') throw Error('归档状态必须是布尔值。');
   if (!Array.isArray(inputs) || inputs.length > 40) throw Error('输入列表无效。');
   const names = new Set();
   const params = inputs.map(input => {
@@ -64,7 +65,7 @@ export function normalizeReleaseDefinition(definition, fileId) {
   }
   if (check.kind === 'artifact') condition.path = relativePath(check.path,'产物路径');
   return {version,id,name:text(name,'名称'),purpose:text(purpose,'用途'),target:text(target,'目标',{optional:true}),
-    inputs:params,source,executor:execution,completion:condition};
+    ...(archived === undefined ? {} : {archived}),inputs:params,source,executor:execution,completion:condition};
 }
 
 async function directory(root, create) {

@@ -30,7 +30,8 @@ const chatContentOverflowTest = process.env.ARCORBIT_CHAT_CONTENT_OVERFLOW_FIXTU
 const codexSettingsFixture = process.env.ARCORBIT_CODEX_SETTINGS_FIXTURE === "1";
 const scheduledTasksFixture = process.env.ARCORBIT_SCHEDULED_TASKS_FIXTURE === "1";
 const autoChatFixture = process.env.ARCORBIT_AUTO_CHAT_FIXTURE === "1";
-const chatFixtureEnabled = autoChatFixture || chatStreamPerformanceTest || chatContentOverflowTest || codexSettingsFixture || scheduledTasksFixture;
+const releaseFixture = process.env.ARCORBIT_RELEASE_FIXTURE === '1';
+const chatFixtureEnabled = autoChatFixture || chatStreamPerformanceTest || chatContentOverflowTest || codexSettingsFixture || scheduledTasksFixture || releaseFixture;
 const knowledgeRepos = [];
 let knowledgeRepoSequence = 0;
 let chatSnapshotDelayMs = 0;
@@ -234,7 +235,7 @@ contextBridge.exposeInMainWorld("arckitDesktop", {
   ...(scheduledTasksFixture ? { scheduledTasks: (action, input) => ipcRenderer.invoke("arckit:scheduled-tasks", action, input) } : {}),
   ...(process.env.ARCORBIT_CHAT_FILES_FIXTURE === "1" ? {
     chatFiles: (action,input) => ipcRenderer.invoke('arckit:chat-files',action,input)
-  } : autoChatFixture ? {
+  } : autoChatFixture || releaseFixture ? {
     chatFiles: async (action, input) => ({
       workspace: input?.project_id, name: input?.project_id, entries: [], directory_revision: "1"
     })
@@ -244,7 +245,21 @@ contextBridge.exposeInMainWorld("arckitDesktop", {
     releaseDetail: id => ipcRenderer.invoke("fixture:release-detail", id),
     releaseCommand: (action,input) => ipcRenderer.invoke("fixture:release-command",action,input),
     releaseChat: input => ipcRenderer.invoke("fixture:release-chat",input),
+    setTestReleaseReceipt: async receipt => {
+      const id = 'CHAT-RELEASE';
+      if (!chatSessions.some(session => session.id === id)) {
+        chatSessions.push({id,project_id:'local-11',remote_project_id:'11',title:'Fixture release',status:'completed'});
+      }
+      selectedChatSessionId = id;
+      chatMessages[id] = [{id:'M-RELEASE',kind:'tool',role:'tool',status:'completed',native_result:receipt}];
+    },
     onReleaseEvent: listener => { const fn=(_e,event)=>listener(event);ipcRenderer.on("fixture:release-event",fn);return ()=>ipcRenderer.off("fixture:release-event",fn); }
+  } : process.env.ARCORBIT_WORK_DETAIL_REFRESH_FIXTURE === '1' ? {
+    releaseCommand: async (action,{project_id}) => {
+      if (action !== 'publication.detail') throw Error('Unexpected Release fixture command');
+      const project = platform.product_workspaces.find(item=>String(item.id)===project_id);
+      return {project:{id:project_id,name:project?.name || '',path:project?.local_project_path || ''},definitions:[],publications:[]};
+    }
   } : {}),
   ...(process.env.ARCORBIT_PRODUCT_FIXTURE === "1" ? {
     productSnapshot: input => ipcRenderer.invoke("fixture:product-snapshot", input),

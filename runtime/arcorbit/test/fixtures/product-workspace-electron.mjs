@@ -147,10 +147,10 @@ app.whenReady().then(async () => {
     await click('[data-page="idea"]');
     assert.equal(await run('document.getElementById("ideaView").classList.contains("is-active")'), true);
     await click('[data-page="release"]');
-    await click("#releaseDetailsButton");
-    assert.equal(await run(isOpen("release")), true);
-    assert.equal(await run('document.querySelector(".release-navigation").hidden'), true);
-    await escape();
+    await wait('document.querySelector("#releaseView").classList.contains("is-active")');
+    await wait('document.querySelector("#publication-records-title")?.textContent === "发布记录"');
+    assert.equal(await run(closed), true);
+    assert.equal(await run('document.querySelector(".release-navigation") === null'), true);
 
     console.log("Passed product scope isolation, Work and Feedback detail focus, drafts and width, compact stage switching, scoped Automation with global visibility, Idea, Operations, and Release navigation.");
   } catch (error) {

@@ -2,46 +2,77 @@ const escape = value => String(value ?? '').replace(/[&<>"']/g,char => ({
   '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
 }[char]));
 
-const labels = {starting:'准备中',running:'运行中',awaiting_evidence:'待核验',completed:'已完成',
-  failed:'失败',interrupted:'已中断',stopped:'已停止',stopping:'正在停止'};
+const executionLabels = {
+  starting:'准备中',running:'运行中',awaiting_evidence:'执行结束',completed:'执行结束',
+  failed:'执行失败',interrupted:'已中断',stopped:'已停止',stopping:'正在停止'
+};
+const verificationLabels = {artifact:'产物已核验','git-ref':'远端引用已核验'};
+const availabilityLabels = {
+  missing:'原路径未找到产物',unavailable:'暂时无法检查产物',
+  old_workspace:'产物属于原工作区',stopped:'本机预览不可达'
+};
+const pendingStatuses = ['starting','running','stopping','awaiting_evidence'];
+const resultLabel = {artifact:'在 Finder 中显示',preview:'打开预览',channel:'查看渠道记录',ci:'查看 CI 记录',git:'查看 Git 记录',deployment:'查看部署'};
+const button = (action,label,attrs='') => `<button type="button" class="secondary-button" data-release="${action}" ${attrs}>${escape(label)}</button>`;
 
-export function publicationOverview(runs, formatTime) {
-  const pending = [];
-  const finished = [];
-  for (const run of runs) {
-    const group = ['starting', 'running', 'stopping', 'awaiting_evidence'].includes(run.status) ? pending : finished;
-    group.push(run);
-  }
+function verification(run) {
+  if (run.status === 'awaiting_evidence') return '待核验';
+  if (run.status !== 'completed') return '';
+  return verificationLabels[run.definition.completion.kind] || '';
+}
 
-  const runLink = run => `
-    <button type="button" class="release-overview-run" data-release="publication-detail" data-id="${escape(run.id)}">
-      <strong>${escape(run.definition.name)}</strong>
-      <span class="release-state ${escape(run.status)}">${escape(labels[run.status] || run.status)}</span>
-      <small>${escape(formatTime(run.created_at))}</small>
-    </button>`;
-
-  return `
-    ${pending.length ? `<section><h3>进行中与待核验</h3>${pending.map(runLink).join('')}</section>` : ''}
-    ${finished.length ? `<section><h3>近期发布</h3>${finished.slice(0, 5).map(runLink).join('')}</section>` : ''}
-    ${runs.length ? '' : '<p class="release-empty">暂无发布记录。</p>'}`;
+function resultActions(run, {details = false} = {}) {
+  return (run.results || []).map(result => {
+    const attrs = `data-id="${escape(run.id)}" data-key="${escape(result.key)}"`;
+    const availability = availabilityLabels[result.availability];
+    if (availability && !details) return `<small>${escape(availability)}</small>`;
+    const title = escape(result.path || result.id || result.url);
+    const reveal = result.kind === 'artifact' ? ' data-reveal="true"' : '';
+    const label = resultLabel[result.kind] || '查看结果';
+    const available = !availability || ['missing','unavailable','stopped'].includes(result.availability);
+    return details ? `<li>
+        <span>${title}${result.verification === 'reported' ? ' · 已报告' : ''}</span>
+        ${availability ? `<small>${escape(availability)}</small>` : ''}
+        ${available ? button('publication-result',availability ? '重新检查' : label,attrs+reveal) : ''}
+        ${result.kind === 'artifact' && !availability ? button('publication-result','打开产物',attrs) : ''}
+      </li>` : button('publication-result',label,`${attrs}${reveal} title="${title}"`);
+  }).join('');
 }
 
 export function publicationPanel({definitions = [],runs = [],filter = '',formatTime}) {
-  const available = definitions.filter(item => item.definition);
+  const available = definitions.filter(item => item.definition && !item.definition.archived);
   const options = new Map([...runs.map(run=>[run.definition.id,run.definition.name]),...available.map(({definition:d})=>[d.id,d.name])]);
   const records = runs.filter(run => !filter || run.definition.id === filter);
-  return `<div class="release-section-title"><h2>发布方式</h2><button type="button" class="secondary-button" data-release="publication-chat">在 Chat 中维护</button></div>
-    <div class="release-projects">${definitions.map(item => item.error
-      ? `<article><code>${escape(item.path)}</code><p role="status">${escape(item.error)}</p></article>`
-      : `<article><h3>${escape(item.definition.name)}</h3><p>${escape(item.definition.purpose)}</p><small>${escape(item.definition.target || (item.definition.executor.kind === 'agent' ? 'Agent' : '命令'))}</small>
-          <div><button type="button" class="primary-button" data-release="publication-start" data-method="${escape(item.definition.id)}">运行</button></div></article>`).join('')
-      || '<p class="release-empty">当前工作区还没有发布方式。可以在 Chat 中把已有发布流程保存下来。</p>'}</div>
-    <div class="release-section-title"><h2>发布历史</h2><label>发布方式 <select id="releasePublicationFilter"><option value="">全部</option>
+  const pending = records.filter(run => pendingStatuses.includes(run.status));
+  const finished = records.filter(run => !pendingStatuses.includes(run.status));
+  const row = run => `<article class="release-record"><div><strong>${escape(run.definition.name)}</strong>
+      <small>${escape([formatTime(run.created_at),run.definition.target,run.origin === 'chat' ? 'Chat' : 'Release'].filter(Boolean).join(' · '))}</small></div>
+      <div class="release-record-state"><span class="release-state ${escape(run.status)}">${escape(executionLabels[run.status] || run.status)}</span>
+        ${verification(run) ? `<small>${escape(verification(run))}</small>` : ''}</div>
+      <div class="release-record-actions">${resultActions(run)}
+        ${button('publication-detail','查看运行',`data-id="${escape(run.id)}"`)}</div></article>`;
+  const invalid = definitions.filter(item => item.error);
+  return `<section aria-labelledby="publication-method-title">
+    <div class="release-section-title"><h2 id="publication-method-title">发布方式</h2>${button('publication-chat','在 Chat 中维护')}</div>
+    <div class="release-methods">${available.map(({definition:d}) => `
+      <article class="release-method"><div><h3>${escape(d.name)}</h3><p>${escape(d.purpose)}</p>
+      ${d.target ? `<small>${escape(d.target)}</small>` : ''}</div>
+      <button type="button" class="primary-button" data-release="publication-start" data-method="${escape(d.id)}">发布</button></article>`).join('')
+      || '<p class="release-empty">尚无可用发布方式。可以在 Chat 中保存已有流程。</p>'}
+      ${invalid.map(item=>`<p class="release-warning" role="status">${escape(item.path)} · ${escape(item.error)}</p>`).join('')}
+    </div></section>
+    ${publicationHistory({filter,options,pending,finished,row})}`;
+}
+
+function publicationHistory({filter,options,pending,finished,row}) {
+  return `<section aria-labelledby="publication-records-title">
+    <div class="release-section-title"><h2 id="publication-records-title">发布记录</h2>
+      <label>发布方式 <select id="releasePublicationFilter"><option value="">全部</option>
       ${[...options].map(([id,name])=>`<option value="${escape(id)}" ${filter === id ? 'selected' : ''}>${escape(name)}</option>`).join('')}</select></label></div>
-    ${records.map(run=>`<article class="release-record"><div><strong>${escape(run.definition.name)}</strong>
-      <small>${escape(formatTime(run.created_at))} · ${escape(run.origin === 'chat' ? 'Chat' : 'Release')} ${run.source?.commit ? '· '+escape(run.source.commit.slice(0,8)) : ''}</small></div>
-      <span class="release-state ${escape(run.status)}">${escape(labels[run.status] || run.status)}</span>
-      <button type="button" class="secondary-button" data-release="publication-detail" data-id="${escape(run.id)}">查看</button></article>`).join('') || '<p class="release-empty">没有匹配的发布记录。</p>'}`;
+    ${pending.length ? `<h3>进行中与待处理</h3>${pending.map(row).join('')}` : ''}
+    ${finished.map(row).join('')}
+    ${pending.length || finished.length ? '' : '<p class="release-empty">暂无发布记录。</p>'}
+  </section>`;
 }
 
 function dialog(body) {
@@ -50,38 +81,59 @@ function dialog(body) {
   modal.className = 'release-dialog';
   modal.innerHTML = body;
   document.body.append(modal);
-  modal.addEventListener('close',() => {modal.remove();focus?.focus();},{once:true});
+  modal.addEventListener('close',() => {modal.remove();focus?.focus({preventScroll:true});},{once:true});
   modal.showModal();
   return modal;
 }
 
-export function choosePublicationInputs(item, prior = {}) {
+export function choosePublicationInputs(item, prior = {}, needsCheck = false) {
   const d = item.definition;
+  if (!d.inputs.length && !needsCheck) return Promise.resolve({});
   return new Promise(resolve => {
     const modal = dialog(`<form method="dialog"><h2>${escape(d.name)}</h2>
-      <p>${escape(d.target || d.purpose)}</p>
+      <p>${escape(d.target || d.purpose)} · ${d.executor.kind === 'agent' ? 'Agent' : '命令行'}</p>
       ${d.inputs.map(param=>`<label>${escape(param.label)}<input name="${escape(param.key)}" value="${escape(prior[param.key] ?? param.default ?? '')}" ${param.required ? 'required' : ''}></label>`).join('')}
-      <div><button type="button" class="secondary-button" data-cancel>取消</button><button value="prepare" class="primary-button">准备运行</button></div></form>`);
+      ${needsCheck ? '<label class="release-checkbox"><input type="checkbox" required> 已核对上次外部发布结果</label>' : ''}
+      <div class="release-dialog-actions"><button type="button" class="secondary-button" data-cancel>取消</button><button value="prepare" class="primary-button">继续</button></div></form>`);
     modal.querySelector('[data-cancel]').onclick = () => modal.close();
     modal.addEventListener('close',() => resolve(modal.returnValue === 'prepare'
       ? Object.fromEntries(new FormData(modal.querySelector('form'))) : null),{once:true});
   });
 }
 
-export function viewPublication(run,{canRetry,onRetry,onOpenAgent}) {
+export function viewPublication(run,{canRetry,canStop,onRetry,onStop,onOpenAgent,onRefresh,onResult}) {
+  const target = run.definition.target || '项目工作区';
+  const results = resultActions(run,{details:true});
   const modal = dialog(`<h2>${escape(run.definition.name)}</h2>
-    <p>${escape(labels[run.status] || run.status)}${run.message ? ' · '+escape(run.message) : ''}</p>
-    <p>${escape(run.workspace)} · ${escape(run.source?.commit || '工作区')}${run.source?.dirty ? ' · 含未提交改动' : ''}</p>
-    <p>配置版本 <code>${escape(run.definition_revision.slice(0,12))}</code></p>
-    <p>${escape(run.definition.completion.description || run.definition.completion.kind)}</p>
-    ${run.evidence?.length ? `<h3>凭证</h3><ul>${run.evidence.map(item=>`<li>${escape(item.kind)} · ${escape(item.id || item.path)} ${escape(item.remote || '')} ${escape(item.ref || '')} ${escape(item.url || '')}${item.verification === 'reported' ? '（待核验）' : ''}${item.exit_code === undefined || item.exit_code === null ? '' : ' · 退出码 '+escape(item.exit_code)}</li>`).join('')}</ul>` : ''}
-    ${run.session_id ? `<p>Agent 会话 <code>${escape(run.session_id)}</code> <button type="button" class="secondary-button" data-open-agent>打开会话</button></p>` : ''}
+    <p>${escape([executionLabels[run.status] || run.status,verification(run),run.message].filter(Boolean).join(' · '))}</p>
+    ${results ? `<h3>结果</h3><ul class="release-results">${results}</ul>` : ''}
+    <p>${escape(target)} · ${escape(run.source?.commit || '工作区')}${run.source?.dirty ? ' · 含未提交改动' : ''}</p>
+    <p><code>${escape(run.workspace)}</code></p>
+    ${run.evidence?.length ? `<details><summary>交付凭证</summary><ul>${run.evidence.map(item=>`<li>${escape(item.kind)} · ${escape(item.id || item.path)} ${escape(item.remote || '')} ${escape(item.ref || '')} ${escape(item.url || '')}${item.verification === 'reported' ? '（已报告）' : ''}${item.exit_code == null ? '' : ' · 退出码 '+escape(item.exit_code)}</li>`).join('')}</ul></details>` : ''}
     <details><summary>发布配置与输入</summary><pre>${escape(JSON.stringify({definition:run.definition,inputs:run.params},null,2))}</pre></details>
-    ${run.log ? `<details><summary>运行日志${run.log_truncated ? '（已截断）' : ''}</summary><pre>${escape(run.log)}</pre></details>` : ''}
-    <form method="dialog"><button class="secondary-button">关闭</button>
+    <details><summary>运行日志${run.log_truncated ? '（已截断）' : ''}</summary><pre>${escape(run.log || '暂无命令日志')}</pre></details>
+    <p data-result-feedback role="status"></p>
+    <form method="dialog" class="release-dialog-actions"><button class="secondary-button">关闭</button>
+      <button type="button" class="secondary-button" data-refresh>刷新状态</button>
+      ${run.session_id ? '<button type="button" class="secondary-button" data-open-agent>打开本次 Agent 会话</button>' : ''}
+      ${canStop ? '<button type="button" class="secondary-button" data-stop>停止运行</button>' : ''}
       ${canRetry ? '<button type="button" class="primary-button" data-retry>重新准备</button>' : ''}</form>`);
-  const openAgent = modal.querySelector('[data-open-agent]');
-  if (openAgent) openAgent.onclick=()=>{modal.close();onOpenAgent();};
-  const retry = modal.querySelector('[data-retry]');
-  if (retry) retry.onclick=()=>{modal.close();onRetry();};
+  for (const [selector, callback] of [['[data-open-agent]',onOpenAgent],['[data-stop]',onStop],['[data-retry]',onRetry],['[data-refresh]',onRefresh]]) {
+    const element = modal.querySelector(selector);
+    if (element) element.onclick = () => {modal.close();callback();};
+  }
+  modal.querySelectorAll('[data-release="publication-result"]').forEach(element=>{
+    element.onclick = async () => {
+      const feedback = modal.querySelector('[data-result-feedback]');
+      try {
+        const result = await onResult(element.dataset.key,!!element.dataset.reveal);
+        feedback.textContent = availabilityLabels[result.availability] || '已打开结果。';
+      } catch (error) {feedback.textContent=error.message;}
+    };
+  });
+  return modal;
+}
+
+export function publicationResultMessage(result) {
+  return availabilityLabels[result.availability] || '';
 }

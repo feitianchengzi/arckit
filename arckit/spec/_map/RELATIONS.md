@@ -42,7 +42,7 @@
 
 `agentic-software-development/loop-engineering-research.md` 保存吴恩达三层 loop 与 2026 loop engineering 架构调研结果，是候选输入，不直接作为已确认产品需求。
 
-Release 本地交付工作台：产品源为 arckit/spec/agentic-software-development/arcorbit-release-workspace.md，技术源为 arckit/tech/arcorbit/release-workspace-solution.md，页面源为 arckit/interaction/release-workspace/interaction.md。项目工作树提供发布定义，Chat 与 Release 共用发布服务和本机历史；工作区工具复用已有项目绑定与会话基础层。
+Release 复用产品选择。普通 Chat 与页面共用发布方式、运行身份及本机历史。产品规则见 `arckit/spec/agentic-software-development/arcorbit-release-workspace.md`，页面与操作见 `arckit/interaction/release-workspace/interaction.md`，授权、持久化与结果契约见 `arckit/tech/arcorbit/release-workspace-solution.md`。
 
 `agentic-software-development/arcorbit-project-workbench.md` 对应 `arckit/spec/agentic-software-development/arcorbit-project-workbench.md` 与 `arckit/interaction/project-workbench/`，生产实现位于 `runtime/arcorbit/src/workbench/` 和独立 project-workbench renderer 模块。
 

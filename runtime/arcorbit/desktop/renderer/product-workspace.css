@@ -156,17 +156,9 @@
 .product-workspace-detail-body .feedback-inspector-scroll { overflow-wrap: anywhere; }
 .product-workspace-detail-body .feedback-reply-composer { grid-template-columns: minmax(0, 1fr); }
 .product-workspace-detail-body .release-inspector { background: var(--semantic-canvas); }
-.product-workspace-detail-body .release-overview { min-height: 0; overflow: auto; }
 .product-workspace-active :is(.platform-work-layout, .feedback-workbench-layout, .command-grid) {
   grid-template-columns: minmax(0, 1fr);
 }
-.product-workspace-active .release-navigation[hidden] { display: none; }
-.product-workspace-active .release-body {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  overflow: hidden;
-}
-.product-workspace-active .release-workspace { min-width: 0; height: 100%; }
 .product-workspace-active .release-main { flex: 1; min-width: 0; min-height: 0; overflow: auto; }
 .product-workspace-active .work-control-rail .platform-filter { min-width: 92px; }
 .product-workspace-active .feedback-toolbar .control-rail-search { min-width: 92px; }

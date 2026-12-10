@@ -411,8 +411,9 @@ const productWorkspace = createProductWorkspace({
 });
 const releaseSurface = createReleaseSurface({
   api, normalizeChatSnapshot, formatTime, performAction: runAction,
-  openDetails: () => productWorkspace.openDetails('release', '发布详情', () => document.getElementById('releaseDetailsButton')),
-  navigateSetup: () => showPage("command"),
+  openDetails: focus => productWorkspace.openDetails('release', '发布 Agent 会话', focus),
+  closeDetails: () => productWorkspace.closeDetails(false),
+  navigateSetup: projectId => bindProjectWorkspace(findWorkspace(projectId)),
   navigateChat: async project => {
     if (!project?.local_project_id) throw new Error("请先关联本地工作区。");
     await chatStateCoordinator.newDraft(project.local_project_id, state.settings.codex.chat);
@@ -485,6 +486,17 @@ scheduledSourceButton.onclick = () => runAction(async () => {
 els.chatTranscript.addEventListener('click', event => {
   const button = event.target.closest('[data-scheduled-plan]');
   if (button) void runAction(() => showScheduledPlan(button.dataset.scheduledPlan));
+  const publication = event.target.closest('[data-publication-run]');
+  if (publication) void runAction(async () => {
+    const {publicationProject,publicationRun} = publication.dataset;
+    const workset = (state.platform.worksets || []).find(item=>item.project_ids.map(String).includes(publicationProject));
+    const inWorkset = (state.platform.active_workset?.project_ids || []).map(String).includes(publicationProject);
+    if (state.selectedProjectId !== publicationProject || (!inWorkset && workset)) {
+      await changeGlobalScope(publicationProject,inWorkset ? '' : workset?.id || '');
+    }
+    showPage('release');
+    await releaseSurface.openRun(publicationProject,publicationRun);
+  });
 });
 
 document.getElementById('chatSidebarTask').addEventListener('click', () => setChatTaskPanel('detail'));

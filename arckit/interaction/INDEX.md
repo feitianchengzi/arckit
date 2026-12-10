@@ -41,10 +41,10 @@
   - verify-unified.cjs / verify-unified-projects.cjs 可重复的核心与项目协作验证，证据输出临时目录。
   - legacy-* 与原有根目录脚本保留历史对照；旧独立会话/后关联待办模式不再作为本轮交互入口。
 
-- release-workspace/ Release：复用产品选择，保留本机发布、工作区和按需概览／Agent。✅
+- release-workspace/ Release：发布方式、运行记录和结果，复用产品选择。✅
   - default.html 统一顶部与范围内对象的可操作入口：范围切换、草稿恢复及本地模拟。✅
-  - page-states.html Release 状态线框：全部项目、执行、Git、冲突与中断恢复。辅助状态说明 (10行)
-  - interaction.md Release 交互：三栏切换、发布方式、运行历史与执行证据。✅ (36行)
+  - page-states.html Release 状态与恢复说明。辅助状态说明 (16行)
+  - interaction.md Release 交互：方式、运行、结果和异常恢复。✅ (30行)
 - operations-workspace/ Operations 页面：外部市场动作、渠道内容、负责人、时间窗口和效果信号回流。✅
   - default.html 统一顶部与范围内对象的可操作入口：范围切换、草稿恢复及本地模拟。✅
   - page-states.html Operations 线框：运营动作、受众与渠道、内容主题和示意效果信号。辅助状态说明 (14行)

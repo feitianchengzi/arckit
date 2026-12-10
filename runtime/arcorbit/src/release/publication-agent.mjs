@@ -5,9 +5,9 @@ import { digest } from './workspace-files.mjs';
 
 const evidenceTool = {
   type:'function',name:'release_report_receipt',
-  description:'Attach a real Git, CI, channel or deployment receipt for this run. Supply the actual identifier observed from the provider. This records a reported receipt for follow-up.',
-  inputSchema:{type:'object',required:['kind','id'],additionalProperties:false,
-    properties:{kind:{type:'string',enum:['git','ci','channel','deployment']},id:{type:'string'},url:{type:'string'}}}
+  description:'Attach an actual Git, CI, channel, deployment, preview or artifact result to this run. Supply an identifier and URL for a preview, a workspace-relative path for an artifact, or the provider identifier and optional URL for an external result. This records reported evidence.',
+  inputSchema:{type:'object',required:['kind'],additionalProperties:false,
+    properties:{kind:{type:'string',enum:['git','ci','channel','deployment','preview','artifact']},id:{type:'string'},url:{type:'string'},path:{type:'string'}}}
 };
 
 function invocation(binding, name) {

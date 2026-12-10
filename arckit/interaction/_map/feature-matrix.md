@@ -10,7 +10,7 @@
 | `today-workspace/` | 🟡 | 复用真实主导航，以项目栏、需要你处理/项目配置和来源操作台承载多项目执行前置与明确人工责任 | 当前查看范围内成员列表、局部选择不回写顶部、点击初始化及失败重试、多项目并行配置、目录/Setup/本机 participation、Chat 权限、Automation 明确人工决定与执行恢复分离、Work 内容纠偏 Sheet 与服务器确认、编辑失败保留草稿/选择/阅读上下文、Work 评审/验收、验收问题原位直显与进展、跨对象部分成功、即时确认后移出、来源未知 |
 | `chat-workspace/` | ✅ 正式原型 | Chat/Work 同一身份与就地 Auto；Idea 至反馈生命周期、项目页产品集维护、待办、组织治理、内置 Skills、分区设置 | 三栏、首次发送默认关联待办、底部可取消关联、无 Chat 待办、摘要纠正、后台推进、排队、暂停回执、失败/等待恢复、冲突、只读/成员权限、验收/归档、文件/Git；详见 coverage.md，原型不证明生产兑现 |
 | `idea-workspace/` | ✅ | 探索和讨论产品创意，比较问题、用户、证据与风险，并在确认后预览正式项目转换 | 探索中、讨论中、已确认、团队观点、开始项目预览 |
-| `release-workspace/` | ✅ | 已有工作区的终端、Git、源码、任务与共享 Agent | 三栏项目切换、发布动态、Agent 草稿、真实执行、冲突、过期写入、缺少工具、恢复 |
+| `release-workspace/` | ✅ | 同源发布、运行和结果 | 产品归属、启动确认、日志、终止与待核验、打开产物和预览 |
 | `operations-workspace/` | ✅ | 组织对外市场动作、渠道内容和效果信号，并把发现回流到产品生命周期 | 待发布、进行中、已复盘、示意信号、Idea/Work/Feedback 回流 |
 | `engineering-profile/` | ✅ | 选择、编辑、比较和应用由 State Model、Capability Mapping 与 Lifecycle Mapping 组成的 Domain Profile | Profile Library、草稿编辑、跨行业比较、兼容性检查、Apply 确认、稳定 Loop Kernel |
 | `product-feedback-center/` | ✅ | 在 ArcOrbit 内向固定 Project 107 提交反馈、查看当前账户反馈并感知未读变化 | 未读角标、SDK 加载、提交反馈、我的反馈、需要登录、SDK 失败恢复 |
@@ -19,7 +19,7 @@
 
 | Product / Idea / Today 续接 | ✅ | 产品目录与详情、空白/材料接入、双区协作、显式状态、Git 共享冲突与来源恢复。 |
 
-Release 本地交付工作台：产品源为 arckit/spec/agentic-software-development/arcorbit-release-workspace.md，技术源为 arckit/tech/arcorbit/release-workspace-solution.md，页面源为 arckit/interaction/release-workspace/interaction.md。项目工作树提供发布定义，Chat 与 Release 共用发布服务和本机历史；工作区工具复用已有项目绑定与会话基础层。
+Release 复用产品选择。普通 Chat 与页面共用发布方式、运行身份及本机历史。产品规则见 `arckit/spec/agentic-software-development/arcorbit-release-workspace.md`，页面与操作见 `arckit/interaction/release-workspace/interaction.md`，授权、持久化与结果契约见 `arckit/tech/arcorbit/release-workspace-solution.md`。
 
 | `project-workbench/` | ✅ | V2 已采纳为完整正式原型，消费 visual light 橙色强调；覆盖资料、成果、可变安排、消息与草稿连续性、运行概况、Thing 独立入口、四组业务导航与完整个人中心、异常恢复与窄窗；已移除全局项目列表及资源入口。验证见 verification*.json；不代表生产实现通过。 |
 

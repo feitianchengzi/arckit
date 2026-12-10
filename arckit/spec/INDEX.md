@@ -18,7 +18,7 @@
   - arcorbit-platform-capabilities.md ArcOrbit 多产品研发平台：定义 Work-owned 同步、本地 Task Projection、全局产品集、Feedback 双向会话新鲜度/同记录恢复与独立产品反馈中心。🟡 (498行)
   - arcorbit-work-management.md ArcOrbit Work 待办管理：定义统一 Project Catalog、覆盖安装自愈、本地状态查询、跨产品受控替换及 Automation 消费边界。🟡 (116行)
   - arcorbit-product-management.md Product 工作台与管理：定义产品导航、仓库产品状态与资产、Idea 接入。🟡 (118行)
-  - arcorbit-release-workspace.md Release：项目发布方式、团队共享、Chat 双入口与本机历史。🟡 (42行)
+  - arcorbit-release-workspace.md Release：产品发布方式、普通 Chat 维护、共享运行记录与结果动作。🟢 (21行)
   - arcorbit-scene-skills.md Engineering 内置 Skills：可信安装后集合、紧凑场景管理、核心保护与非内置隔离。🟢 (64行)
   - arcorbit-planned-workspaces.md ArcOrbit 工作空间：定义产品与生命周期导航、Chat 能力和工作区边界。🟡 (187行)
   - arcorbit-organization-management.md ArcOrbit 组织治理：组织范围、项目权限、同组织成员直接添加、独立邀请加入与分页。✅ (171行)

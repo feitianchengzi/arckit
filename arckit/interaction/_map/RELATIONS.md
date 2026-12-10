@@ -27,7 +27,7 @@ Workset 成员与顶部查看范围的交集决定 Today 项目栏成员；Today
 
 ## Chat and Planned Workspaces
 
-`chat-workspace/` 定义绑定本地 Product Workspace 的真实 Codex 自由对话、原位工作区绑定、session/thread 生命周期、流式消息、停止、权限、删除和失败恢复；`idea-workspace/` 定义创意探索、团队讨论与正式项目转换预览；`release-workspace/` 定义已有工作区上的真实终端、Git、源码、构建与场景 Agent；`operations-workspace/` 定义外部市场动作和效果信号回流；`engineering-profile/` 把 Project/Case State 的软件工程定义与维护预期事实、实现现状和问题定位的领域 Skills 组合为一个 Domain Profile，并明确排除 entry skills。
+`chat-workspace/` 定义绑定本地 Product Workspace 的真实 Codex 自由对话、原位工作区绑定、session/thread 生命周期、流式消息、停止、权限、删除和失败恢复；`idea-workspace/` 定义创意探索、团队讨论与正式项目转换预览；`release-workspace/` 定义发布方式、运行与结果；`operations-workspace/` 定义外部市场动作和效果信号回流；`engineering-profile/` 把 Project/Case State 的软件工程定义与维护预期事实、实现现状和问题定位的领域 Skills 组合为一个 Domain Profile，并明确排除 entry skills。
 
 Chat、Operations 和 Engineering 消费 `arckit/spec/agentic-software-development/arcorbit-planned-workspaces.md`。Chat 通过 `arckit/tech/arcorbit/desktop-execution-solution.md` 复用 Codex transport 与中性消息投影，并在 Composer 持有当前会话 Model/Level，同时隔离 state-driven Runtime、Automation 默认值、lease 和 ledger；它不提供 Idea/Work 转换。Engineering 通过 `arckit/tech/arcorbit/scene-skills-solution.md` 投影 ArcOrbit 内置 Skills 的可信安装后集合、紧凑场景管理和失败恢复，不展示或操作用户自行安装的 Skills。Idea 的产品转换使用独立 Product 规格，Release 本地执行使用独立 Release 规格；外部渠道发布和 Operations 外部动作仍依实际接入。
 
@@ -81,7 +81,7 @@ Intervention Workbench 从 Command Center 的人工关注项或历史运行按�
 
 Product 管理以 `arckit/spec/agentic-software-development/arcorbit-product-management.md` 为产品源，技术协议在 `arckit/tech/arcorbit/product-management-solution.md`；页面为 `product-list` → `product-detail`、`idea-workspace` → `idea-add`，Today 通过 `today-workspace/product-continuity.html` 续接原对象。原 Lifecycle 页面保持独立。
 
-Release 本地交付工作台：产品源为 arckit/spec/agentic-software-development/arcorbit-release-workspace.md，技术源为 arckit/tech/arcorbit/release-workspace-solution.md，页面源为 arckit/interaction/release-workspace/interaction.md。发布页沿用产品工作台的项目选择，中间保留项目发布和工作区，概览／Agent 通过按需右侧面板访问。项目工作树提供发布定义，Chat 与 Release 共用发布服务和本机历史；工作区工具复用已有项目绑定与会话基础层。
+Release 复用产品选择。普通 Chat 与页面共用发布方式、运行身份及本机历史。产品规则见 `arckit/spec/agentic-software-development/arcorbit-release-workspace.md`，页面与操作见 `arckit/interaction/release-workspace/interaction.md`，授权、持久化与结果契约见 `arckit/tech/arcorbit/release-workspace-solution.md`。
 
 `project-workbench/interaction.md` 对应 `arckit/spec/agentic-software-development/arcorbit-project-workbench.md` 与 `arckit/interaction/project-workbench/`，生产实现位于 `runtime/arcorbit/src/workbench/` 和独立 project-workbench renderer 模块。
 

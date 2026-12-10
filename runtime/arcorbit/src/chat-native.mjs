@@ -246,7 +246,22 @@ export function createChatNative({runManager,workSync,workbench,automation,chat,
     }
    };
    await verifyTurn();
-   return release(String(ctx.project.id),ctx.local.path,args,verifyTurn);
+   const result=await release(String(ctx.project.id),ctx.local.path,args,verifyTurn,turn.releaseMaintenance);
+   if(args.action==='start' && result?.id && !result.cancelled){
+    const nativeResult={action:'publication.start',run_id:result.id,project_id:result.project_id,name:result.definition.name};
+    await updateStore(store=>{
+     const session=findSessionById(store,sessionId)?.session;
+     if(!session || session.workbench_account_scope!==turn.scope || session.remote_project_id!==String(ctx.project.id))return store;
+     const messages=store.messages[sessionId] ||= [];
+     if(!messages.some(message=>message.native_result?.run_id===result.id)){
+      messages.push({id:'NATIVE-'+randomUUID(),session_id:sessionId,role:'tool',kind:'tool',status:'completed',
+       content:'发布运行已记录',native_result:nativeResult,created_at:new Date().toISOString()});
+     }
+     return store;
+    });
+    chat.notifyNative?.(sessionId);
+   }
+   return result;
   }
   if(params.tool===consultationTool.name && consultations){
    const assertActive=async()=>{
@@ -441,7 +456,7 @@ export function createChatNative({runManager,workSync,workbench,automation,chat,
   }
   await updateStore(store=>{const s=findSessionById(store,sessionId).session;s.workbench_account_scope=ctx.scope;s.remote_project_id=String(ctx.project?.id || '');return store});
   turns.set(sessionId,{projectId:project.id,scope:ctx.scope,workspace:project.path,requestId,userText:scheduled?'':text,
-   startAuto,scheduled,scheduleCreation,remoteProjectId:ctx.project?.id ? String(ctx.project.id) : ''});
+   startAuto,scheduled,scheduleCreation,releaseMaintenance:{approved:false},remoteProjectId:ctx.project?.id ? String(ctx.project.id) : ''});
   const env=await bridge.environment({projectId:project.id,taskId:sessionId,runId:sessionId});
   const options=workbenchAgentOptions(env,scheduled?[...tools,scheduledResultTool]:tools);
   if(scheduled)return {prompt:`ArcOrbit 定时计划触发了本轮，关联待办 #${task.id}。按固定计划及本轮说明工作。收束前调用 arcorbit_scheduled_result 提交结论。完成须附具体产物或条件证据；缺用户输入时提交 waiting 并说明所需输入。${scheduled.allowAuto?'计划已授权在确有需要时提交 auto 交接。':''}\n\n${text}`,

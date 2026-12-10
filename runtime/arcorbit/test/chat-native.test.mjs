@@ -13,7 +13,7 @@ import {createReleaseCoordinator} from '../src/release/release-coordinator.mjs';
 import {listWorkspaceFiles} from '../src/release/workspace-files.mjs';
 import {createScheduledTaskService} from '../src/scheduling/service.mjs';
 import {createScheduledTaskManagement} from '../src/scheduling/management.mjs';
-async function fixture(t,{autoAssociate=false,accountId=7,consultationPlatform,withRelease=false,releaseAdapter,releaseSkills,confirm=async()=>true,scheduling=false}={}){
+async function fixture(t,{autoAssociate=false,accountId=7,consultationPlatform,withRelease=false,releaseAdapter,releaseSkills,confirm=async()=>true,confirmMaintenance,scheduling=false}={}){
  const root=await mkdtemp(join(tmpdir(),'chat-native-'));await writeFile(join(root,'README.md'),'file context');
  const db=createDesktopStore({dataDir:root,runsDir:join(root,'runs'),storePath:join(root,'store.json')});
  await db.updateStore(s=>{s.projects.push({id:'local',name:'Project',path:root});s.automation.project_bindings={p:'local'};return s});
@@ -41,7 +41,7 @@ async function fixture(t,{autoAssociate=false,accountId=7,consultationPlatform,w
  }
  const release=withRelease ? createReleaseCoordinator({dataDir:join(root,'release-state'),
   getPlatform:async()=>({projects:[{id:'p',name:'Project',local_project_path:root}]}),
-  getAccountScope:async()=>account,getSettings:runManager.getSettings,getCodexExecutable:()=>'codex',createAdapter:releaseAdapter,resolveSceneSkills:releaseSkills,confirm}) : null;
+  getAccountScope:async()=>account,getSettings:runManager.getSettings,getCodexExecutable:()=>'codex',createAdapter:releaseAdapter,resolveSceneSkills:releaseSkills,confirm,confirmMaintenance}) : null;
  const scheduledService=scheduling ? createScheduledTaskService({dataDir:join(root,'schedules'),clock:()=>Date.parse('2026-12-07T00:00:00Z')}) : null;
  const scheduledPlans=scheduling ? createScheduledTaskManagement({service:scheduledService,getContext:async()=>({scope:account,
   projects:[{id:'p',name:'Project',workspace_id:'local'}]})}) : null;
@@ -609,6 +609,8 @@ test('ordinary Chat saves and runs arbitrary project methods using the same Rele
   return tool(options,{action:'start',id:method.id,revision:saved.revision,inputs:{VALUE:'review value'}});
  });
  assert.equal(result.error,undefined);
+ const receipt=result.snapshot.messages.find(message=>message.native_result?.action==='publication.start');
+ assert.deepEqual(receipt?.native_result,{action:'publication.start',run_id:result.result.id,project_id:'p',name:'客户验收'});
  const command = (action,input)=>release.command(action,{...input,project_id:'p'});
  assert.equal((await release.detail('p')).definitions.length,2);
  const second=(await command('publication.list')).find(item=>item.definition.id==='preview-team');
@@ -621,6 +623,36 @@ test('ordinary Chat saves and runs arbitrary project methods using the same Rele
  }
  assert.deepEqual(runs.map(run=>[run.id,run.status,run.origin]),[[ui.id,'completed','release'],[result.result.id,'completed','chat']]);
  assert.match((await command('publication.read',{id:result.result.id})).log,/review value/);
+});
+
+test('Chat grants maintenance only for the current turn and keeps archived release history', async t => {
+ const requests = [];
+ const {send,release} = await fixture(t,{withRelease:true,
+  confirmMaintenance:async request => { requests.push(request); return requests.length === 1 ? 'turn' : false; },
+  confirm:async () => false});
+ const tool = (options,args) => options.dynamicToolProvider({tool:'arcorbit_release',arguments:args});
+ const command = (action,input) => release.command(action,{...input,project_id:'p'});
+ const definition = {version:1,id:'local-package',name:'本机安装包',purpose:'验收安装包',
+  executor:{kind:'command',command:'true'},completion:{kind:'execution'}};
+ const first = await send('',async options => {
+  const saved = await tool(options,{action:'save',definition,revision:null});
+  const changed = await tool(options,{action:'save',definition:{...definition,name:'更新后'},revision:saved.revision});
+  assert.equal(changed.project_id,'p');
+  assert.equal(changed.operation,'更新');
+  assert.deepEqual(await tool(options,{action:'start',id:definition.id,revision:changed.revision}),{cancelled:true});
+  await assert.rejects(tool(options,{action:'archive',id:definition.id,revision:saved.revision}),/其他操作/);
+  return tool(options,{action:'archive',id:definition.id,revision:changed.revision});
+ },{text:'检查项目现有维护工作并按需同步。'});
+ assert.equal(first.error,undefined);
+ assert.equal(requests.length,1);
+ assert.equal(requests[0].allowTurn,true);
+ assert.equal(first.result.definition.archived,true);
+ assert.deepEqual(await command('publication.history'),[]);
+ await assert.rejects(command('publication.start',{id:definition.id,revision:first.result.revision}),/已归档/);
+ const next = await send(first.id,options => tool(options,{action:'save',revision:first.result.revision,
+  definition:{...definition,archived:false}}));
+ assert.deepEqual(next.result,{cancelled:true});
+ assert.equal(requests.length,2);
 });
 
 test('Agent release from plain Chat and Release binds a current on-demand invocation and real receipt references',async t=>{

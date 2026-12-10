@@ -5,7 +5,7 @@ import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import electron from 'electron';
 
-test('Release operates real Git, PTY, tasks, source editor and shared scene Chat', {
+test('Release publishes from the product view and opens results, run history and its Chat receipt', {
   skip: process.env.ARCORBIT_RELEASE_ELECTRON_TEST !== '1' && 'set ARCORBIT_RELEASE_ELECTRON_TEST=1 for real Electron verification'
 }, async () => {
   const env = { ...process.env };

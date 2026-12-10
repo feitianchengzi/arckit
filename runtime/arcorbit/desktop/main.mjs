@@ -457,7 +457,14 @@ app.whenReady().then(async () => {
     resolveSceneSkills: root => sceneSkillManager.resolveScene("chat", root),
     spawnHost: () => utilityProcess.fork(join(runtimeRoot, "src/release/process-host.mjs"), [], { serviceName: "ArcOrbit Terminal", stdio: "pipe" }),
     confirm: async ({title, message, detail}) => (await dialog.showMessageBox(mainWindow, {type:"warning", title, message, detail, buttons:["取消", "执行"], defaultId:0, cancelId:0})).response === 1,
-    openPath: async path => { const error = await shell.openPath(path); if(error) throw new Error(error); }
+    confirmMaintenance: async ({title, message, detail, allowTurn}) => {
+      const buttons = allowTurn ? ["取消", "允许一次", "允许本轮维护"] : ["取消", "允许一次"];
+      const {response} = await dialog.showMessageBox(mainWindow, {type:"question",title,message,detail,buttons,defaultId:0,cancelId:0});
+      return response === 2 ? "turn" : response === 1;
+    },
+    openPath: async path => { const error = await shell.openPath(path); if(error) throw new Error(error); },
+    revealPath: path => shell.showItemInFolder(path),
+    openExternal: url => shell.openExternal(url)
   });
   releaseCoordinator.onEvent(event => {
     if (event.type === 'changed') void chatGit?.refreshAll();

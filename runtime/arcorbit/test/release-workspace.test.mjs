@@ -53,6 +53,10 @@ test('release definitions travel by Git and old runs retain the executed definit
  await c.close(); c=open();
  assert.equal((await invoke('publication.read',{id:started.id})).definition.name,'渠道 B');
  assert.equal((await c.detail('11')).definitions[0].definition.name,'验证 B');
+ const archived=await invoke('publication.archive',{id:original.id,revision:updated.revision});
+ assert.equal(archived.definition.archived,true);
+ assert.equal((await invoke('publication.read',{id:started.id})).definition.name,'渠道 B');
+ await assert.rejects(invoke('publication.start',{id:original.id,revision:archived.revision}),/已归档/);
 });
 
 test('a Git release verifies a real isolated remote ref and records that precise completion',async t=>{
@@ -80,4 +84,78 @@ test('a Git release verifies a real isolated remote ref and records that precise
  const evidence=run.evidence.find(item=>item.kind==='git_ref');
  assert.equal(evidence.id,(await f.git.revparse(['HEAD'])).trim());
  assert.equal(evidence.verification,'observed');
+});
+
+test('failed and interrupted publications retain accurate status and log',async t=>{
+ const f=await fixture(t);
+ const dataDir=join(f.dir,'release-state');
+ const owner={scope:'user',id:'11',path:f.root};
+ const definition={version:1,id:'fixture-failure',name:'执行失败',purpose:'验证过程状态',
+  executor:{kind:'command',command:'echo failure-log; exit 23'},completion:{kind:'execution'}};
+ await mkdir(dataDir);
+ await writeFile(join(dataDir,'publications.json'),JSON.stringify({version:1,runs:[{
+  id:'previous-run',scope:owner.scope,project_id:owner.id,workspace:owner.path,definition,status:'running',
+  created_at:new Date().toISOString(),process_id:'previous-run',evidence:[]
+ }]}));
+ await writeFile(join(dataDir,'executions.json'),JSON.stringify({version:1,records:[{
+  id:'previous-run',scope:owner.scope,project_id:owner.id,workspace:owner.path,status:'running',log:'last known output'
+ }]}));
+
+ const coordinator=createReleaseCoordinator({dataDir,getPlatform:async()=>({projects:[
+  {id:owner.id,name:'A',local_project_path:owner.path}
+ ]}),getAccountScope:async()=>owner.scope,getSettings:async()=>({}),confirm:async()=>true});
+ t.after(()=>coordinator.close());
+ const command=(action,input)=>coordinator.command(action,{...input,project_id:owner.id});
+
+ const previous=await command('publication.read',{id:'previous-run'});
+ assert.equal(previous.status,'interrupted');
+ assert.equal(previous.log,'last known output');
+
+ const saved=await command('publication.save',{revision:null,definition});
+ const started=await command('publication.start',{id:definition.id,revision:saved.revision});
+ let run;
+ for(let index=0;index<100;index++){
+  run=await command('publication.read',{id:started.id});
+  if(run.status==='failed')break;
+  await new Promise(resolve=>setTimeout(resolve,20));
+ }
+ assert.equal(run.status,'failed');
+ assert.match(run.log,/failure-log/);
+ assert.equal(run.evidence.find(item=>item.kind==='process')?.exit_code,23);
+});
+
+test('stopping a published Agent run ends its own session and retains its reported result',async t=>{
+ const f=await fixture(t);
+ let finish;
+ const cancelled=new Promise(resolve=>{finish=resolve;});
+ const coordinator=createReleaseCoordinator({dataDir:join(f.dir,'state'),getPlatform:async()=>({projects:[
+  {id:'11',name:'A',local_project_path:f.root}
+ ]}),getAccountScope:async()=> 'user',getSettings:async()=>({}),getCodexExecutable:()=> 'codex',confirm:async()=>true,
+ createAdapter:()=>({async *runTurn({options}){
+  await options.onThreadBound({threadId:'stop-test'});
+  yield {type:'codex.turn.started',turn_id:'turn'};
+  await options.dynamicToolProvider({tool:'release_report_receipt',arguments:{kind:'channel',id:'draft-1',url:'https://example.invalid/1'}});
+  await cancelled;
+  yield {type:'codex.turn.completed',turn:{status:'interrupted'}};
+ },async interrupt(){finish();},close(){finish();}})});
+ t.after(()=>coordinator.close());
+ const command=(action,input)=>coordinator.command(action,{...input,project_id:'11'});
+ const saved=await command('publication.save',{revision:null,definition:{version:1,id:'agent-stop',name:'停止执行',purpose:'隔离测试',
+  executor:{kind:'agent',prompt:'Read the isolated test fixture.'},completion:{kind:'external'}}});
+ const started=await command('publication.start',{id:'agent-stop',revision:saved.revision});
+ let run;
+ for(let index=0;index<100;index++){
+  run=await command('publication.read',{id:started.id});
+  if(run.results.length)break;
+  await new Promise(resolve=>setTimeout(resolve,20));
+ }
+ assert.equal(run.results[0]?.id,'draft-1');
+ await command('publication.stop',{id:started.id});
+ for(let index=0;index<100;index++){
+  run=await command('publication.read',{id:started.id});
+  if(run.status==='stopped')break;
+  await new Promise(resolve=>setTimeout(resolve,20));
+ }
+ assert.equal(run.status,'stopped');
+ assert.equal(run.results[0]?.verification,'reported');
 });

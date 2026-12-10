@@ -1,8 +1,8 @@
-# Release 本地能力架构
+# Release 能力架构
 
 ## 分层与复用
 
-Release Coordinator 属于 Desktop 应用层，消费现有 Catalog/Workspace Control、账号作用域、ChatCoordinator 和 Codex adapter。TerminalService、RepositoryService、WorkspaceFiles、TaskService 不依赖 Renderer，也不进入 Automation Kernel。UI 命令和场景动态工具调用同一服务。项目身份由主进程解析，Renderer 不能通过任意路径冒充已绑定项目。
+Release Coordinator 属于 Desktop 应用层，消费现有 Catalog/Workspace Control、账号作用域、ChatCoordinator 和 Codex adapter。TerminalService、RepositoryService、WorkspaceFiles、TaskService 不依赖 Renderer，也不进入 Automation Kernel。UI 命令和普通 Chat 的发布工具调用同一发布服务。项目身份由主进程解析，Renderer 不能通过任意路径冒充已绑定项目。通用终端、Git、源码与构建服务可由各自调用方使用；Release 页面只消费发布操作和关联运行。
 
 ## 第三方依赖
 
@@ -28,21 +28,23 @@ merge/rebase/cherry-pick 冲突是可恢复状态，返回真实 Git 结果；co
 
 ## Agent
 
-Release 复用 ConversationSurface、ConversationComposer、ChatStateCoordinator 与 ChatCoordinator。getTurnContext 注入当前项目、操作引用和动态工具，工具由主进程持有。工具输入校验、账号和工作区检查在确定性服务执行，Agent 的文本不改变业务成功状态。源码修改可由原生 Agent 文件能力完成，文件观察与 Git 刷新负责呈现结果。
+单次发布的 Agent 会话复用 ConversationSurface、ChatStateCoordinator 与 ChatCoordinator，支持阅读和处理该次审批。普通项目 Chat 负责维护方式。getTurnContext 注入当前项目和动态工具，工具由主进程持有。工具输入、账号和工作区由确定性服务检查，业务状态依据实际执行及回执更新。
 
 长操作返回 operation ID；日志分页读取。Agent 默认使用任务/专属终端，写用户终端需明确选择。对话停止与任务停止独立。thread/start 注册动态工具，恢复由现有 adapter 和实际 Codex 协议保证，不创建额外 Controller/Worker thread。
 
 ## 项目发布定义和运行
 
-工作树权威来源为绑定工作区下的 `.arcorbit/releases/<id>.json`。版本 1 使用 `version`、`id`、`name`、`purpose`、可选 `target`、`inputs`、`source`、`executor` 与 `completion`。文件名匹配稳定 ID，目录与文件禁止符号链接。写入复用文本基线校验和原子替换；新文件独占创建，逐条返回不支持版本、路径和解析错误。通过工作区刷新重新发现当前文件，已存在的无配置项目以空列表处理。
+工作树权威来源为绑定工作区下的 `.arcorbit/releases/<id>.json`。版本 1 使用 `version`、`id`、`name`、`purpose`、可选 `target`、`inputs`、`source`、`executor` 与 `completion`。可选 `archived` 默认为 false，归档以版本校验写回原定义。原稳定 ID 和已有运行引用保持可读。文件名匹配稳定 ID，目录与文件禁止符号链接。写入复用文本基线校验和原子替换；新文件独占创建，逐条返回不支持版本、路径和解析错误。通过工作区刷新重新发现当前文件，已存在的无配置项目以空列表处理。
 
 `source` 声明当前工作区或要求清洁的已检出提交。带有 Git 工作区的运行保存分支、HEAD 与是否含未提交改动。输入为项目声明的具名文本参数；命令通过独立的 `ARCORBIT_RELEASE_INPUT_<NAME>` 环境变量读取，Shell 文本来自定义。命令可设置工作区内的相对目录。Agent 使用保存的指令、输入与当前场景的可用依赖；按需声明使用限定的技能引用和宿主发起的本次调用。
 
 主进程共享发布服务承接 Release IPC 和普通 Chat 的项目级工具，解析账号和工作区，使用定义内容摘要及源状态约束一次运行。每次先持久化发布记录与定义快照，随后委派到 ProcessService 或独立的发布会话；运行 ID 关联两类执行及证据，重启恢复时核对现有执行结果。通用终端、构建记录和发布历史按各自生命周期维护。
 
-完成条件包括 `execution`、`artifact`、`git-ref` 和 `external`。产物条件使用工作区相对 `path` 并核对运行前后的实际文件。Git 条件指定已配置的 `remote` 与完整 `ref`，核对远端实读结果是否命中本次来源 SHA 或执行过程中报告的最终提交 SHA。命令可在单行以 `ARCORBIT_RELEASE_RECEIPT=` 接 JSON 回执，Agent 可通过会话工具提交回执。回执包含 `kind`、`id` 和可选的 `url`。外部回执区分报告与核验，渠道/API 的专用查询不属于当前版本。历史保存定义快照、来源、工作区、参数、执行关联及证据；定义变化或移除后仍可读取旧记录。
+完成条件包括 `execution`、`artifact`、`git-ref` 和 `external`。产物条件使用工作区相对 `path` 并核对运行前后的实际文件。Git 条件指定已配置的 `remote` 与完整 `ref`，核对远端实读结果是否命中本次来源 SHA 或执行过程中报告的最终提交 SHA。命令用单行 `ARCORBIT_RELEASE_RECEIPT=` 后接 JSON 报告结果，Agent 用 `release_report_receipt` 提交同一结构。`artifact` 使用相对 `path`，`preview` 使用 `id` 和 `url`，Git、CI、渠道及部署使用 `id` 和可选 `url`。运行中的有效凭证持续关联到该次执行。历史保存定义快照、来源、工作区、参数、执行关联及证据；定义变化或移除后仍可读取旧记录。
 
-普通 Chat 的 `arcorbit_release` 工具支持检查定义、保存、启动和读取运行历史。该工具从当前会话解析已绑定项目和工作区，写入或发布的确认绑定实际命令或 Agent 指令；确认后复核归属、定义摘要与启动时的 Git 状态。发布 Agent 会话使用 Chat 的技能场景规则，用户从 Release 历史打开会话处理权限请求或查阅结果。
+普通 Chat 的 `arcorbit_release` 解析当前有效回合的账号、项目和工作区。查询、保存、归档、启动和运行读取沿用同一身份。保存和归档沿用桌面预览，项目维护授权可覆盖本次有效普通 Chat 回合，回合结束或身份失配后失效。启动使用独立确认，确认后复核归属、定义摘要及代码来源。Chat 启动回执持久化产品与运行 ID，Renderer 用此身份打开相同 Release 记录。
+
+发布停止按运行 ID 解析受管理命令或该次 Agent 会话。读取记录与打开文件分开，打开时重新校验账号、项目、原工作区、记录的结果及实际路径。多个结果可通过凭证和已观察产物恢复，旧记录兼容既有凭证。链接使用经过校验的 HTTP(S) 地址。预览的已知本机可用性只依据受管理进程或本机端口的当前观察；外部渠道链接由用户打开，链接及已报告编号不会升级交付核验。执行状态、交付核验状态和结果可用性作为不同的事实投影。
 
 ## IPC、恢复与扩展
 

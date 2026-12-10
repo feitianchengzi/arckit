@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { createProductStore } from '../product-store.mjs';
 import { readReleaseDefinition, releaseInputValues } from './release-definitions.mjs';
 import { workspacePath } from './workspace-files.mjs';
+import { inspectPublicationResult, publicationResults, releaseReceipt } from './publication-results.mjs';
 
 const active = status => ['starting','running','stopping'].includes(status);
 const now = () => new Date().toISOString();
@@ -20,23 +21,24 @@ async function localArtifact(owner, path) {
   }
 }
 
-export function externalReceipt(value) {
-  if (!value || !['git','ci','channel','deployment'].includes(value.kind)) throw Error('外部凭证类型无效。');
-  if (typeof value.id !== 'string' || !value.id.trim() || value.id.length > 512) throw Error('请提供有效的外部编号或引用。');
-  let url = '';
-  if (value.url) {
-    const parsed = new URL(value.url);
-    if (!['https:','http:'].includes(parsed.protocol) || parsed.username || parsed.password || parsed.href.length > 2048) throw Error('外部凭证链接无效。');
-    url = parsed.href;
-  }
-  return {kind:value.kind,id:value.id,url,verification:'reported'};
-}
-
 function commandReceipts(log) {
   return String(log).split(/[\r\n]+/).filter(line => line.startsWith('ARCORBIT_RELEASE_RECEIPT=')).slice(-20).flatMap(line => {
-    try { return [externalReceipt(JSON.parse(line.slice('ARCORBIT_RELEASE_RECEIPT='.length)))]; }
+    try { return [releaseReceipt(JSON.parse(line.slice('ARCORBIT_RELEASE_RECEIPT='.length)))]; }
     catch { return []; }
   });
+}
+
+function sameReceipt(left,right) {
+  return left.kind===right.kind && left.id===right.id && left.path===right.path && left.url===right.url;
+}
+
+function mergeReceipts(existing,added) {
+  const results = [...existing];
+  for (const receipt of added) {
+    if (results.length >= 100) break;
+    if (!results.some(item=>sameReceipt(item,receipt))) results.push(receipt);
+  }
+  return results;
 }
 
 export function createPublicationService({dataDir,processes,git,verifyOwner,confirm,runtimeEnv,onChange,agents}) {
@@ -87,10 +89,19 @@ export function createPublicationService({dataDir,processes,git,verifyOwner,conf
   }
 
   async function settleCommand(run,process) {
-    if (active(process.status)) return run;
     const owner = ownerOf(run);
     const result = await processes.read(owner,process.id);
-    const evidence = [{kind:'process',id:process.id,exit_code:result.exit_code ?? null},...commandReceipts(result.log)];
+    const receipts = mergeReceipts(run.evidence,commandReceipts(result.log));
+    if (active(result.status)) {
+      const stopping = result.status === 'stopping' && run.status !== 'stopping';
+      if (!stopping && receipts.length === run.evidence.length) return run;
+      return update(owner,run.id,record => {
+        if (!active(record.status)) return;
+        if (stopping) record.status = 'stopping';
+        record.evidence = mergeReceipts(record.evidence,receipts);
+      });
+    }
+    const evidence = [{kind:'process',id:process.id,exit_code:result.exit_code ?? null},...receipts];
     const completion = await assessCompletion(owner,run,result.status,evidence);
     return update(owner,run.id,record => {
       if (!active(record.status)) return;
@@ -122,7 +133,7 @@ export function createPublicationService({dataDir,processes,git,verifyOwner,conf
     const project = runs.filter(run => run.scope === owner.scope && run.project_id === owner.id);
     const refreshed = await Promise.all(project.map(reconcile));
     return refreshed.filter(run => (!definition_id || run.definition.id === definition_id) && (!status || run.status === status))
-      .reverse().map(({log,scope,artifact_before,...run}) => run);
+      .reverse().map(({log,scope,artifact_before,...run}) => ({...run,results:publicationResults(run.evidence)}));
   }
 
   async function sourceFor(owner,definition) {
@@ -137,6 +148,7 @@ export function createPublicationService({dataDir,processes,git,verifyOwner,conf
     const files = await readReleaseDefinition(owner.path,previous?.definition.id ?? input.id);
     if (files.revision !== input.revision) throw Error('发布方式已更新，请重新读取后准备运行。');
     const {definition} = files;
+    if (definition.archived) throw Error('此发布方式已归档。');
     const params = releaseInputValues(definition,input.inputs);
     const {executor,completion} = definition;
     if (executor.kind === 'agent' && !agents) throw Error('当前环境未配置发布 Agent。');
@@ -146,8 +158,10 @@ export function createPublicationService({dataDir,processes,git,verifyOwner,conf
     if (previous?.status === 'awaiting_evidence' && ['external','git-ref'].includes(previous.definition.completion.kind) &&
       input.external_checked !== true) throw Error('请先核对上次外部发布结果，再明确确认重试。');
     if (!(await stat(cwd)).isDirectory()) throw Error('运行目录不可用。');
-    const summary = [owner.name,owner.path,definition.name,definition.target,source?.commit,source?.dirty ? '含未提交改动' : '',
-      executor.command || executor.prompt,completion.kind === 'git-ref' && `${completion.remote} ${completion.ref}`,executor.skill && `Skill: ${executor.skill}`,
+    const summary = [owner.name,owner.path,definition.name,definition.target || '项目工作区',
+      [source?.branch,source?.commit,source?.dirty ? '含未提交改动' : ''].filter(Boolean).join(' · '),
+      executor.kind === 'command' ? '命令行' : 'Agent',executor.command || executor.prompt,
+      completion.kind === 'git-ref' && `${completion.remote} ${completion.ref}`,executor.skill && `Skill: ${executor.skill}`,
       ...Object.entries(params).map(([key,value]) => `${key} = ${value}`)].filter(Boolean).join('\n');
     if (!await confirm({title:'运行项目发布方式',message:summary,detail:completion.description || '确认本次发布的配置、目标和代码来源。'})) return {cancelled:true};
     await verifyTurn();
@@ -179,18 +193,18 @@ export function createPublicationService({dataDir,processes,git,verifyOwner,conf
       if (executor.kind === 'agent') {
         const session = await agents.start(owner,record,{
           receipt:async value => {
-            const receipt = externalReceipt(value);
+            const receipt = releaseReceipt(value);
             await update(owner,record.id,run => {
               if (!active(run.status)) throw Error('此发布执行已结束。');
               if (run.evidence.length >= 100) throw Error('该运行的外部凭证已达到上限。');
-              if (!run.evidence.some(item=>item.kind === receipt.kind && item.id === receipt.id)) run.evidence.push(receipt);
+              if (!run.evidence.some(item=>sameReceipt(item,receipt))) run.evidence.push(receipt);
             });
             return receipt;
           },
           settled:async ({session,cancelled}) => {
-            const status = cancelled || session?.status === 'interrupted' ? 'interrupted'
-              : session?.status === 'completed' ? 'completed' : 'failed';
             const settled = await lookup(owner,record.id);
+            const status = cancelled || session?.status === 'interrupted' ? (settled.status === 'stopping' ? 'stopped' : 'interrupted')
+              : session?.status === 'completed' ? 'completed' : 'failed';
             const evidence = [{kind:'agent_turn',id:session?.id || '',status:session?.status || 'failed'},...settled.evidence];
             const result = await assessCompletion(owner,record,status,evidence,session?.error || '');
             await update(owner,record.id,run => Object.assign(run,{...result,ended_at:now(),session_id:session?.id || run.session_id}));
@@ -221,9 +235,39 @@ export function createPublicationService({dataDir,processes,git,verifyOwner,conf
 
   async function read(owner,id) {
     const run = await reconcile(await lookup(owner,id));
-    if (!active(run.status) || !run.process_id) return run;
+    const results = await Promise.all(publicationResults(run.evidence).map(async result => {
+      const {location,...state} = await inspectPublicationResult(owner,run,result);
+      return state;
+    }));
+    if (!active(run.status) || !run.process_id) return {...run,results};
     const process = await processes.read(ownerOf(run),run.process_id);
-    return {...run,log:process.log,log_truncated:process.log_truncated};
+    return {...run,results,log:process.log,log_truncated:process.log_truncated};
   }
-  return {list,start,read};
+
+  async function result(owner,id,key) {
+    const run = await reconcile(await lookup(owner,id));
+    const published = publicationResults(run.evidence).find(item=>item.key===key);
+    if (!published) throw Error('此结果不属于所选发布运行。');
+    return inspectPublicationResult(owner,run,published);
+  }
+
+  async function stop(owner,id) {
+    const run = await reconcile(await lookup(owner,id));
+    if (!active(run.status) || run.status === 'stopping') return run;
+    if (run.definition.executor.kind === 'command' && run.process_id) {
+      const process = await processes.control(ownerOf(run),run.process_id,'stop');
+      return settleCommand(run,process);
+    }
+    if (!run.session_id) throw Error('发布正在准备，请稍后停止。');
+    await verifyOwner(ownerOf(run));
+    await update(ownerOf(run),id,record => { if (active(record.status)) record.status = 'stopping'; });
+    try {
+      await agents.action(ownerOf(run),run,{action:'stop'});
+    } catch (error) {
+      await update(ownerOf(run),id,record => { if (record.status === 'stopping') record.status = run.status; });
+      throw error;
+    }
+    return lookup(owner,id);
+  }
+  return {list,start,read,result,stop};
 }
