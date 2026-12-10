@@ -13,7 +13,7 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
+  queue: max
 
 jobs:
   validate:
@@ -43,12 +43,69 @@ jobs:
           npm test --workspace @arckit/feedback-console
           npm test --workspace @arckit/feedback-sdk-web
 
+  changes:
+    name: Detect affected web applications
+    if: github.event_name == 'push' && !github.event.deleted
+    runs-on: ubuntu-latest
+    outputs:
+      todo: ${{ steps.detect.outputs.todo }}
+      console: ${{ steps.detect.outputs.console }}
+      sdk: ${{ steps.detect.outputs.sdk }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Select deployment targets
+        id: detect
+        shell: bash
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          todo=false
+          console=false
+          sdk=false
+
+          if ! git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+            echo "::warning::Previous release commit is unavailable. Selecting all web applications."
+            todo=true
+            console=true
+            sdk=true
+          else
+            changed_paths="$RUNNER_TEMP/web-deploy-changed-paths"
+            git diff --no-renames --name-only -z "$BEFORE_SHA" "$GITHUB_SHA" -- > "$changed_paths"
+            while IFS= read -r -d '' path; do
+              case "$path" in
+                apps/todo-web/*) todo=true ;;
+                apps/feedback-console/*) console=true ;;
+                apps/feedback-sdk-web/*) sdk=true ;;
+                package.json|package-lock.json|.npmrc)
+                  todo=true
+                  console=true
+                  sdk=true
+                  break
+                  ;;
+              esac
+            done < "$changed_paths"
+          fi
+
+          printf 'todo=%s\nconsole=%s\nsdk=%s\n' "$todo" "$console" "$sdk" >> "$GITHUB_OUTPUT"
+          printf 'Deployment targets: Todo Web=%s, Feedback Console=%s, Feedback SDK=%s\n' "$todo" "$console" "$sdk"
+
   deploy:
     name: Deploy SDK and host applications
-    if: github.event_name == 'push'
-    needs: validate
+    needs: [validate, changes]
+    if: >-
+      needs.changes.outputs.todo == 'true' ||
+      needs.changes.outputs.console == 'true' ||
+      needs.changes.outputs.sdk == 'true'
     runs-on: ubuntu-latest
     environment: production
+    env:
+      DEPLOY_TODO: ${{ needs.changes.outputs.todo }}
+      DEPLOY_CONSOLE: ${{ needs.changes.outputs.console }}
+      DEPLOY_SDK: ${{ needs.changes.outputs.sdk }}
     steps:
       - uses: actions/checkout@v4
 
@@ -61,6 +118,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+
+      - name: Notify Feishu deployment started
+        id: feishu_start
+        continue-on-error: true
+        env:
+          FEISHU_WEBHOOK_URL: ${{ secrets.FEISHU_WEBHOOK_URL }}
+          FEISHU_SIGNING_SECRET: ${{ secrets.FEISHU_SIGNING_SECRET }}
+        run: python .github/scripts/notify-feishu.py starting
 
       - name: Validate deployment configuration
         shell: bash
@@ -86,24 +151,41 @@ jobs:
           FEEDBACK_SDK_PARENT_ORIGINS: ${{ vars.FEEDBACK_SDK_PARENT_ORIGINS }}
         run: |
           node <<'NODE'
-          const required = [
-            'TODO_OSS_ACCESS_KEY_ID', 'TODO_OSS_ACCESS_KEY_SECRET',
-            'FEEDBACK_OSS_ACCESS_KEY_ID', 'FEEDBACK_OSS_ACCESS_KEY_SECRET',
-            'TODO_WEB_FEEDBACK_API_KEY',
-            'TODO_OSS_ENDPOINT', 'TODO_OSS_BUCKET_NAME', 'TODO_OSS_CUSTOM_DOMAIN',
-            'FEEDBACK_OSS_ENDPOINT', 'FEEDBACK_OSS_BUCKET_NAME', 'FEEDBACK_OSS_CUSTOM_DOMAIN',
-            'WORKSHOP_API_URL', 'GATEWAY_URL',
-            'TODO_WEB_FEEDBACK_SDK_URL', 'FEEDBACK_CONSOLE_SDK_URL',
-            'FEEDBACK_CONSOLE_SDK_PROJECT_ID', 'FEEDBACK_SDK_PARENT_ORIGINS',
-          ];
-          const consoleProjectId = Number(process.env.FEEDBACK_CONSOLE_SDK_PROJECT_ID);
-          const v2Projects = (process.env.FEEDBACK_CONSOLE_V2_PROJECT_IDS ?? '').trim();
-          const v2ProjectIds = v2Projects.split(',').map(Number)
-            .filter(id => Number.isInteger(id) && id > 0);
-          const consoleUsesV2 = v2Projects === '*' || v2ProjectIds.includes(consoleProjectId);
-          if (!consoleUsesV2) {
-            required.push('FEEDBACK_CONSOLE_SDK_API_KEY');
+          const deployTodo = process.env.DEPLOY_TODO === 'true';
+          const deployConsole = process.env.DEPLOY_CONSOLE === 'true';
+          const deploySdk = process.env.DEPLOY_SDK === 'true';
+          const required = ['GATEWAY_URL'];
+
+          if (deployTodo || deployConsole) {
+            required.push('WORKSHOP_API_URL');
           }
+          if (deployTodo) {
+            required.push(
+              'TODO_OSS_ACCESS_KEY_ID', 'TODO_OSS_ACCESS_KEY_SECRET',
+              'TODO_OSS_ENDPOINT', 'TODO_OSS_BUCKET_NAME', 'TODO_OSS_CUSTOM_DOMAIN',
+              'TODO_WEB_FEEDBACK_API_KEY', 'TODO_WEB_FEEDBACK_SDK_URL',
+            );
+          }
+          if (deployConsole || deploySdk) {
+            required.push(
+              'FEEDBACK_OSS_ACCESS_KEY_ID', 'FEEDBACK_OSS_ACCESS_KEY_SECRET',
+              'FEEDBACK_OSS_ENDPOINT', 'FEEDBACK_OSS_BUCKET_NAME', 'FEEDBACK_OSS_CUSTOM_DOMAIN',
+            );
+          }
+          if (deploySdk) {
+            required.push('FEEDBACK_SDK_PARENT_ORIGINS');
+          }
+          if (deployConsole) {
+            required.push('FEEDBACK_CONSOLE_SDK_URL', 'FEEDBACK_CONSOLE_SDK_PROJECT_ID');
+            const consoleProjectId = Number(process.env.FEEDBACK_CONSOLE_SDK_PROJECT_ID);
+            const v2Projects = (process.env.FEEDBACK_CONSOLE_V2_PROJECT_IDS ?? '').trim();
+            const v2ProjectIds = v2Projects.split(',').map(Number)
+              .filter(id => Number.isInteger(id) && id > 0);
+            if (v2Projects !== '*' && !v2ProjectIds.includes(consoleProjectId)) {
+              required.push('FEEDBACK_CONSOLE_SDK_API_KEY');
+            }
+          }
+
           const missing = required.filter(name => !process.env[name]?.trim());
           if (missing.length > 0) {
             console.error('Missing production secrets/variables: ' + missing.join(' '));
@@ -112,11 +194,23 @@ jobs:
           NODE
 
       - name: Install deployment dependencies
+        shell: bash
         run: |
-          npm ci -w @arckit/todo-web -w @arckit/feedback-console -w @arckit/feedback-sdk-web
+          workspaces=()
+          if [[ "$DEPLOY_TODO" == true ]]; then
+            workspaces+=(-w @arckit/todo-web)
+          fi
+          if [[ "$DEPLOY_CONSOLE" == true ]]; then
+            workspaces+=(-w @arckit/feedback-console)
+          fi
+          if [[ "$DEPLOY_SDK" == true ]]; then
+            workspaces+=(-w @arckit/feedback-sdk-web)
+          fi
+          npm ci "${workspaces[@]}"
           python -m pip install --disable-pip-version-check oss2==2.19.1 python-dotenv==1.2.1
 
       - name: Build production SDK
+        if: env.DEPLOY_SDK == 'true'
         working-directory: apps/feedback-sdk-web
         env:
           VITE_PUBLIC_BASE: /sdk
@@ -126,6 +220,7 @@ jobs:
         run: npm run build
 
       - name: Build production Todo Web
+        if: env.DEPLOY_TODO == 'true'
         working-directory: apps/todo-web
         env:
           VITE_API_URL: ${{ vars.WORKSHOP_API_URL }}
@@ -135,6 +230,7 @@ jobs:
         run: npm run build
 
       - name: Build production Feedback Console
+        if: env.DEPLOY_CONSOLE == 'true'
         working-directory: apps/feedback-console
         env:
           VITE_PUBLIC_BASE: /console
@@ -150,6 +246,8 @@ jobs:
         run: npm run build
 
       - name: Deploy Feedback SDK
+        id: upload_sdk
+        if: env.DEPLOY_SDK == 'true'
         env:
           OSS_ACCESS_KEY_ID: ${{ secrets.FEEDBACK_OSS_ACCESS_KEY_ID }}
           OSS_ACCESS_KEY_SECRET: ${{ secrets.FEEDBACK_OSS_ACCESS_KEY_SECRET }}
@@ -162,6 +260,8 @@ jobs:
         run: python apps/feedback-sdk-web/scripts/deploy-feedback-sdk.py
 
       - name: Deploy Todo Web
+        id: upload_todo
+        if: env.DEPLOY_TODO == 'true'
         env:
           OSS_ACCESS_KEY_ID: ${{ secrets.TODO_OSS_ACCESS_KEY_ID }}
           OSS_ACCESS_KEY_SECRET: ${{ secrets.TODO_OSS_ACCESS_KEY_SECRET }}
@@ -172,6 +272,8 @@ jobs:
         run: python apps/todo-web/script/deploy-oss.py
 
       - name: Deploy Feedback Console
+        id: upload_console
+        if: env.DEPLOY_CONSOLE == 'true'
         env:
           OSS_ACCESS_KEY_ID: ${{ secrets.FEEDBACK_OSS_ACCESS_KEY_ID }}
           OSS_ACCESS_KEY_SECRET: ${{ secrets.FEEDBACK_OSS_ACCESS_KEY_SECRET }}
@@ -183,3 +285,17 @@ jobs:
           SYNC_ROOT_INDEX: '1'
           ROOT_INDEX_TARGET: /console
         run: python apps/feedback-console/script/deploy-feedback-console.py
+
+      - name: Notify Feishu deployment result
+        if: >-
+          !cancelled() &&
+          (steps.feishu_start.outcome == 'success' || steps.feishu_start.outcome == 'failure')
+        continue-on-error: true
+        env:
+          FEISHU_WEBHOOK_URL: ${{ secrets.FEISHU_WEBHOOK_URL }}
+          FEISHU_SIGNING_SECRET: ${{ secrets.FEISHU_SIGNING_SECRET }}
+          DEPLOY_STATUS: ${{ job.status }}
+          SDK_UPLOAD_RESULT: ${{ steps.upload_sdk.outcome }}
+          TODO_UPLOAD_RESULT: ${{ steps.upload_todo.outcome }}
+          CONSOLE_UPLOAD_RESULT: ${{ steps.upload_console.outcome }}
+        run: python .github/scripts/notify-feishu.py "$DEPLOY_STATUS"

@@ -1,0 +1,38 @@
+name: Test Feishu Deployment Notifications
+
+on:
+  push:
+    branches:
+      - release/v0.1.0
+    paths:
+      - .github/workflows/feishu-notification-smoke-test.yml
+
+permissions:
+  contents: read
+
+jobs:
+  notify:
+    name: Send simulated Todo Web notifications
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Send Feishu test messages
+        shell: bash
+        env:
+          DEPLOY_TODO: 'true'
+          TODO_UPLOAD_RESULT: success
+          FEISHU_WEBHOOK_URL: ${{ secrets.FEISHU_WEBHOOK_URL }}
+          FEISHU_SIGNING_SECRET: ${{ secrets.FEISHU_SIGNING_SECRET }}
+        run: |
+          start_status=0
+          python .github/scripts/notify-feishu.py starting --test || start_status=$?
+          python .github/scripts/notify-feishu.py success --test
+          exit "$start_status"
