@@ -41,9 +41,7 @@ def load_env_config():
         load_dotenv(env_file)
         print_colored(f"✓ 从 {env_file} 加载配置", Colors.GREEN)
     else:
-        print_colored(f"❌ 未找到 .env 文件: {env_file}", Colors.RED)
-        print_colored("请创建 .env 文件并配置 OSS 相关参数", Colors.YELLOW)
-        sys.exit(1)
+        print_colored("✓ 未找到 .env，使用进程环境变量", Colors.GREEN)
     
     # 读取配置
     access_key_id = os.getenv('OSS_ACCESS_KEY_ID')
@@ -55,7 +53,7 @@ def load_env_config():
     
     # 验证必需参数
     if not all([access_key_id, access_key_secret, endpoint, bucket_name]):
-        print_colored("❌ .env 文件中缺少必需的 OSS 配置", Colors.RED)
+        print_colored("❌ 缺少必需的 OSS 配置", Colors.RED)
         print_colored("必需参数：", Colors.YELLOW)
         print_colored("  - OSS_ACCESS_KEY_ID", Colors.YELLOW)
         print_colored("  - OSS_ACCESS_KEY_SECRET", Colors.YELLOW)

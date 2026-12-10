@@ -9,6 +9,7 @@
     "build": "vite build",
     "build:check": "tsc && vite build",
     "build:export": "./script/build-vite.sh",
+    "deploy:oss": "bash ./script/deploy-oss.sh",
     "test": "vitest run",
     "preview": "vite preview",
     "lint": "eslint . --ext ts,tsx --report-unused-disable-directives --max-warnings 0"
