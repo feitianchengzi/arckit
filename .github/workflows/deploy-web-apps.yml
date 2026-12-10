@@ -82,27 +82,34 @@ jobs:
           TODO_WEB_FEEDBACK_SDK_URL: ${{ vars.TODO_WEB_FEEDBACK_SDK_URL }}
           FEEDBACK_CONSOLE_SDK_URL: ${{ vars.FEEDBACK_CONSOLE_SDK_URL }}
           FEEDBACK_CONSOLE_SDK_PROJECT_ID: ${{ vars.FEEDBACK_CONSOLE_SDK_PROJECT_ID }}
+          FEEDBACK_CONSOLE_V2_PROJECT_IDS: ${{ vars.FEEDBACK_CONSOLE_V2_PROJECT_IDS }}
           FEEDBACK_SDK_PARENT_ORIGINS: ${{ vars.FEEDBACK_SDK_PARENT_ORIGINS }}
         run: |
-          set -euo pipefail
-          required=(
-            TODO_OSS_ACCESS_KEY_ID TODO_OSS_ACCESS_KEY_SECRET
-            FEEDBACK_OSS_ACCESS_KEY_ID FEEDBACK_OSS_ACCESS_KEY_SECRET
-            TODO_WEB_FEEDBACK_API_KEY FEEDBACK_CONSOLE_SDK_API_KEY
-            TODO_OSS_ENDPOINT TODO_OSS_BUCKET_NAME TODO_OSS_CUSTOM_DOMAIN
-            FEEDBACK_OSS_ENDPOINT FEEDBACK_OSS_BUCKET_NAME FEEDBACK_OSS_CUSTOM_DOMAIN
-            WORKSHOP_API_URL GATEWAY_URL
-            TODO_WEB_FEEDBACK_SDK_URL FEEDBACK_CONSOLE_SDK_URL
-            FEEDBACK_CONSOLE_SDK_PROJECT_ID FEEDBACK_SDK_PARENT_ORIGINS
-          )
-          missing=()
-          for name in "${required[@]}"; do
-            if [[ -z "${!name:-}" ]]; then missing+=("$name"); fi
-          done
-          if (( ${#missing[@]} )); then
-            echo "Missing production secrets/variables: ${missing[*]}" >&2
-            exit 1
-          fi
+          node <<'NODE'
+          const required = [
+            'TODO_OSS_ACCESS_KEY_ID', 'TODO_OSS_ACCESS_KEY_SECRET',
+            'FEEDBACK_OSS_ACCESS_KEY_ID', 'FEEDBACK_OSS_ACCESS_KEY_SECRET',
+            'TODO_WEB_FEEDBACK_API_KEY',
+            'TODO_OSS_ENDPOINT', 'TODO_OSS_BUCKET_NAME', 'TODO_OSS_CUSTOM_DOMAIN',
+            'FEEDBACK_OSS_ENDPOINT', 'FEEDBACK_OSS_BUCKET_NAME', 'FEEDBACK_OSS_CUSTOM_DOMAIN',
+            'WORKSHOP_API_URL', 'GATEWAY_URL',
+            'TODO_WEB_FEEDBACK_SDK_URL', 'FEEDBACK_CONSOLE_SDK_URL',
+            'FEEDBACK_CONSOLE_SDK_PROJECT_ID', 'FEEDBACK_SDK_PARENT_ORIGINS',
+          ];
+          const consoleProjectId = Number(process.env.FEEDBACK_CONSOLE_SDK_PROJECT_ID);
+          const v2Projects = (process.env.FEEDBACK_CONSOLE_V2_PROJECT_IDS ?? '').trim();
+          const v2ProjectIds = v2Projects.split(',').map(Number)
+            .filter(id => Number.isInteger(id) && id > 0);
+          const consoleUsesV2 = v2Projects === '*' || v2ProjectIds.includes(consoleProjectId);
+          if (!consoleUsesV2) {
+            required.push('FEEDBACK_CONSOLE_SDK_API_KEY');
+          }
+          const missing = required.filter(name => !process.env[name]?.trim());
+          if (missing.length > 0) {
+            console.error('Missing production secrets/variables: ' + missing.join(' '));
+            process.exitCode = 1;
+          }
+          NODE
 
       - name: Install deployment dependencies
         run: |

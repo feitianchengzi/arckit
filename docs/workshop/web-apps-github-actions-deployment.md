@@ -34,7 +34,7 @@ OSS AccessKey 按上传步骤注入。
 | `FEEDBACK_OSS_ACCESS_KEY_ID` | Feedback bucket 最小权限 RAM AccessKey ID |
 | `FEEDBACK_OSS_ACCESS_KEY_SECRET` | Feedback bucket 最小权限 RAM AccessKey Secret |
 | `TODO_WEB_FEEDBACK_API_KEY` | Todo 构建期 Feedback API Key |
-| `FEEDBACK_CONSOLE_SDK_API_KEY` | Console 构建期 Feedback SDK API Key |
+| `FEEDBACK_CONSOLE_SDK_API_KEY` | Console 使用旧版 API Key 模式时必填。如果 `FEEDBACK_CONSOLE_V2_PROJECT_IDS` 为 `*` 或包含 Console 的项目 ID，Console 使用短期会话，此项可以留空。 |
 
 前端 `VITE_*` 值会进入浏览器产物；上述两个 API Key 不是服务器密钥，仍应限制权限并支持轮换。
 OSS AccessKey 只传给上传脚本，不会进入 Vite 产物。
