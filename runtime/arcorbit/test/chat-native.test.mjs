@@ -13,7 +13,7 @@ import {createReleaseCoordinator} from '../src/release/release-coordinator.mjs';
 import {listWorkspaceFiles} from '../src/release/workspace-files.mjs';
 import {createScheduledTaskService} from '../src/scheduling/service.mjs';
 import {createScheduledTaskManagement} from '../src/scheduling/management.mjs';
-async function fixture(t,{autoAssociate=false,accountId=7,consultationPlatform,withRelease=false,releaseAdapter,releaseSkills,confirm=async()=>true,confirmMaintenance,scheduling=false}={}){
+async function fixture(t,{autoAssociate=false,accountId=7,consultationPlatform,withRelease=false,releaseAdapter,releaseSkills,confirm=async()=>true,scheduling=false}={}){
  const root=await mkdtemp(join(tmpdir(),'chat-native-'));await writeFile(join(root,'README.md'),'file context');
  const db=createDesktopStore({dataDir:root,runsDir:join(root,'runs'),storePath:join(root,'store.json')});
  await db.updateStore(s=>{s.projects.push({id:'local',name:'Project',path:root});s.automation.project_bindings={p:'local'};return s});
@@ -41,13 +41,30 @@ async function fixture(t,{autoAssociate=false,accountId=7,consultationPlatform,w
  }
  const release=withRelease ? createReleaseCoordinator({dataDir:join(root,'release-state'),
   getPlatform:async()=>({projects:[{id:'p',name:'Project',local_project_path:root}]}),
-  getAccountScope:async()=>account,getSettings:runManager.getSettings,getCodexExecutable:()=>'codex',createAdapter:releaseAdapter,resolveSceneSkills:releaseSkills,confirm,confirmMaintenance}) : null;
+  getAccountScope:async()=>account,getSettings:runManager.getSettings,getCodexExecutable:()=>'codex',createAdapter:releaseAdapter,resolveSceneSkills:releaseSkills,confirm}) : null;
  const scheduledService=scheduling ? createScheduledTaskService({dataDir:join(root,'schedules'),clock:()=>Date.parse('2026-12-07T00:00:00Z')}) : null;
  const scheduledPlans=scheduling ? createScheduledTaskManagement({service:scheduledService,getContext:async()=>({scope:account,
   projects:[{id:'p',name:'Project',workspace_id:'local'}]})}) : null;
  native=createChatNative({release:release?.projectTool,autoAssociate,consultations,runManager,workSync,workbench,automation,chat,getAccountScope:async()=>account,resolveSceneSkills:scene,scheduledPlans});
  t.after(async()=>{await chat.close();await native.close();await workbench.close();await release?.close();await rm(root,{recursive:true,force:true})});
- async function send(session_id,fn,extra={}){operation=fn;result=turnError=undefined;const snapshot=await chat.send({session_id,project_id:'local',text:'request',client_request_id:'request-'+(++counter),...extra});const id=snapshot.selected_session_id;for(let i=0;i<100;i++){await new Promise(r=>setTimeout(r,10));const s=(await chat.getSnapshot({session_id:id})).sessions.find(s=>s.id===id);if(!['starting','running'].includes(s?.status))return {id,result,error:turnError,snapshot:await chat.getSnapshot({session_id:id})}}throw Error('turn timeout')}
+ async function send(session_id,fn,extra={},approvalDecision){
+  operation=fn;
+  result=turnError=undefined;
+  const started=await chat.send({session_id,project_id:'local',text:'request',client_request_id:'request-'+(++counter),...extra});
+  const id=started.selected_session_id;
+  for(let i=0;i<100;i++){
+   await new Promise(resolve=>setTimeout(resolve,10));
+   const snapshot=await chat.getSnapshot({session_id:id});
+   const status=snapshot.sessions.find(session=>session.id===id)?.status;
+   const approval=snapshot.pending_approvals.find(message=>message.session_id===id && message.approval_method==='publication.maintenance');
+   if(approvalDecision && approval){
+    await chat.decideApproval({session_id:id,request_id:approval.approval_request_id,decision:approvalDecision});
+   }else if(!['starting','running'].includes(status)){
+    return {id,result,error:turnError,snapshot};
+   }
+  }
+  throw Error('turn timeout');
+ }
  const call=(options,args)=>options.dynamicToolProvider({tool:'arcorbit_todo',arguments:args});
  return {chat,native,workbench,consultations,release,runManager,db,work,runtime,automation,bindings,calls,send,call,scheduledPlans,scheduledService,setAccount:v=>account=v,getOptions:()=>latestOptions,setOperation:fn=>operation=fn};
 }
@@ -607,8 +624,9 @@ test('ordinary Chat saves and runs arbitrary project methods using the same Rele
   const saved=await tool(options,{action:'save',definition:method,revision:null});
   await tool(options,{action:'save',definition:{...method,id:'preview-team',name:'团队预览'},revision:null});
   return tool(options,{action:'start',id:method.id,revision:saved.revision,inputs:{VALUE:'review value'}});
- });
+ },{},'accept');
  assert.equal(result.error,undefined);
+ assert.equal(result.snapshot.messages.filter(message=>message.approval_method==='publication.maintenance').length,2);
  const receipt=result.snapshot.messages.find(message=>message.native_result?.action==='publication.start');
  assert.deepEqual(receipt?.native_result,{action:'publication.start',run_id:result.result.id,project_id:'p',name:'客户验收'});
  const command = (action,input)=>release.command(action,{...input,project_id:'p'});
@@ -625,15 +643,24 @@ test('ordinary Chat saves and runs arbitrary project methods using the same Rele
  assert.match((await command('publication.read',{id:result.result.id})).log,/review value/);
 });
 
-test('Chat grants maintenance only for the current turn and keeps archived release history', async t => {
- const requests = [];
- const {send,release} = await fixture(t,{withRelease:true,
-  confirmMaintenance:async request => { requests.push(request); return requests.length === 1 ? 'turn' : false; },
-  confirm:async () => false});
+test('release maintenance approval stays in the requesting Chat and expires at the end of its turn', async t => {
+ const nativeDialogs = [];
+ const {send,release,chat} = await fixture(t,{withRelease:true,
+  confirm:async request => { nativeDialogs.push(request.title); return false; }});
  const tool = (options,args) => options.dynamicToolProvider({tool:'arcorbit_release',arguments:args});
  const command = (action,input) => release.command(action,{...input,project_id:'p'});
  const definition = {version:1,id:'local-package',name:'本机安装包',purpose:'验收安装包',
   executor:{kind:'command',command:'true'},completion:{kind:'execution'}};
+ const other = await send('',async () => {},{text:'另一个对话'});
+ const waitForTurn = async (id,status) => {
+  for (let i=0;i<100;i++) {
+   const snapshot=await chat.getSnapshot({session_id:id});
+   if(snapshot.sessions.find(session=>session.id===id)?.status===status)return snapshot;
+   await new Promise(resolve=>setTimeout(resolve,10));
+  }
+  assert.fail(`Chat did not become ${status}`);
+ };
+ let archived;
  const first = await send('',async options => {
   const saved = await tool(options,{action:'save',definition,revision:null});
   const changed = await tool(options,{action:'save',definition:{...definition,name:'更新后'},revision:saved.revision});
@@ -641,18 +668,48 @@ test('Chat grants maintenance only for the current turn and keeps archived relea
   assert.equal(changed.operation,'更新');
   assert.deepEqual(await tool(options,{action:'start',id:definition.id,revision:changed.revision}),{cancelled:true});
   await assert.rejects(tool(options,{action:'archive',id:definition.id,revision:saved.revision}),/其他操作/);
-  return tool(options,{action:'archive',id:definition.id,revision:changed.revision});
+  archived = await tool(options,{action:'archive',id:definition.id,revision:changed.revision});
  },{text:'检查项目现有维护工作并按需同步。'});
  assert.equal(first.error,undefined);
- assert.equal(requests.length,1);
- assert.equal(requests[0].allowTurn,true);
- assert.equal(first.result.definition.archived,true);
+ const approval = first.snapshot.messages.find(message=>message.kind==='approval');
+ assert.equal(approval.approval_title,'创建项目发布方式');
+ assert.equal(approval.approval_allow_turn,true);
+ assert.match(approval.content,/Project\n本机安装包\ntrue/);
+ assert.match(approval.content,/\.arcorbit\/releases\/local-package\.json/);
+ assert.deepEqual(await command('publication.list'),[]);
+ assert.deepEqual(nativeDialogs,[]);
+ await chat.select({session_id:other.id});
+ const background = await chat.getSnapshot();
+ assert.equal(background.selected_session_id,other.id);
+ assert.equal(background.messages.some(message=>message.kind==='approval'),false);
+ assert.equal(background.pending_approvals[0].session_id,first.id);
+ await assert.rejects(chat.decideApproval({session_id:other.id,request_id:approval.approval_request_id,decision:'accept_turn'}),/no longer active/);
+ await chat.select({session_id:first.id});
+ await chat.decideApproval({session_id:first.id,request_id:approval.approval_request_id,decision:'accept_turn'});
+ const completed = await waitForTurn(first.id,'completed');
+ assert.equal(completed.messages.filter(message=>message.kind==='approval').length,1);
+ assert.equal(completed.messages.find(message=>message.kind==='approval').status,'completed');
+ assert.equal(archived.definition.archived,true);
+ assert.deepEqual(nativeDialogs,['运行项目发布方式']);
  assert.deepEqual(await command('publication.history'),[]);
- await assert.rejects(command('publication.start',{id:definition.id,revision:first.result.revision}),/已归档/);
- const next = await send(first.id,options => tool(options,{action:'save',revision:first.result.revision,
-  definition:{...definition,archived:false}}));
- assert.deepEqual(next.result,{cancelled:true});
- assert.equal(requests.length,2);
+ await assert.rejects(command('publication.start',{id:definition.id,revision:archived.revision}),/已归档/);
+ const restore = options => tool(options,{action:'save',revision:archived.revision,definition:{...definition,archived:false}});
+ const next = await send(first.id,restore);
+ const pending = next.snapshot.pending_approvals.find(message=>message.session_id===first.id);
+ assert.equal(pending.approval_title,'更新项目发布方式');
+ await chat.decideApproval({session_id:first.id,request_id:pending.approval_request_id,decision:'decline'});
+ const declined = await waitForTurn(first.id,'completed');
+ assert.equal(declined.messages.find(message=>message.approval_request_id===pending.approval_request_id).status,'failed');
+ assert.equal((await command('publication.list'))[0].revision,archived.revision);
+
+ const stopped = await send(first.id,restore);
+ const stoppedApproval = stopped.snapshot.pending_approvals.find(message=>message.session_id===first.id);
+ await chat.interrupt({session_id:first.id});
+ const interrupted = await waitForTurn(first.id,'interrupted');
+ assert.deepEqual(interrupted.pending_approvals,[]);
+ await assert.rejects(chat.decideApproval({session_id:first.id,request_id:stoppedApproval.approval_request_id,decision:'accept'}),/no longer active/);
+ assert.equal((await command('publication.list'))[0].revision,archived.revision);
+ assert.deepEqual(nativeDialogs,['运行项目发布方式']);
 });
 
 test('Agent release from plain Chat and Release binds a current on-demand invocation and real receipt references',async t=>{
@@ -674,7 +731,7 @@ test('Agent release from plain Chat and Release binds a current on-demand invoca
  const result=await send('',async options=>{
   const saved=await call(options,{action:'save',revision:null,definition:d});
   return call(options,{action:'start',id:d.id,revision:saved.revision});
- });
+ },{},'accept');
  assert.equal(result.error,undefined);
  assert.match(result.result.session_id,/^CHAT-/);
  const command=(action,input)=>release.command(action,{...input,project_id:'p'});

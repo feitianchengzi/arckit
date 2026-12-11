@@ -1,6 +1,6 @@
 export const publicationTool = {
   name:'arcorbit_release',
-  description:'Manage release methods and runs in the bound project. Use list, save and archive as needed for authorized project maintenance, and summarize the changes. The app handles any required approval. Use the latest revision for edits and runs. Launch only when the user separately asks to release now. A run receipt records execution, with delivery evidence reported separately.',
+  description:'Manage release methods and runs in the bound project. Use list, save and archive as needed for authorized project maintenance, and summarize the changes. When required, save and archive request approval in this conversation. A cancelled request does not save changes. Use the latest revision for edits and runs. Launch only when the user separately asks to release now. A run receipt records execution, with delivery evidence reported separately.',
   inputSchema:{
     type:'object',additionalProperties:false,required:['action'],
     properties:{

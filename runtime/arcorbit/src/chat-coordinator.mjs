@@ -426,7 +426,16 @@ export function createChatCoordinator({
         configuration,
         normalizeCodexSettings(settings.codex).chat
       );
-      const context = await getTurnContext({ project, sessionId, text, nativeContext, requestId, startAuto, scheduled, yoloMode: configuration.yoloMode });
+      const completion = owner.completion;
+      const ownsTurn = () => owners.get(sessionId) === owner && owner.completion === completion
+        && owner.adapterStarted && !owner.cancelled;
+      const requestTurnApproval = async request => {
+        if (!ownsTurn()) return false;
+        const decision = await requestApproval(sessionId, { ...request, request_id: `APP-${idFactory()}` });
+        return ownsTurn() ? decision : false;
+      };
+      const context = await getTurnContext({ project, sessionId, text, nativeContext, requestId, startAuto, scheduled,
+        yoloMode: configuration.yoloMode, requestApproval: requestTurnApproval });
       if (owner.cancelled) return;
       const skillFingerprint = context.options?.sceneSkillBinding?.fingerprint || '';
       if (owner.skillFingerprint && owner.skillFingerprint !== skillFingerprint) {
@@ -546,7 +555,8 @@ export function createChatCoordinator({
     const pending = pendingApprovals.get(approvalKey(sessionId, requestId));
     if (!pending) throw new Error("This approval request is no longer active.");
     if (pending.session_id !== sessionId) throw new Error("Approval request ownership mismatch.");
-    await pending.resolve(input.decision === "accept");
+    const decision = input.decision === "accept_turn" && pending.allowTurn ? "turn" : input.decision === "accept";
+    await pending.resolve(decision);
     return getSnapshot({ session_id: sessionId });
   }
 
@@ -722,13 +732,14 @@ export function createChatCoordinator({
     const pending = {
       session_id: sessionId,
       request_id: requestId,
+      allowTurn: request.allowTurn === true,
       async resolve(value) {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
         pendingApprovals.delete(key);
         await updateApprovalMessage(sessionId, requestId, value ? "completed" : "failed").catch(() => {});
-        resolvePromise(Boolean(value));
+        resolvePromise(value);
       }
     };
     pendingApprovals.set(key, pending);
@@ -744,10 +755,12 @@ export function createChatCoordinator({
         session_id: sessionId,
         role: "system",
         kind: "approval",
-        content: approvalSummary(request),
+        content: request.summary || approvalSummary(request),
         status: "pending",
         approval_request_id: requestId,
         approval_method: request.method,
+        ...(request.title ? { approval_title: request.title } : {}),
+        ...(pending.allowTurn ? { approval_allow_turn: true } : {}),
         turn_id: session.turn_id,
         created_at: now(),
         updated_at: now()
@@ -763,9 +776,12 @@ export function createChatCoordinator({
 
   async function updateApprovalMessage(sessionId, requestId, status) {
     await mutateChatSession(sessionId, (session, store) => {
-      const message = (store.messages[sessionId] || []).find((item) => item.approval_request_id === requestId);
+      const messages = store.messages[sessionId] || [];
+      const message = messages.find((item) => item.approval_request_id === requestId);
       if (message) { message.status = status; message.updated_at = now(); }
-      if (session.status === "waiting_approval") session.status = "running";
+      if (session.status === "waiting_approval" && !messages.some(item => item.kind === "approval" && item.status === "pending")) {
+        session.status = "running";
+      }
       session.updated_at = now();
     });
     changed("chat.approval.decided", sessionId);
@@ -975,6 +991,8 @@ function publicMessage(message) {
     status: String(message.status || "completed"),
     approval_request_id: String(message.approval_request_id || ""),
     approval_method: String(message.approval_method || ""),
+    ...(message.approval_title ? { approval_title: String(message.approval_title) } : {}),
+    ...(message.approval_allow_turn === true ? { approval_allow_turn: true } : {}),
     turn_id: String(message.turn_id || ""),
     created_at: String(message.created_at || ""),
     updated_at: String(message.updated_at || message.created_at || "")

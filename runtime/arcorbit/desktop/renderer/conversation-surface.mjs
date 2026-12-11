@@ -329,10 +329,15 @@ export function renderConversationSurfaceMessage(message, { formatTime = (value)
     return `<div class="chat-tool" ${identity}><span>${glyph}</span><span>${escapeHtml(message.content || "使用工具")}</span><small>${escapeHtml(messageStatusLabel(status))}</small></div>`;
   }
   if (type === "approval") {
+    const approvalButton = (decision, label, style) => `<button class="${style}-button" data-conversation-approval="${escapeHtml(message.approval_request_id)}" data-conversation-approval-decision="${decision}" type="button">${label}</button>`;
     const actions = status === "pending" && approvalEnabled
-      ? `<div class="chat-approval-actions"><button class="primary-button" data-conversation-approval="${escapeHtml(message.approval_request_id)}" data-conversation-approval-decision="accept" type="button">允许本次操作</button><button class="secondary-button" data-conversation-approval="${escapeHtml(message.approval_request_id)}" data-conversation-approval-decision="decline" type="button">拒绝</button></div>`
+      ? `<div class="chat-approval-actions">
+        ${approvalButton("accept", "允许本次操作", "primary")}
+        ${message.approval_allow_turn ? approvalButton("accept_turn", "允许本轮维护", "secondary") : ""}
+        ${approvalButton("decline", "拒绝", "secondary")}
+      </div>`
       : `<small>${status === "completed" ? "已允许" : status === "pending" ? "等待在任务控制面板处理" : "已拒绝或已失效"}</small>`;
-    return `<section class="chat-approval" ${identity}><p><strong>Codex 请求批准</strong><br>${escapeHtml(message.content)}</p>${actions}</section>`;
+    return `<section class="chat-approval" ${identity}><p><strong>${escapeHtml(message.approval_title || "Codex 请求批准")}</strong><br><span>${escapeHtml(message.content)}</span></p>${actions}</section>`;
   }
   if (type === "error") return `<div class="chat-error conversation-error" ${identity} role="alert">${escapeHtml(message.content)}</div>`;
   const user = type === "user";
@@ -364,6 +369,8 @@ function messageRenderSignature(message, type) {
     JSON.stringify(message.native_context||null),JSON.stringify(message.native_result||null),
     message.status || "", message.delivery_status || "", message.delivery_error || "",
     message.approval_request_id || "",
+    message.approval_title || "",
+    message.approval_allow_turn === true,
     message.actor_label || "",
     message.updated_at || message.created_at || ""
   ]);

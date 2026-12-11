@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import vm from "node:vm";
 import test from "node:test";
+import { JSDOM } from "jsdom";
 import {
   isConversationSurfaceMessageVisible,
   isTranscriptMessageVisible,
@@ -648,6 +649,38 @@ test("production Chat snapshots preserve an existing opt-out and the original Au
     assert.equal(payloads[0].auto_associate_task,false);
     assert.equal(payloads[0].start_auto,retryAuto?true:undefined);
     assert.equal(payloads[0].client_request_id,retryAuto?"REQUEST-AUTO":"NEW-ORDINARY-REQUEST");
+  }
+});
+
+test("release maintenance approval renders and sends its decision from the Chat transcript", async () => {
+  const source = await readFile(rendererPath, "utf8");
+  const start = source.indexOf("function normalizeChatSnapshot(");
+  const end = source.indexOf("function emptyChatSnapshot(", start);
+  const normalizeSnapshot = vm.runInNewContext(source.slice(start, end) + "\nnormalizeChatSnapshot", {
+    emptyChatSnapshot: () => ({ draft: {} })
+  });
+  const { messages } = normalizeSnapshot(chatSnapshot({ messages: [{
+    id: "APPROVAL", kind: "approval", status: "pending", approval_request_id: "RELEASE-REQUEST",
+    approval_title: "创建项目发布方式", approval_allow_turn: true, content: "Project A\n<script>command</script>"
+  }] }));
+  const dom = new JSDOM('<div id="conversation"></div><button id="jump" type="button"></button>');
+  try {
+    const { document } = dom.window;
+    const element = document.getElementById("conversation");
+    const decisions = [];
+    const surface = createConversationSurface({
+      element, jumpButton: document.getElementById("jump"), requestFrame: () => {},
+      onApproval: (message, decision) => decisions.push([message.approval_request_id, decision])
+    });
+    surface.render({ contextId: "CHAT-A", messages });
+    assert.equal(element.querySelector(".chat-approval strong").textContent, "创建项目发布方式");
+    assert.equal(element.querySelector(".chat-approval p > span").textContent, "Project A\n<script>command</script>");
+    const button = element.querySelector('[data-conversation-approval-decision="accept_turn"]');
+    assert.equal(button.textContent, "允许本轮维护");
+    button.click();
+    assert.deepEqual(decisions, [["RELEASE-REQUEST", "accept_turn"]]);
+  } finally {
+    dom.window.close();
   }
 });
 

@@ -28,7 +28,7 @@ test('release definitions travel by Git and old runs retain the executed definit
  let c=open();
  t.after(()=>c.close());
  const invoke=(action,input)=>c.command(action,{...input,project_id:'11'});
- const saved=await c.projectTool('11',f.root,{action:'save',definition:original,revision:null});
+ const saved=await invoke('publication.save',{definition:original,revision:null});
  await f.git.add(saved.path);
  await f.git.commit('Add project release method');
  await simpleGit(f.dir).clone(f.root,remote);

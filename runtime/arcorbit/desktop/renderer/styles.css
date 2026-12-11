@@ -693,7 +693,8 @@ body.is-resizing-work-inspector { cursor: col-resize; user-select: none; }
 .chat-tool span:nth-child(2) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-approval { width: 100%; max-width: 760px; min-width: 0; padding: 12px; border: 1px solid #e2c475; border-radius: 8px; background: #fffaf0; }
 .chat-approval p { margin: 0 0 10px; color: var(--ink-700); font-size: var(--type-label); }
-.chat-approval-actions { display: flex; gap: 8px; }
+.chat-approval p > span { white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-approval-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .conversation-error { margin: 0; }
 .chat-jump-latest { position: absolute; right: 24px; bottom: 104px; padding: 7px 10px; border: 1px solid var(--ink-200); border-radius: 999px; color: var(--ink-700); background: var(--paper); box-shadow: 0 5px 18px rgba(15, 23, 42, .12); cursor: pointer; }
 .chat-composer { padding: 12px max(24px, calc((100% - 760px) / 2)) 18px; border-top: 1px solid var(--ink-150); background: var(--paper); }

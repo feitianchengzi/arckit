@@ -415,7 +415,7 @@ export function createChatNative({runManager,workSync,workbench,automation,chat,
   return result;
  }
 
- async function turnContext({project,sessionId,text,nativeContext,requestId,startAuto=false,scheduled=null}){
+ async function turnContext({project,sessionId,text,nativeContext,requestId,startAuto=false,scheduled=null,requestApproval}){
   const binding=await resolveSceneSkills(project.path);const context=normalizeChatContext(nativeContext);
   for(const ref of context.refs){if(ref.project_id!==project.id)throw Error('引用属于其他项目。');if(ref.kind==='file')await workspacePath(project.path,ref.path||ref.id)}
   if(context.capability?.kind==='skill'&&!binding.skills.some(s=>s.name===context.capability.id))throw Error('该 Skill 已不可用。');
@@ -456,7 +456,7 @@ export function createChatNative({runManager,workSync,workbench,automation,chat,
   }
   await updateStore(store=>{const s=findSessionById(store,sessionId).session;s.workbench_account_scope=ctx.scope;s.remote_project_id=String(ctx.project?.id || '');return store});
   turns.set(sessionId,{projectId:project.id,scope:ctx.scope,workspace:project.path,requestId,userText:scheduled?'':text,
-   startAuto,scheduled,scheduleCreation,releaseMaintenance:{approved:false},remoteProjectId:ctx.project?.id ? String(ctx.project.id) : ''});
+   startAuto,scheduled,scheduleCreation,releaseMaintenance:{requestApproval,allowTurn:true},remoteProjectId:ctx.project?.id ? String(ctx.project.id) : ''});
   const env=await bridge.environment({projectId:project.id,taskId:sessionId,runId:sessionId});
   const options=workbenchAgentOptions(env,scheduled?[...tools,scheduledResultTool]:tools);
   if(scheduled)return {prompt:`ArcOrbit 定时计划触发了本轮，关联待办 #${task.id}。按固定计划及本轮说明工作。收束前调用 arcorbit_scheduled_result 提交结论。完成须附具体产物或条件证据；缺用户输入时提交 waiting 并说明所需输入。${scheduled.allowAuto?'计划已授权在确有需要时提交 auto 交接。':''}\n\n${text}`,

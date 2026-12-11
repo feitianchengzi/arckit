@@ -7047,6 +7047,8 @@ function normalizeChatSnapshot(value = {}) {
       status: String(message.status || "completed"),
       client_request_id: String(message.client_request_id || ""),
       approval_request_id: String(message.approval_request_id || ""),
+      approval_title: String(message.approval_title || ""),
+      approval_allow_turn: message.approval_allow_turn === true,
       created_at: String(message.created_at || ""),
       updated_at: String(message.updated_at || message.created_at || "")
     })) : [],
