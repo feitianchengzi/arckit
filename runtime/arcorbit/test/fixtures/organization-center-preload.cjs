@@ -25,6 +25,7 @@ const feedbackV2ImageTest = process.env.ARCORBIT_ELECTRON_FEEDBACK_V2_TEST === "
 const workAcceptanceReplacementTest = process.env.ARCORBIT_WORK_ACCEPTANCE_REPLACEMENT_TEST === "1";
 const workAcceptanceLogoutTest = process.env.ARCORBIT_WORK_ACCEPTANCE_LOGOUT_TEST === "1";
 const todayCreateIdentityMode = String(process.env.ARCORBIT_TODAY_CREATE_IDENTITY_MODE || "");
+const chatFilesNavigationFixture = process.env.ARCORBIT_CHAT_FILES_FIXTURE === "1";
 const chatStreamPerformanceTest = process.env.ARCORBIT_CHAT_STREAM_PERFORMANCE_FIXTURE === "1";
 const chatContentOverflowTest = process.env.ARCORBIT_CHAT_CONTENT_OVERFLOW_FIXTURE === "1";
 const codexSettingsFixture = process.env.ARCORBIT_CODEX_SETTINGS_FIXTURE === "1";
@@ -213,6 +214,17 @@ if (autoChatFixture) {
   chatMessages["CHAT-T-21"] = [{ id: "M-T-21", role: "assistant", content: "Outside Workset transcript", status: "completed" }];
 }
 if (process.env.ARCORBIT_CHAT_GIT_TEST === '1' || scheduledTasksFixture) { automation.projects[1].local_project_id='local-12'; automation.local_projects.push({id:'local-12',name:'无仓库项目',path:'/fixture/empty'}); }
+if (chatFilesNavigationFixture) {
+  for (const [id, name] of [["12", "Fixture B"], ["21", "Fixture C"]]) {
+    const localId = "local-" + id;
+    projects.find(project => project.id === id).local_project_id = localId;
+    automation.projects.find(project => project.id === id).local_project_id = localId;
+    automation.local_projects.push({id: localId, name, path: "/fixture/" + id});
+  }
+  platform.active_workset.project_ids = ["11", "12", "21"];
+  platform.worksets[0].project_ids = ["11", "12", "21"];
+  chatSessions.push({id: "CHAT-PROJECT-B", project_id: "local-12", title: "Project B session", status: "completed"});
+}
 const noOp = async () => ({});
 const fileNavigationDrafts = new Map();
 const testChatSnapshotValue = (requested = selectedChatSessionId) => ({
@@ -221,7 +233,7 @@ const testChatSnapshotValue = (requested = selectedChatSessionId) => ({
   sessions: chatSessions,
   selected_session_id: requested,
   messages: chatMessages[requested] || [],
-  draft: { project_id: "local-11", text: process.env.ARCORBIT_CHAT_FILES_FIXTURE === '1' ? fileNavigationDrafts.get(requested) || '' : '' }
+  draft: chatFilesNavigationFixture ? fileNavigationDrafts.get(requested) || {project_id: "local-11", text: ""} : {project_id: "local-11", text: ""}
 });
 const testChatSnapshot = async (input = {}) => {
   calls.push(["chatSnapshot", input]);
@@ -314,7 +326,12 @@ contextBridge.exposeInMainWorld("arckitDesktop", {
   createChat: async (input = {}) => {
     calls.push(["createChat", input]);
     if (scheduledTasksFixture) return ipcRenderer.invoke('test:scheduled-chat-draft', input);
-    if (process.env.ARCORBIT_CHAT_FILES_FIXTURE === '1') {fileNavigationDrafts.set(input.session_id || '',input.text || '');selectedChatSessionId=input.session_id||'';return testChatSnapshotValue();}
+    if (chatFilesNavigationFixture) {
+      const {session_id = "", ...draft} = input;
+      fileNavigationDrafts.set(session_id, draft);
+      selectedChatSessionId = session_id;
+      return input.response === "ack" ? {saved: true, session_id, project_id: draft.project_id} : testChatSnapshotValue();
+    }
     if (process.env.ARCORBIT_CHAT_SWITCH_STORAGE_FIXTURE === "1") return ipcRenderer.invoke("test:chat-switch-draft", input);
     if (process.env.ARCORBIT_CHAT_DRAFT_STORAGE_FIXTURE === "1") return ipcRenderer.invoke("test:chat-draft-save", input);
     return codexSettingsFixture ? testChatSnapshotValue("") : {};

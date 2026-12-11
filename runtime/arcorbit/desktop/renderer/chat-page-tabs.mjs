@@ -1,28 +1,195 @@
-// UI pages are independent from conversations; evicting a preview never deletes a chat.
-export function createChatPageTabs({coordinator,getTitle,changed}) {
-  const pages=[];let active='',project='',switching=false,lastSession='';
-  const capture=()=>{const p=pages.find(p=>p.id===active),state=coordinator.getState();if(p&&p.project===state.owner?.project_id){p.draft=state.draft;p.context=structuredClone(state.native_context);p.configuration={...state.configuration};}};
-  function sync(){if(switching)return;const state=coordinator.getState(),owner=state.owner||{};if(!owner.project_id)return;
-    if(project!==owner.project_id){project=owner.project_id;active='';lastSession='';}
-    let p=pages.find(p=>p.project===project&&p.session===owner.session_id&&owner.session_id);
-    if(!p&&active&&owner.session_id&&!lastSession){p=pages.find(p=>p.id===active);if(p){p.session=owner.session_id;p.title=getTitle()||p.title;}}
-    if(!p&&active&&!owner.session_id&&!lastSession)p=pages.find(p=>p.id===active);
-    if(!p){pages.filter(p=>p.project===project&&!p.retained).forEach(p=>p.open=false);p={id:crypto.randomUUID(),project,session:owner.session_id,title:getTitle()||'新对话',open:true};pages.push(p);}
-    if(active!==p.id){pages.filter(q=>q.project===project&&q!==p&&!q.retained).forEach(q=>q.open=false);p.open=true;active=p.id;}
-    p.title=getTitle()||'新对话';lastSession=owner.session_id;capture();
+export function createChatPageTabs({coordinator, getTitle, changed, canOpen = () => true}) {
+  const retained = [];
+  const drafts = new Map();
+  let temporary = null;
+  let active = null;
+  let navigation = Promise.resolve();
+  let navigating = false;
+  let generation = 0;
+
+  function list() {
+    return [...retained, ...(temporary ? [temporary] : [])].filter(canOpen);
   }
-  async function select(id){const p=pages.find(p=>p.id===id);if(!p)return;capture();switching=true;try{if(p.session)await coordinator.selectSession(p.session);else{await coordinator.newDraft(p.project,p.configuration);coordinator.setDraft(p.draft||'');coordinator.setNativeContext(p.context||{capability:null,refs:[]});await coordinator.flushDraft();}pages.filter(q=>q.project===p.project&&q!==p&&!q.retained).forEach(q=>q.open=false);p.open=true;active=p.id;project=p.project;lastSession=p.session||'';}finally{switching=false;changed();}}
-  async function newPage(projectId, configuration) {
-    capture(); switching=true;
-    try {await coordinator.flushDraft();await coordinator.newDraft(projectId,configuration);active='';lastSession='';}
-    finally {switching=false;sync();changed();}
+
+  function capture() {
+    const {owner, draft, native_context, configuration, auto_associate_task} = coordinator.getState();
+    if (!active || owner.project_id !== active.project || owner.session_id !== active.session) return;
+    active.input = {draft, native_context: structuredClone(native_context), configuration: {...configuration}, auto_associate_task};
   }
-  async function close(id) {
-    const p=pages.find(p=>p.id===id);if(!p)return;
+
+  function hasInput(input) {
+    return Boolean(input?.draft || input?.native_context?.capability || input?.native_context?.refs?.length);
+  }
+
+  function park(page) {
+    if (!page || page.session || !hasInput(page.input)) return;
+    const parked = drafts.get(page.project) || [];
+    parked.push(page.input);
+    drafts.set(page.project, parked);
+  }
+
+  function activateOwner() {
+    const {owner} = coordinator.getState();
+    if (!owner.project_id) {
+      active = null;
+      return;
+    }
+    const matches = page => page?.project === owner.project_id && page.session === owner.session_id;
+    if (!matches(active)) {
+      const existing = owner.session_id && retained.find(matches);
+      if (existing) active = existing;
+      else if (matches(temporary)) active = temporary;
+      else replaceTemporary(owner);
+    }
+    active.title = getTitle() || '新对话';
     capture();
-    if(active===id){const next=pages.filter(q=>q.project===project&&q.open&&q!==p).at(-1);if(next)await select(next.id);else await newPage(project,coordinator.getState().configuration);}
-    p.open=false;changed();
   }
-  function beforeNew(){capture();active='';lastSession='';}
-  return {sync,capture,beforeNew,select,newPage,close,current:()=>active,list:()=>pages.filter(p=>p.project===project&&p.open),async retain(id){const p=pages.find(p=>p.id===id);if(!p)return;p.retained=!p.retained;if(!p.retained){await select(id);}else changed();},reset(){pages.length=0;active='';project='';lastSession='';}};
+
+  function replaceTemporary(owner) {
+    park(temporary);
+    temporary = {id: temporary?.id || crypto.randomUUID(), project: owner.project_id, session: owner.session_id, retained: false};
+    active = temporary;
+  }
+
+  function sync() {
+    if (!navigating) activateOwner();
+  }
+
+  function adoptDraftSession(previous, owner) {
+    if (!active || active.session || active.project !== previous.project_id || owner.project_id !== active.project) return;
+    active.session = owner.session_id;
+    capture();
+  }
+
+  function navigate(operation) {
+    const requestedGeneration = generation;
+    const result = navigation.catch(() => {}).then(async () => {
+      if (requestedGeneration !== generation) return;
+      capture();
+      navigating = true;
+      try {
+        const apply = await operation();
+        if (requestedGeneration === generation) apply?.();
+      } finally {
+        if (requestedGeneration === generation) {
+          navigating = false;
+          sync();
+          changed();
+        }
+      }
+    });
+    navigation = result;
+    return result;
+  }
+
+  async function loadPage(page) {
+    if (!canOpen(page)) throw Error('该 Chat 已不在当前可访问范围内。');
+    if (active === page) return;
+    if (page.session) await coordinator.selectSession(page.session);
+    else await coordinator.newDraft(page.project, page.input?.configuration, page.input);
+  }
+
+  function select(id) {
+    return navigate(async () => {
+      const page = list().find(item => item.id === id);
+      if (!page) return;
+      await loadPage(page);
+      return () => { active = page; };
+    });
+  }
+
+  function openSession(session) {
+    return navigate(async () => {
+      const page = list().find(item => item.session === session);
+      if (page) await loadPage(page);
+      else await coordinator.selectSession(session);
+      if (page) return () => { active = page; };
+    });
+  }
+
+  function newPage(project, configuration, initialInput) {
+    return navigate(async () => {
+      if (!canOpen({project, session: ''})) throw Error('请选择当前范围内的项目。');
+      const parked = drafts.get(project);
+      const input = initialInput || parked?.at(-1);
+      if (!initialInput && temporary?.project === project && !temporary.session && (!input || hasInput(temporary.input))) {
+        await loadPage(temporary);
+        return () => { active = temporary; };
+      }
+      await coordinator.newDraft(project, input?.configuration || configuration, input);
+      return () => {
+        const {owner} = coordinator.getState();
+        if (owner.project_id !== project || owner.session_id) return;
+        if (!initialInput && input) {
+          parked.pop();
+          if (!parked.length) drafts.delete(project);
+        }
+        replaceTemporary(owner);
+      };
+    });
+  }
+
+  function changeDraftWorkspace(project) {
+    return navigate(async () => {
+      const page = active;
+      await coordinator.changeDraftWorkspace(project);
+      return () => {
+        const {owner} = coordinator.getState();
+        if (page && !page.session && !owner.session_id && owner.project_id === project) page.project = project;
+      };
+    });
+  }
+
+  function retain(id) {
+    return navigate(async () => {
+      const page = list().find(item => item.id === id);
+      if (!page) return;
+      if (page.retained) await loadPage(page);
+      return () => {
+        if (page.retained) {
+          park(temporary);
+          temporary = page;
+          temporary.retained = false;
+          retained.splice(retained.indexOf(page), 1);
+          active = page;
+        } else {
+          page.retained = true;
+          retained.push(page);
+          temporary = null;
+        }
+      };
+    });
+  }
+
+  function close(id) {
+    return navigate(async () => {
+      const pages = list();
+      const page = pages.find(item => item.id === id);
+      if (!page) return;
+      let next = active;
+      if (active === page) {
+        next = pages.filter(item => item !== page).at(-1) || null;
+        if (next) await loadPage(next);
+        else await coordinator.newDraft(page.project, coordinator.getState().configuration);
+      }
+      return () => {
+        park(page);
+        if (page === temporary) temporary = null;
+        else retained.splice(retained.indexOf(page), 1);
+        active = next;
+      };
+    });
+  }
+
+  return {
+    sync, capture, adoptDraftSession, select, openSession, newPage, changeDraftWorkspace, retain, close, list,
+    current: () => active && canOpen(active) ? active.id : '',
+    reset() {
+      generation += 1;
+      retained.length = 0;
+      drafts.clear();
+      active = temporary = null;
+      navigating = false;
+    }
+  };
 }

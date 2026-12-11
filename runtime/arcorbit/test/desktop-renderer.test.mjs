@@ -815,13 +815,18 @@ test("Chat navigation renders the cached page before starting its background ref
 
 test("Chat Renderer delegates all owner, epoch, projection, retry, send and persistence transitions", async () => {
   const source = await readFile(rendererPath, "utf8");
+  const pageTabs = await readFile(new URL("../desktop/renderer/chat-page-tabs.mjs", import.meta.url), "utf8");
 
   for (const method of [
-    "newDraft", "changeDraftWorkspace", "selectSession", "deleteCurrentSession",
+    "deleteCurrentSession",
     "renameCurrentSession", "interruptCurrentSession", "decideApproval", "refresh",
     "setDraft", "prepareRetry", "send"
   ]) {
     assert.match(source, new RegExp(`chatStateCoordinator\\.${method}\\(`));
+  }
+  for (const [entry, method] of [["newPage", "newDraft"], ["changeDraftWorkspace", "changeDraftWorkspace"], ["openSession", "selectSession"]]) {
+    assert.match(source, new RegExp(`\\.chats\\.${entry}\\(`));
+    assert.match(pageTabs, new RegExp(`coordinator\\.${method}\\(`));
   }
   assert.doesNotMatch(source, /state\.chat(?:SelectedSessionId|DraftProjectId|Draft|RetryClientRequestId|Sending|Error|\b)/);
   assert.doesNotMatch(source, /keepSelection|preserveDraftOnSelectionAdoption|\.begin\(\)|\.observe\(\)|\.invalidate\(\)/);
@@ -836,8 +841,7 @@ test("Chat project menu changes only the new draft owner and persisted session o
   assert.match(source, /els\.chatProjectMenuButton\.hidden = Boolean\(session\)/);
   assert.match(source, /role=\"option\" data-chat-project-option/);
   assert.match(source, /aria-selected=\"\$\{item\.id === project\?\.id\}\" title=\"\$\{escapeHtml\(item\.name\)\}\"/);
-  assert.match(source, /chatStateCoordinator\.changeDraftWorkspace\(projectId\)/);
-  assert.match(source, /setChatProjectMenuOpen\(false, \{ restoreFocus: true \}\);\s*await chatStateCoordinator\.changeDraftWorkspace\(projectId\)/);
+  assert.match(source, /setChatProjectMenuOpen\(false, \{ restoreFocus: true \}\);\s*await globalThis\.arcorbitChatFiles\.chats\.changeDraftWorkspace\(projectId\)/);
   assert.match(source, /const projectId = defaultChatDraftProject\(\)\?\.id \|\| ""/);
   assert.match(source, /projects.find\(p=>p.id===chat.owner.project_id\)/);
   assert.match(source, /session\?\.project_id \? `\$\{session\.project_id\} · 不可用`/);

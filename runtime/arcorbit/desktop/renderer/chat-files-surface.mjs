@@ -11,7 +11,7 @@ const treeIcon = kind => kind === 'directory'
 let vendorPromise;
 const vendor = () => vendorPromise ||= import('./vendor/release-vendor.js').catch(e => {vendorPromise=null;throw e;});
 
-export function createChatFilesSurface({api, coordinator, getOwner, isVisible, getPanel, setPanel, closeList, openList, notify, setChatSuspended = () => {}, getGitState = () => null, refreshGit = async () => {}, getProjects=()=>[], selectProject=async()=>{}, getChatTitle=()=> 'Chat', newChat=async()=>{}, onChatChanged=()=>{}}) {
+export function createChatFilesSurface({api, coordinator, getOwner, isVisible, getPanel, setPanel, closeList, openList, notify, setChatSuspended = () => {}, getGitState = () => null, refreshGit = async () => {}, getProjects=()=>[], selectProject=async()=>{}, getChatTitle=()=> 'Chat', newChat=async()=>{}, onChatChanged=()=>{}, canOpenChatPage}) {
   const root = document.getElementById('chatView'), sidebar = document.getElementById('chatDetailsPanel');
   const main = root.querySelector('.chat-main');
   const treeHost = document.createElement('section'); treeHost.id = 'chatFilesTree'; treeHost.className = 'chat-files-tree-host'; sidebar.append(treeHost);
@@ -21,7 +21,7 @@ export function createChatFilesSurface({api, coordinator, getOwner, isVisible, g
     event.target.disabled = true;
     try { await selectProject(id); } catch (error) { notify(error.message); } finally { lastTree = ''; render(); }
   });
-  const chats=createChatPageTabs({coordinator,getTitle:getChatTitle,changed:()=>{render();onChatChanged();}});
+  const chats=createChatPageTabs({coordinator,getTitle:getChatTitle,canOpen:canOpenChatPage,changed:()=>{render();onChatChanged();}});
   const tabs = document.createElement('div'); tabs.className = 'chat-file-tabs'; tabs.setAttribute('role','tablist'); tabs.setAttribute('aria-label','Chat 和文件'); main.prepend(tabs);
   const pane = document.createElement('section'); pane.className = 'chat-file-pane'; pane.innerHTML = `<div class="chat-file-tools"><strong></strong>${button('save','保存')}${button('reload','重新读取')}${button('disk','查看磁盘')}${button('copy-draft','复制草稿')}${button('reveal','在系统中显示')}${button('editor-retry','重试编辑器')}</div><p class="chat-file-status" role="status"></p><div class="chat-file-editor"></div>`; main.append(pane);
   const externalHost=document.createElement('section');externalHost.className='chat-git-document';externalHost.hidden=true;pane.append(externalHost);
@@ -31,8 +31,8 @@ export function createChatFilesSurface({api, coordinator, getOwner, isVisible, g
   const model = createChatFilesState({api, changed: render});
   let requestedChatOwner = null;
   let editor, monacoApi, attached, editorRequest = 0, menuSession, menuPath, menuAnchor, cursor = {start:0,end:0}, lastTabs = '', lastTree = '', lastGit = null, wasVisible = false;
-  const active = () => {const s=model.current();return s?.tabs.find(t=>t.path===s.active);};
-  const ownerMatches = s => model.current() === s && s.owner.project_id === getOwner().project_id;
+  const active = () => {const s=model.current();return ownerMatches(s) ? s.tabs.find(t=>t.path===s.active) : null;};
+  const ownerMatches = s => Boolean(s) && model.current() === s && s.owner.project_id === getOwner().project_id;
   const assertOwner = s => {if(!ownerMatches(s))throw Error('项目已切换，旧文件操作已取消。');};
   const focusRow = path => [...treeHost.querySelectorAll('[data-file-row]')].find(n=>n.dataset.fileRow===path)?.focus();
   const hideMenu = (restore=false) => {menu.hidden=true;if(restore){if(menuAnchor?.isConnected)menuAnchor.focus();else focusRow(menuPath);}};
@@ -57,7 +57,8 @@ export function createChatFilesSurface({api, coordinator, getOwner, isVisible, g
     return (state.error?`<p role="alert">${esc(state.error)}${button('load','重试',dir)}</p>`:'')+state.entries.map(e=>{const status=e.kind==='directory'?git?.directories.get(e.path):git?.files.get(e.path),gitLabel=status?`，${status.meaning.startsWith('Git：')?'':'Git：'}${status.meaning}`:'';return `<div class="chat-file-row" role="treeitem" tabindex="${s.selected===e.path?0:-1}" aria-level="${depth}" aria-selected="${s.selected===e.path}" ${e.kind==='directory'?`aria-expanded="${s.expanded.has(e.path)}"`:''} data-file-row="${esc(e.path)}" style="--depth:${depth}">${button('open',`${treeIcon(e.kind)}<span>${esc(e.name)}</span>${e.kind==='link'?'<small>链接</small>':''}${gitBadge(status)}`,e.path,`class="chat-file-name" tabindex="-1" aria-label="${esc(e.name+gitLabel)}"`)}${button('menu','⋯',e.path,`aria-label="${esc(e.name)} 更多操作" class="chat-file-more" tabindex="-1"`)}</div>${e.kind==='directory'&&s.expanded.has(e.path)?`<div role="group">${treeRows(s,git,e.path,depth+1)}</div>`:''}`;}).join('')+(state.loading?'<p role="status">正在读取…</p>':state.next_offset!=null?button('more',`加载更多（剩余 ${state.total-state.entries.length} 项）`,dir):!state.entries.length&&!state.error?'<p class="chat-file-empty">空文件夹</p>':'');
   }
   function render() {
-    const s=model.current();
+    const state=model.current();
+    const s=ownerMatches(state) ? state : null;
     if (requestedChatOwner) {
       const { project_id, session_id } = getOwner();
       if (requestedChatOwner.project_id !== project_id || requestedChatOwner.session_id !== session_id) {
@@ -68,7 +69,7 @@ export function createChatFilesSurface({api, coordinator, getOwner, isVisible, g
       }
     }
     const t=active();
-    if (!ownerMatches(s || {owner:{}})) hideMenu();
+    if (!s) hideMenu();
     treeHost.hidden=getPanel()!=='files';
     const git=s?gitView(s):{projection:null,notice:''}, rootGit=git.projection?.directories.get('');
     const picker=`<label class="chat-workspace-picker">项目<select data-files-project aria-label="文件项目">${getProjects().map(p=>`<option value="${esc(p.id)}" ${p.id===getOwner().project_id?'selected':''}>${esc(p.name)}</option>`).join('')}</select></label>`;
@@ -85,8 +86,11 @@ export function createChatFilesSurface({api, coordinator, getOwner, isVisible, g
       if(s)s.focusRecovery=null;
     }
     chats.sync();
-    tabs.hidden=!s;
-    const tabHtml=s?chats.list().map(p=>`<span class="chat-file-tab">${button('chat-page',esc(p.title),p.id,`role="tab" aria-selected="${!s.active&&chats.current()===p.id}"`)}${button('chat-retain',bookmark(p.retained),p.id,`aria-pressed="${!!p.retained}" title="${p.retained?'恢复为临时页':'保留此页'}" aria-label="${p.retained?'恢复为临时页':'保留此页'}"`)}${button('chat-close','×',p.id,`aria-label="关闭 ${esc(p.title)}"`)}</span>`).join('')+s.tabs.map(x=>`<span class="chat-file-tab">${button('tab',`${esc(fileName(x.displayPath||x.path))}${s.tabs.some(y=>y!==x&&fileName(y.path)===fileName(x.path))?' · '+esc(fileParent(x.path)):''}${fileDirty(x)?' ●':''}`,x.path,`role="tab" title="${esc(x.displayPath||x.path)}" aria-selected="${s.active===x.path}"`)}${button('retain',`<svg width="14" height="14" viewBox="0 0 20 20" aria-hidden="true"><path d="M6 3h8v14l-4-3-4 3z" fill="${x.retained?'currentColor':'none'}" stroke="currentColor"/></svg>`,x.path,`title="${x.retained?'恢复为临时页':'保留此页'}" aria-label="${x.retained?'恢复为临时页':'保留此页'}" aria-pressed="${!!x.retained}"`)}${button('close','×',x.path,`aria-label="关闭 ${esc(x.path)}"`)}</span>`).join('')+button('show-files','文件','','class="chat-file-drawer-toggle"'):'';
+    const chatPages = chats.list();
+    tabs.hidden = !s && !chatPages.length;
+    const chatTabs = chatPages.map(p=>`<span class="chat-file-tab">${button('chat-page',esc(p.title),p.id,`role="tab" aria-selected="${!s?.active&&chats.current()===p.id}"`)}${button('chat-retain',bookmark(p.retained),p.id,`aria-pressed="${!!p.retained}" title="${p.retained?'恢复为临时页':'保留此页'}" aria-label="${p.retained?'恢复为临时页':'保留此页'}"`)}${button('chat-close','×',p.id,`aria-label="关闭 ${esc(p.title)}"`)}</span>`).join('');
+    const fileTabs = s ? s.tabs.map(x=>`<span class="chat-file-tab">${button('tab',`${esc(fileName(x.displayPath||x.path))}${s.tabs.some(y=>y!==x&&fileName(y.path)===fileName(x.path))?' · '+esc(fileParent(x.path)):''}${fileDirty(x)?' ●':''}`,x.path,`role="tab" title="${esc(x.displayPath||x.path)}" aria-selected="${s.active===x.path}"`)}${button('retain',`<svg width="14" height="14" viewBox="0 0 20 20" aria-hidden="true"><path d="M6 3h8v14l-4-3-4 3z" fill="${x.retained?'currentColor':'none'}" stroke="currentColor"/></svg>`,x.path,`title="${x.retained?'恢复为临时页':'保留此页'}" aria-label="${x.retained?'恢复为临时页':'保留此页'}" aria-pressed="${!!x.retained}"`)}${button('close','×',x.path,`aria-label="关闭 ${esc(x.path)}"`)}</span>`).join('')+button('show-files','文件','','class="chat-file-drawer-toggle"') : '';
+    const tabHtml = chatTabs + fileTabs;
     if(tabHtml!==lastTabs){tabs.innerHTML=tabHtml;lastTabs=tabHtml;const chosen=tabs.querySelector('[aria-selected="true"]')?.closest('.chat-file-tab');if(chosen){const r=chosen.getBoundingClientRect(),b=tabs.getBoundingClientRect();if(r.right>b.right)tabs.scrollLeft+=r.right-b.right;}}
     if(t||!isVisible())setChatSuspended(true);
     pane.hidden=!t; main.classList.toggle('has-chat-file',Boolean(t));
@@ -131,12 +135,22 @@ export function createChatFilesSurface({api, coordinator, getOwner, isVisible, g
   async function action(name,path='',s=model.current()) {
     if(name==='context-retry'){return model.select(getOwner(),true);}
     if(name==='show-files'){setPanel('files');openList();return;}
+    if(name==='chat-page'){await chats.select(path);showChat({followOwner:true});return;}
+    if(name==='chat-close'){
+      const wasActive=chats.current()===path && !active();
+      await chats.close(path);
+      if(wasActive)showChat({followOwner:true});
+      return;
+    }
+    if(name==='chat-retain'){
+      const wasRetained=chats.list().some(page=>page.id===path && page.retained);
+      await chats.retain(path);
+      if(wasRetained)showChat({followOwner:true});
+      return;
+    }
     if(!s)return;assertOwner(s);
     if(name==='git-refresh'){return refreshGit(s.owner.project_id);}
     const t=s.tabs.find(t=>t.path===(path||s.active)), entry=[...s.directories.values()].flatMap(d=>d.entries).find(e=>e.path===(path||s.selected));
-    if(name==='chat-page'){s.active='';await chats.select(path);render();return;}
-    if(name==='chat-close'){await chats.close(path);render();return;}
-    if(name==='chat-retain')return chats.retain(path);
     if(name==='chat'){s.active='';render();document.getElementById('chatInput').focus();return;}
     if(name==='tab'){s.active=path;render();if(!t.external)await model.check(s,t);return;}
     if(name==='retain'){t.retained=!t.retained;if(!t.retained){for(const other of [...s.tabs])if(other!==t&&!other.retained){if(fileDirty(other)||other.saving)other.retained=true;else model.close(s,other);}s.active=t.path;}render();return;}
@@ -199,13 +213,47 @@ export function createChatFilesSurface({api, coordinator, getOwner, isVisible, g
   window.addEventListener('beforeunload',e=>{if(model.dirty().length||model.pendingSaves().length){e.preventDefault();e.returnValue=false;}});
   async function prepareLeave(){await model.settleSaves();const dirty=model.dirty();if(!dirty.length)return true;return dialog.show({title:'保存文件修改后离开？',body:`<p>${dirty.map(({s,t})=>esc(s.name+' / '+t.path)).join('<br>')}</p>`,actions:[{label:'全部保存并继续',run:async()=>{for(const {s,t} of dirty)await model.save(s,t);if(model.dirty().length)throw Error('仍有未保存修改，请处理后继续。');}},{label:'放弃修改并继续',run:async()=>{model.reset();}}]});}
   function showChat({ followOwner = false } = {}) {
-    if (followOwner) requestedChatOwner = getOwner();
-    else {
-      requestedChatOwner = null;
-      const state = model.current();
-      if (state) state.active = '';
-    }
+    const state = model.current();
+    requestedChatOwner = followOwner ? getOwner() : null;
+    if (state && (!followOwner || ownerMatches(state))) state.active = '';
     render();
   }
-  return {chats,async openFile(path){await model.select(getOwner());const s=model.current();if(!s||s.invalid)throw Error('工作区不可用。');await model.openFile(s,path);render();},async addGitReference(ref){const s=model.current();if(!s||s.owner.project_id!==ref.projectId)throw Error('请先打开该项目的 Chat。');let target=chats.current();const opened=chats.list();if(s.active&&opened.length>1){const chosen=await dialog.show({title:'添加到 Chat',body:`<label>选择对话<select name="chat">${opened.map(p=>`<option value="${esc(p.id)}">${esc(p.title)}</option>`).join('')}</select></label>`,actions:[{label:'添加',run:async form=>{target=form.get('chat');}}]});if(!chosen)return;}if(!target){await newChat();chats.sync();target=chats.current();}else if(target!==chats.current())await chats.select(target);const context=structuredClone(coordinator.getState().native_context||{capability:null,refs:[]});const id=`git:${ref.mode}:${ref.commit||''}:${ref.path}`;if(!context.refs.some(r=>r.id===id))context.refs.push({kind:'git',id,label:ref.path.split('/').at(-1),path:ref.path,project_id:ref.projectId,mode:ref.mode,commit:ref.commit||'',revision:ref.revision,content:ref.content.length>63000?ref.content.slice(0,63000)+'\n[内容过长，此引用已截断；请从工作区核对完整差异。]':ref.content});coordinator.setNativeContext(context);await coordinator.flushDraft();s.active='';render();onChatChanged();document.getElementById('chatInput').focus();},async openDocument(doc){await model.select(getOwner());const s=model.current();if(!s||!ownerMatches(s)||s.invalid)throw Error('工作区不可用。');let t=s.tabs.find(t=>t.path===doc.key);if(!t){for(const old of [...s.tabs])if(!old.retained){if(fileDirty(old)||old.saving)old.retained=true;else model.close(s,old);}t={path:doc.key,displayPath:doc.path,text:null,id:crypto.randomUUID(),external:doc};s.tabs.push(t);}else t.external=doc;s.active=t.path;render();},refreshDocument(){render();},showChat,sync(){const visible=isVisible();if(visible)void model.select(getOwner());else if(wasVisible)void model.deactivate();wasVisible=visible;render();},prepareLeave,reset(){chats.reset();lastGit=null;wasVisible=false;requestedChatOwner=null;model.reset();},model,editor:()=>editor,fileActive:()=>Boolean(active())};
+  async function addGitReference(ref) {
+    const state = model.current();
+    if (!ownerMatches(state) || state.owner.project_id !== ref.projectId) throw Error('请先打开该项目的 Chat。');
+
+    const pages = chats.list().filter(page => page.project === ref.projectId);
+    let target = pages.find(page => page.id === chats.current()) || pages[0];
+    if (state.active && pages.length > 1) {
+      const options = pages.map(page => `<option value="${esc(page.id)}">${esc(page.title)}</option>`).join('');
+      const chosen = await dialog.show({
+        title: '添加到 Chat',
+        body: `<label>选择对话<select name="chat">${options}</select></label>`,
+        actions: [{label: '添加', run: async form => { target = pages.find(page => page.id === form.get('chat')); }}],
+      });
+      if (!chosen) return;
+    }
+
+    if (!target) await newChat();
+    else if (target.id !== chats.current()) await chats.select(target.id);
+    if (getOwner().project_id !== ref.projectId || (target && target.id !== chats.current())) {
+      throw Error('目标 Chat 已变化，请重新选择引用。');
+    }
+
+    const context = structuredClone(coordinator.getState().native_context || {capability: null, refs: []});
+    const id = `git:${ref.mode}:${ref.commit || ''}:${ref.path}`;
+    if (!context.refs.some(item => item.id === id)) {
+      const content = ref.content.length > 63000
+        ? ref.content.slice(0, 63000) + '\n[内容过长，此引用已截断；请从工作区核对完整差异。]'
+        : ref.content;
+      context.refs.push({kind: 'git', id, label: fileName(ref.path), path: ref.path, project_id: ref.projectId,
+        mode: ref.mode, commit: ref.commit || '', revision: ref.revision, content});
+    }
+    coordinator.setNativeContext(context);
+    await coordinator.flushDraft();
+    showChat({followOwner: true});
+    onChatChanged();
+    document.getElementById('chatInput').focus();
+  }
+  return {chats,async openFile(path){await model.select(getOwner());const s=model.current();if(!s||s.invalid)throw Error('工作区不可用。');await model.openFile(s,path);render();},addGitReference,async openDocument(doc){await model.select(getOwner());const s=model.current();if(!s||!ownerMatches(s)||s.invalid)throw Error('工作区不可用。');let t=s.tabs.find(t=>t.path===doc.key);if(!t){for(const old of [...s.tabs])if(!old.retained){if(fileDirty(old)||old.saving)old.retained=true;else model.close(s,old);}t={path:doc.key,displayPath:doc.path,text:null,id:crypto.randomUUID(),external:doc};s.tabs.push(t);}else t.external=doc;s.active=t.path;render();},refreshDocument(){render();},showChat,sync(){const visible=isVisible();if(visible)void model.select(getOwner());else if(wasVisible)void model.deactivate();wasVisible=visible;render();},prepareLeave,reset(){chats.reset();lastGit=null;wasVisible=false;requestedChatOwner=null;model.reset();},model,editor:()=>editor,fileActive:()=>Boolean(active())};
 }

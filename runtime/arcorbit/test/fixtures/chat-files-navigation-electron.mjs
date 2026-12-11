@@ -17,10 +17,16 @@ app.whenReady().then(async()=>{
  let win,result;const checks=[];
  try{
   const root=join(base,'project');await mkdir(root);await writeFile(join(root,'sample.js'),'let value = 1;\n');
-  const store={projects:[{id:'local-11',name:'Fixture',path:root}],sessions:{'local-11':['CHAT-A','CHAT-B'].map(id=>({id,project_id:'local-11',kind:'chat'}))}};
+  const rootB=join(base,'project-b'),rootC=join(base,'project-c');
+  await mkdir(rootB);await mkdir(rootC);
+  const store={projects:[{id:'local-11',name:'Fixture',path:root},{id:'local-12',name:'Fixture B',path:rootB},{id:'local-21',name:'Fixture C',path:rootC}],sessions:{'local-11':['CHAT-A','CHAT-B'].map(id=>({id,project_id:'local-11',kind:'chat'})),'local-12':[{id:'CHAT-PROJECT-B',project_id:'local-12',kind:'chat'}]}};
   const files=createChatFiles({runManager:{readDesktopChatMetadata:async()=>store},getAccountScope:async()=>'fixture-account',authorizeSession:async()=>true});
-  let releaseSave,saveBarrier;
-  registerChatFilesIpc({ipcMain,files:{command:async(action,input)=>{if(action==='save'&&saveBarrier)await saveBarrier;return files.command(action,input);}},assertMainRenderer:e=>assert.equal(e.sender,win.webContents)});
+  let releaseSave,saveBarrier,releaseContext,contextBarrier,contextRequested;
+  registerChatFilesIpc({ipcMain,files:{command:async(action,input)=>{
+    if(action==='save'&&saveBarrier)await saveBarrier;
+    if(action==='context'&&input.session_id==='CHAT-B'&&contextBarrier){contextRequested=true;await contextBarrier;}
+    return files.command(action,input);
+  }},assertMainRenderer:e=>assert.equal(e.sender,win.webContents)});
   win=new BrowserWindow({show:false,width:1440,height:900,webPreferences:{preload:fileURLToPath(new URL('./organization-center-preload.cjs',import.meta.url)),contextIsolation:true,sandbox:false}});
   const guard=createChatFilesLeaveGuard(()=>win);guard.install(win);
   const run=s=>win.webContents.executeJavaScript(s,true).catch(e=>{throw Error(s+' : '+e.message);}),pause=()=>new Promise(r=>setTimeout(r,100));
@@ -32,10 +38,39 @@ app.whenReady().then(async()=>{
   await wait('Boolean(document.querySelector("[data-chat-session-id=CHAT-B]"))');await click('[data-chat-session-id="CHAT-B"]');
   await wait('document.querySelector("[data-chat-session-id=CHAT-B]").classList.contains("is-active")');
   await run(`(()=>{const t=document.getElementById('chatTranscript');t.dispatchEvent(new Event('wheel'));t.scrollTop=450;t.dispatchEvent(new Event('scroll'));globalThis.reading=t.scrollTop;const i=document.getElementById('chatInput');i.value='Composer draft';i.dispatchEvent(new InputEvent('input',{bubbles:true}));})()`);await pause();
-  await click('[data-chat-file="chat-retain"]');await click('#newChatButton');await pause();
-  assert.equal(await run('arcorbitChatFiles.chats.list().length'),2);
-  await run(`document.querySelector('[data-chat-file="chat-page"]').click()`);await pause();
+  const a1=await run('arcorbitChatFiles.chats.current()');
+  const tab=(action,id)=>`[data-chat-file="${action}"][data-path="${id}"]`;
+  const newIn=project=>`[data-chat-new-project-id="${project}"]`;
+  const composer=()=>run('document.getElementById("chatInput").value');
+  const writeDraft=value=>run(`(()=>{const input=document.getElementById('chatInput');input.value=${JSON.stringify(value)};input.dispatchEvent(new InputEvent('input',{bubbles:true}));})()`);
+  const pages=()=>run('arcorbitChatFiles.chats.list().map(({id,project,session,retained})=>({id,project,session,retained}))');
+  await click(tab('chat-retain',a1));
+  await click(newIn('local-12'));
+  const temporary=await run('arcorbitChatFiles.chats.current()');
+  await writeDraft('B project draft');
+  await click(newIn('local-21'));
+  assert.deepEqual(await pages(),[{id:a1,project:'local-11',session:'CHAT-B',retained:true},{id:temporary,project:'local-21',session:'',retained:false}]);
+  assert.equal(await composer(),'');
+  await click(tab('chat-page',a1));
+  await wait('arcorbitChatFiles.model.current()?.owner.project_id==="local-11"');
+  await click('[data-chat-session-id="CHAT-B"]');
+  assert.equal(await run('arcorbitChatFiles.chats.current()'),a1);
+  assert.equal(await composer(),'Composer draft');
+  await click(newIn('local-12'));
+  assert.equal(await composer(),'B project draft');
+  await click(newIn('local-12'));
+  assert.equal(await composer(),'B project draft');
+  await click('[data-chat-session-id="CHAT-PROJECT-B"]');
+  assert.equal(await composer(),'');
+  await click(tab('chat-retain',temporary));
+  await click(newIn('local-21'));
+  const multiProjectPages=await pages();
+  assert.deepEqual(multiProjectPages.map(page=>[page.project,page.retained]),[['local-11',true],['local-12',true],['local-21',false]]);
+  assert.equal((await run('arckitDesktop.getTestCalls()')).some(([action])=>['sendChatMessage','interruptChat','chatNativeOpen'].includes(action)),false);
+  await click(tab('chat-close',temporary));
+  await click(tab('chat-page',a1));
   assert.equal(await run('document.getElementById("chatInput").value'),'Composer draft');
+  checks.push('desktop A/B/C navigation reuses one temporary tab; retained Chat identity, file workspace and isolated drafts survive');
   await click('#chatSidebarFiles');await wait('Boolean(document.querySelector("[data-file-row]"))');await click('[data-chat-file="open"][data-path="sample.js"]');
   await wait('Boolean(arcorbitChatFiles.editor()?.getModel())');await edit('unsaved navigation draft');
   await run('globalThis.resource=arcorbitChatFiles.editor().getModel();arcorbitChatFiles.editor().setPosition({lineNumber:1,column:7});void 0');
@@ -45,7 +80,18 @@ app.whenReady().then(async()=>{
   await click('[data-chat-file="tab"][data-path="sample.js"]');await pause();
   assert(await run('arcorbitChatFiles.editor().getModel()===resource&&arcorbitChatFiles.editor().getValue()==="unsaved navigation draft"'));
   assert.equal(await run('arcorbitChatFiles.editor().getPosition().column'),7);
-  await click('[data-chat-session-id="CHAT-B"]');await pause();assert.equal(await run('arcorbitChatFiles.model.current().tabs.length'),1);
+  contextBarrier=new Promise(resolve=>{releaseContext=resolve;});
+  try {
+    await click(tab('chat-page',a1));
+    assert.equal(contextRequested,true,'the file context request is still pending');
+    assert.equal(await run('arcorbitChatFiles.fileActive()'),false,'the retained Chat opens without waiting for file context');
+    assert.equal(await composer(),'Composer draft');
+  } finally {
+    releaseContext();contextBarrier=null;
+  }
+  await wait('arcorbitChatFiles.model.current()?.owner.session_id==="CHAT-B"');
+  assert.equal(await run('arcorbitChatFiles.model.current().tabs.length'),1);
+  checks.push('a pending same-project file context does not block returning to a retained Chat');
   await click('[data-chat-file="chat-page"][aria-selected="true"]');await pause();
   assert(await run('Math.abs(document.getElementById("chatTranscript").scrollTop-reading)<5'),'reading position through actual page/session navigation');
   assert.equal(await run('document.getElementById("chatInput").value'),'Composer draft');

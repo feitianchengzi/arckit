@@ -291,6 +291,7 @@ const WORK_QUERY_WINDOW_SIZE = 80;
 const chatStateCoordinator = createChatStateCoordinator({
   api,
   normalizeSnapshot: normalizeChatSnapshot,
+  onDraftSession: (previous, owner) => globalThis.arcorbitChatFiles?.chats.adoptDraftSession(previous, owner),
   createRequestId: () => window.crypto?.randomUUID?.() || `chat-${Date.now()}-${Math.random().toString(16).slice(2)}`,
   setTimer: window.setTimeout.bind(window),
   clearTimer: window.clearTimeout.bind(window)
@@ -320,6 +321,7 @@ async function performGlobalScopeChange(projectId, worksetId = '', {skipProduct 
   scheduledReferencedProject = null;
   const epoch = ++globalScopeEpoch;
   const previousObjects=rememberScopeViews();
+  globalThis.arcorbitChatFiles?.chats.capture();
   chatScopeController.capture();
   await chatStateCoordinator.flushDraft();
   if (epoch !== globalScopeEpoch) return;
@@ -400,7 +402,7 @@ const releaseSurface = createReleaseSurface({
   navigateSetup: projectId => bindProjectWorkspace(findWorkspace(projectId)),
   navigateChat: async project => {
     if (!project?.local_project_id) throw new Error("请先关联本地工作区。");
-    await chatStateCoordinator.newDraft(project.local_project_id, state.settings.codex.chat);
+    await globalThis.arcorbitChatFiles.chats.newPage(project.local_project_id, state.settings.codex.chat);
     showPage("chat");
   }
 });
@@ -414,7 +416,7 @@ const scheduledTasksPage = createScheduledTasksPage({
   async openChat(target) {
     const inside = includesProject(globalScope(), target.project_id);
     const page = state.page;
-    if (inside) await chatStateCoordinator.selectSession(target.session_id);
+    if (inside) await globalThis.arcorbitChatFiles.chats.openSession(target.session_id);
     else await chatScopeController.selectDirectSession(target.session_id, () => state.page === page);
     if (state.page !== page) return;
     if (chatState().owner.session_id !== target.session_id) throw new Error('无法打开原待办 Chat。');
@@ -568,7 +570,7 @@ const consultationSurface = createChatConsultationSurface({
   openChat: async id => {
     await chatStateCoordinator.flushDraft();
     const target = await api.chatConsultationsOpen({ id });
-    await chatStateCoordinator.selectSession(target.session_id);
+    await globalThis.arcorbitChatFiles.chats.openSession(target.session_id);
     showPage('chat');
   },
   openTask: task => openWorkTaskReference(workTaskReference(task)),
@@ -585,6 +587,9 @@ async function selectChatWorkspaceProject(projectId) {
 document.getElementById('chatSidebarGit').addEventListener('click',()=>chatGitSurface.open(selectedChatProject()?.id||''));
 document.getElementById('chatSidebarFiles').addEventListener('click', () => setChatTaskPanel('files'));
 globalThis.arcorbitChatFiles=createChatFilesSurface({api,getProjects:chatProjectsInScope,selectProject:selectChatWorkspaceProject,coordinator:chatStateCoordinator,onChatChanged:()=>renderChat(),getChatTitle:()=>selectedChatSession()?.title||'新对话',newChat:()=>globalThis.arcorbitChatFiles.chats.newPage(selectedChatProject()?.id||'',state.settings.codex.chat),
+  canOpenChatPage:({project,session})=>(chatProjectsInScope().some(item=>item.id===project)
+    || Boolean(session && chatScopeController.hasDirectSession(session)))
+    && (!session || chatState().snapshot.sessions.some(item=>item.id===session && item.project_id===project)),
   setChatSuspended:value=>chatConversationSurface.setSuspended(value),
   getOwner:()=>({session_id:selectedChatSession()?.id||'',project_id:selectedChatProject()?.id||''}),
   isVisible:()=>state.page==='chat',getPanel:()=>chatTaskPanelMode,setPanel:setChatTaskPanel,
@@ -631,10 +636,8 @@ const stallDiagnostics = createStallDiagnostics({
     if (chatState().sending) throw new Error('当前消息正在发送，请稍后重试');
     chatScopeController.capture();
     await chatStateCoordinator.flushDraft();
-    globalThis.arcorbitChatFiles.chats.beforeNew();
-    await chatStateCoordinator.newDraft(projectId, state.settings.codex.chat);
+    await globalThis.arcorbitChatFiles.chats.newPage(projectId, state.settings.codex.chat, {draft:text});
     globalThis.arcorbitChatFiles.showChat();
-    chatStateCoordinator.setDraft(text);
     chatScopeController.capture();
     closeSettings();
     showPage('chat');
@@ -999,7 +1002,7 @@ function wireEvents() {
       const projectId = option.dataset.chatProjectOption;
       if (!chatProjectsInScope().some(project => project.id === projectId) || selectedChatSession()) return;
       setChatProjectMenuOpen(false, { restoreFocus: true });
-      await chatStateCoordinator.changeDraftWorkspace(projectId);
+      await globalThis.arcorbitChatFiles.chats.changeDraftWorkspace(projectId);
       chatScopeController.capture();
       renderChat();
       els.chatProjectMenuButton.focus({ preventScroll: true });
@@ -1072,7 +1075,7 @@ function wireEvents() {
   }));
   chatComposer = createConversationComposer({
     input: els.chatInput, sendButton: els.chatSendButton, stopButton: els.chatStopButton, hint: els.chatComposerHint,
-    onInput: text => { chatStateCoordinator.setDraft(text); renderChatComposer({ inputOnly: true }); },
+    onInput: text => { chatStateCoordinator.setDraft(text); globalThis.arcorbitChatFiles?.chats.capture(); renderChatComposer({ inputOnly: true }); },
     onSend: sendChat,
     onStop: async () => { if (selectedChatSession()) await chatStateCoordinator.interruptCurrentSession(); renderChat(); },
     performAction: runAction
@@ -2075,9 +2078,8 @@ function renderChat() {
     els.chatSessionList.querySelectorAll("[data-chat-session-id]").forEach((button) => button.addEventListener("click", () => runAction(async () => {
       setChatSessionMenuOpen(false);
       chatScopeController.capture();
-      globalThis.arcorbitChatFiles.chats.capture();
-      await chatStateCoordinator.selectSession(button.dataset.chatSessionId);
-      globalThis.arcorbitChatFiles.showChat();
+      await globalThis.arcorbitChatFiles.chats.openSession(button.dataset.chatSessionId);
+      globalThis.arcorbitChatFiles.showChat({ followOwner: true });
       chatScopeController.capture();
       setChatSessionsOpen(false);
       els.chatInput.focus();
@@ -2891,7 +2893,7 @@ async function openWorkTaskChat(task, initialDraft = "", { existingOnly = false,
     ...(existingOnly ? { existing_only: true, remote_project_id: String(task.project_id) } : {}) });
   if (!isCurrent()) return;
   if (direct) await chatScopeController.selectDirectSession(result.session_id, isCurrent);
-  else await chatStateCoordinator.selectSession(result.session_id);
+  else await globalThis.arcorbitChatFiles.chats.openSession(result.session_id);
   if (!isCurrent()) return;
   if(initialDraft) {const prior=chatState().draft;chatStateCoordinator.setDraft(prior ? `${prior}\n\n${initialDraft}` : initialDraft);await chatStateCoordinator.flushDraft();}
   if (direct) globalThis.arcorbitChatFiles?.showChat({ followOwner: true });

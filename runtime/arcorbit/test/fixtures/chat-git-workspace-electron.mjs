@@ -21,10 +21,13 @@ try {
  ipcMain.handle('arckit:chat-git',(_e,action,input)=>{if(action==='workspace')workspaceReads++;return gitService.command(action,input);});ipcMain.handle('arckit:chat-files',(_e,action,input)=>files.command(action,input));
  ipcMain.on('arckit:appearance-initial',e=>{e.returnValue={preference:'light',resolved:'light',revision:0};});
  const renderer=dirname(fileURLToPath(new URL('../../desktop/renderer/index.html',import.meta.url)));const original=await readFile(join(renderer,'index.html'),'utf8');
- const css=[...original.matchAll(/<link rel="stylesheet"[^>]+>/g)].map(x=>x[0]).join('\n');const chat=original.slice(original.indexOf('<section id="chatView"'),original.indexOf('<section id="productView"')).replace('class="app-view"','class="app-view is-active"');
+ const css=[...original.matchAll(/<link rel="stylesheet"[^>]+>/g)].map(x=>x[0]).join('\n');
+ const chatMarkup=original.match(/<section id="chatView"[\s\S]+?(?=\s*<section id="[^"]+" class="app-view")/);
+ assert.ok(chatMarkup,'Desktop Chat markup must be available to the isolated fixture');
+ const chat=chatMarkup[0].replace('class="app-view"','class="app-view is-active"');
  await writeFile(join(base,'ui.html'),`<!doctype html><html data-theme="light"><head><base href="${pathToFileURL(renderer+'/').href}">${css}</head><body class="chat-active chat-details-open" style="display:block;height:100vh;overflow:hidden">${chat}</body></html>`);
  win=new BrowserWindow({show:false,width:1440,height:900,webPreferences:{preload:fileURLToPath(new URL('../../desktop/preload.cjs',import.meta.url)),contextIsolation:true,sandbox:false}});
- const errors=[];win.webContents.on('console-message',(_e,level,message)=>{if(level>=3&&!message.includes('Content Security Policy'))errors.push(message);});
+ const errors=[];win.webContents.on('console-message',(_e,level,message,line,source)=>{if(level>=3&&!message.includes('Content Security Policy'))errors.push(`${source}:${line}: ${message}`);});
  const run=s=>win.webContents.executeJavaScript(s,true),wait=async s=>{for(let i=0;i<150;i++){if(await run(s))return;await new Promise(r=>setTimeout(r,100));}await writeFile(join(output,'timeout-dom.html'),await run('document.getElementById("chatGitPanel").outerHTML'));throw Error('timeout '+s);};
  const click=async selector=>{await run(`document.querySelector(${JSON.stringify(selector)}).click()`);};
  await win.loadFile(join(base,'ui.html'));

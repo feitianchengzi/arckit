@@ -14,6 +14,7 @@ export function createChatStateCoordinator({
   api,
   normalizeSnapshot = (value) => value,
   createRequestId,
+  onDraftSession = () => {},
   delayMs = 350,
   setTimer = setTimeout,
   clearTimer = clearTimeout
@@ -147,6 +148,7 @@ export function createChatStateCoordinator({
         configuration: configurationFor(snapshot, { session_id: snapshotSelection, project_id: session?.project_id || "" }),
         owner: { session_id: snapshotSelection, project_id: session?.project_id || "" }
       };
+      onDraftSession(previous.owner, value.owner);
       return true;
     }
 
@@ -184,14 +186,15 @@ export function createChatStateCoordinator({
     adoptSnapshot(snapshot, { epoch });
   }
 
-  async function newDraft(projectId = currentProjectId(), configuration = value.configuration) {
+  async function newDraft(projectId = currentProjectId(), configuration = value.configuration, input = {}) {
     const epoch = beginOwnerTransition();
+    const previous = value;
     value = {
       ...value,
       owner: { session_id: "", project_id: String(projectId || "") },
-      draft: "",
-      auto_associate_task:true,
-      native_context:emptyContext(),
+      draft: String(input.draft || ""),
+      auto_associate_task:input.auto_associate_task !== false,
+      native_context:structuredClone(input.native_context || emptyContext()),
       configuration: {
         model: String(configuration?.model || ""),
         reasoning_effort: String(configuration?.reasoning_effort || "")
@@ -201,10 +204,16 @@ export function createChatStateCoordinator({
     };
     draftRevision += 1;
     const acceptedDraftRevision = draftRevision;
-    await flushDraft();
-    const snapshot = await api.createChat(draftPayload(""));
-    adoptDraftOwnerTransition(snapshot, { epoch, acceptedDraftRevision });
-    return snapshot;
+    try {
+      await flushDraft();
+      if (!isCurrent(epoch)) return;
+      const snapshot = await api.createChat(draftPayload());
+      adoptDraftOwnerTransition(snapshot, { epoch, acceptedDraftRevision });
+      return snapshot;
+    } catch (error) {
+      if (isCurrent(epoch) && draftRevision === acceptedDraftRevision) value = previous;
+      throw error;
+    }
   }
 
   async function changeDraftWorkspace(projectId) {
