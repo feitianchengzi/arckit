@@ -230,7 +230,7 @@ const fileNavigationDrafts = new Map();
 const testChatSnapshotValue = (requested = selectedChatSessionId) => ({
   generated_at: new Date().toISOString(),
   projects: chatFixtureEnabled ? automation.local_projects : [],
-  sessions: chatSessions,
+  sessions: chatSessions.map(session => ({ active: true, ...session })),
   selected_session_id: requested,
   messages: chatMessages[requested] || [],
   draft: chatFilesNavigationFixture ? fileNavigationDrafts.get(requested) || {project_id: "local-11", text: ""} : {project_id: "local-11", text: ""}
@@ -342,6 +342,13 @@ contextBridge.exposeInMainWorld("arckitDesktop", {
     if (scheduledTasksFixture) return ipcRenderer.invoke('test:scheduled-chat-select', { session_id: selectedChatSessionId });
     if (process.env.ARCORBIT_CHAT_SWITCH_STORAGE_FIXTURE === "1") return ipcRenderer.invoke("test:chat-switch-select", { session_id: selectedChatSessionId });
     return testChatSnapshotValue(selectedChatSessionId);
+  },
+  setChatActivity: async ({ session_id, active }) => {
+    const session = chatSessions.find(item => item.id === session_id);
+    if (!session) throw new Error('Unknown fixture Chat session');
+    calls.push(['setChatActivity', { session_id, active }]);
+    session.active = active;
+    return { session_id, active };
   },
   deleteChat: noOp, renameChat: noOp,
   interruptChat: noOp, decideChatApproval: noOp,

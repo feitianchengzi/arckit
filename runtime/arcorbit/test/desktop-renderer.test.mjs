@@ -874,13 +874,13 @@ test("Chat header keeps secondary session management behind one accessible menu"
   assert.match(source, /setChatSessionMenuOpen\(false, \{ restoreFocus: true \}\)/);
 });
 
-test("Chat Renderer groups scoped sessions by Product Workspace with bounded inline history", async () => {
+test("Chat Renderer groups authorized sessions by Product Workspace with bounded inline history", async () => {
   const [source, styles] = await Promise.all([
     readFile(rendererPath, "utf8"),
     readFile(rendererStylesPath, "utf8")
   ]);
 
-  assert.match(source, /groupChatSessions\(\{ sessions: chat\.snapshot\.sessions.filter/);
+  assert.match(source, /chatSessionListGroups\(\{ sessions: chat\.snapshot\.sessions, projects, mode: chatListMode/);
   assert.match(source, /limit: chatProjectLimits\.get/);
   assert.match(source, /查看更多（剩余 \$\{visibility\.hidden_count\} 个）/);
   assert.match(source, /data-chat-history-project-id/);
@@ -1135,7 +1135,7 @@ test("desktop groups lifecycle entries in Product while Chat remains an isolated
   assert.match(html, /class="commandbar"/);
   const chatPage = html.slice(html.indexOf('id="chatView"'), html.indexOf('id="productDetailView"'));
   assert.ok(chatPage.indexOf('class="chat-main"') < chatPage.indexOf('id="chatSessionsPanel"'));
-  assert.ok(chatPage.indexOf('id="chatSessionList"') < chatPage.indexOf('id="newChatButton"'));
+  assert.ok(chatPage.indexOf('id="newChatButton"') < chatPage.indexOf('id="chatSessionList"'));
   assert.doesNotMatch(chatPage, /data-page-view="command"|id="currentRunPanel"/);
   assert.match(source, /createReleaseSurface/);
   assert.match(html, /id="releaseView"[^>]+data-page-view="release"/);
@@ -2559,16 +2559,17 @@ test('feedback 会话：存在 scrollFeedbackConversationToBottom 自动滚动�
 
 test('Empty Chat projects render a new-conversation row rather than a persisted session', async () => {
   const {gitSummaryButton}=await import('../desktop/renderer/chat-git-surface.mjs');
-  const { groupChatSessions, chatSessionVisibility, CHAT_SESSION_PREVIEW_LIMIT } = await import('../desktop/renderer/chat-session-groups.mjs');
+  const { chatSessionListGroups, chatSessionVisibility, CHAT_SESSION_PREVIEW_LIMIT } = await import('../desktop/renderer/chat-session-groups.mjs');
   const source = await readFile(rendererPath, 'utf8');
   const start = source.indexOf('function renderChatSessionGroups(chat)');
   const end = source.indexOf('\nfunction renderChat()', start);
   const context = {
-    groupChatSessions, chatSessionVisibility, CHAT_SESSION_PREVIEW_LIMIT, gitSummaryButton,
+    chatSessionListGroups, chatSessionVisibility, CHAT_SESSION_PREVIEW_LIMIT, gitSummaryButton,
     chatProjectsInScope: () => [{ id: 'EMPTY', name: 'Empty project' }],
+    chatListMode: 'all', chatListSearch: '', chatListProjectKey: id => id,
     collapsedChatProjectIds: new Set(), chatProjectLimits: new Map(),
     escapeHtml: value => value,
-    chat: { snapshot: { sessions: [] }, owner: { session_id: '' } }
+    chat: { snapshot: { sessions: [], projects: [{ id: 'EMPTY', name: 'Empty project' }] }, owner: { session_id: '' } }
   };
   const html = vm.runInNewContext(source.slice(start, end) + '\nrenderChatSessionGroups(chat)', context);
   assert.match(html, /data-chat-new-project-id="EMPTY"/);

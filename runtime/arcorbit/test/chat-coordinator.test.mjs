@@ -752,6 +752,59 @@ async function chatFixture() {
   };
 }
 
+test('Chat activity survives reopening, follows the account, and returns only on successful send', async () => {
+  const fixture = await chatFixture();
+  const { runManager } = fixture.options;
+  let account = 'account-a';
+  let failPreflight = false;
+  const settings = {
+    ...fixture.options,
+    getAccountScope: async () => account,
+    authorizeSession: async session => !session.workbench_account_scope || session.workbench_account_scope === account,
+    setupReadinessPreflight: async () => { if (failPreflight) throw new Error('Cannot start'); },
+    createAdapter: () => completedAdapter(1, [])
+  };
+  await runManager.updateDesktopStore(store => {
+    store.sessions['PROJECT-1'] = [
+      { id: 'legacy', kind: 'chat', title: 'Old chat', status: 'completed', chat_has_messages: true },
+      { id: 'private', kind: 'chat', title: 'Private chat', status: 'completed', workbench_account_scope: 'account-c' }
+    ];
+    return store;
+  });
+  let coordinator = createChatCoordinator(settings);
+  const active = async () => (await coordinator.getSnapshot()).sessions.find(session => session.id === 'legacy').active;
+  try {
+    await coordinator.select({ session_id: 'legacy' });
+    assert.equal(await active(), false);
+    await assert.rejects(coordinator.setActivity({ session_id: 'private', active: true }), /不可访问/);
+    await coordinator.setActivity({ session_id: 'legacy', active: true });
+    assert.equal(await active(), true);
+    account = 'account-b';
+    assert.equal(await active(), false);
+    account = 'account-a';
+    await coordinator.close();
+    const reloaded = createDesktopStore({ dataDir: fixture.root, runsDir: join(fixture.root, 'runs'), storePath: join(fixture.root, 'desktop-store.json') });
+    coordinator = createChatCoordinator({ ...settings, runManager: { ...runManager, readDesktopStore: reloaded.readStore, updateDesktopStore: reloaded.updateStore } });
+    assert.equal(await active(), true);
+    await coordinator.setActivity({ session_id: 'legacy', active: false });
+    failPreflight = true;
+    await coordinator.send({ session_id: 'legacy', client_request_id: 'activity-failure', text: 'Continue' });
+    await waitForChatTerminal(coordinator, 'legacy');
+    assert.equal(await active(), false);
+    failPreflight = false;
+    const send = { session_id: 'legacy', client_request_id: 'activity-resume', text: 'Continue' };
+    await coordinator.send(send);
+    await waitForChatTerminal(coordinator, 'legacy');
+    assert.equal(await active(), true);
+    await coordinator.setActivity({ session_id: 'legacy', active: false });
+    await coordinator.send(send);
+    assert.equal(await active(), false, 'replaying an accepted send does not undo a later removal');
+  } finally {
+    await coordinator.close();
+    await fixture.cleanup();
+  }
+});
+
 test('Chat skill changes recreate the idle process while retaining the same thread', async () => {
  const fixture=await chatFixture();let fingerprint='one',created=0,closed=0;const calls=[];
  const coordinator=createChatCoordinator({...fixture.options,getTurnContext:async()=>({options:{sceneSkillBinding:{fingerprint}}}),createAdapter:()=>({...completedAdapter(++created,calls),close(){closed++;}})});

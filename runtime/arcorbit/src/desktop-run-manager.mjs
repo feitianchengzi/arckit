@@ -1,5 +1,6 @@
 import { mergeNetworkSettings, normalizeNetworkSettings, proxyEnvironment } from './network-settings.mjs';
 import { createRunInputQueue, readRunInputs } from './run-input-queue.mjs';
+import { setChatSessionActivity } from './chat-session-activity.mjs';
 import { createRunArchiveIndex } from './desktop/run-archive-index.mjs';
 import { acquireTaskTurn } from './workbench/task-turn-lock.mjs';
 import { executionProgress } from "./kernel/execution-progress.mjs";
@@ -894,6 +895,16 @@ export function createDesktopRunManager({
     activeRun.inputs = createRunInputQueue({ file: join(runDir, 'inputs.json'),
       send: control => host.sendControl(child, control),
       changed: () => emit('run.conversation_changed', { runId, session_id: run.session_id }) });
+    async function acknowledgeChatInput(event) {
+      const delivered = await activeRun.inputs.acknowledge(event);
+      if (!taskChatAccount || delivered?.source !== 'task_chat') return;
+      await updateChatMetadata(draft => {
+        const session = draft.sessions[run.project_id]?.find(item => item.id === run.session_id);
+        if (session?.workbench_account_scope === taskChatAccount) setChatSessionActivity(session, taskChatAccount, true);
+        return draft;
+      });
+      emit('run.conversation_changed', { runId, session_id: run.session_id });
+    }
     activeRuns.set(runId, activeRun);
     child.stdin?.on("error", () => {
       // The runtime may already be exiting when Desktop sends interrupt/abort input.
@@ -919,7 +930,7 @@ export function createDesktopRunManager({
         const event = parsed?.event;
         if (['codex.turn.started', 'codex.turn.start.completed'].includes(event?.type)) queueRunWrite(activeRun, () => activeRun.inputs.turn(event.turn_id));
         if (event?.type === 'codex.turn.completed') queueRunWrite(activeRun, () => activeRun.inputs.turn(''));
-        if (event?.type === 'runtime.operator.delivery') queueRunWrite(activeRun, () => activeRun.inputs.acknowledge(event));
+        if (event?.type === 'runtime.operator.delivery') queueRunWrite(activeRun, () => acknowledgeChatInput(event));
 
         if (['runtime.execution_progress', 'runtime.execution_checkpoint', 'runtime.case_checkpoint', 'codex.thread.start.completed', 'codex.thread.resume.completed', 'codex.thread.reused'].includes(parsed?.event?.type)) {
           queueRunWrite(activeRun, async () => {
@@ -959,7 +970,7 @@ export function createDesktopRunManager({
         const event = parsed?.event;
         if (['codex.turn.started', 'codex.turn.start.completed'].includes(event?.type)) queueRunWrite(activeRun, () => activeRun.inputs.turn(event.turn_id));
         if (event?.type === 'codex.turn.completed') queueRunWrite(activeRun, () => activeRun.inputs.turn(''));
-        if (event?.type === 'runtime.operator.delivery') queueRunWrite(activeRun, () => activeRun.inputs.acknowledge(event));
+        if (event?.type === 'runtime.operator.delivery') queueRunWrite(activeRun, () => acknowledgeChatInput(event));
 
         if (isMessagePersistenceBoundary(parsed?.event)) {
           queueRunWrite(activeRun, () => persistPendingMessages(activeRun));

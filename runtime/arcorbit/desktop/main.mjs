@@ -238,6 +238,7 @@ app.whenReady().then(async () => {
     runManager,
     acceptedSessionKinds:['chat','automation-task'],
     authorizeSession:(session,context)=>chatNative?.authorizeSession(session,context) ?? true,
+    getAccountScope: () => workbenchAccountScope(),
     getTurnContext: input => chatNative.turnContext(input),
     onTurnSettled:async ({sessionId,requestId,cancelled})=>{await chatNative?.settled(sessionId);await projectWorkbench?.settleChat({sessionId,requestId,cancelled});},
     getCodexExecutable: () => codexExecutableResolver.getResolved(),
@@ -872,6 +873,10 @@ function registerIpc() {
   handle("arckit:chat-select", async (event, input) => {
     assertMainRenderer(event);
     return chatCoordinator.select(input);
+  });
+  handle("arckit:chat-activity", async (event, input) => {
+    assertMainRenderer(event);
+    return chatCoordinator.setActivity(input);
   });
   handle("arckit:chat-rename", async (event, input) => {
     assertMainRenderer(event);

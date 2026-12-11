@@ -14,6 +14,7 @@ import { EventEmitter } from "node:events";
 import { resolve } from "node:path";
 import { createCodexAppServerAdapter } from "../adapters/codex-app-server-adapter.mjs";
 import { deleteProjectSession, findSessionById } from "./desktop/desktop-store.mjs";
+import { chatSessionIsActive, setChatSessionActivity } from "./chat-session-activity.mjs";
 
 const ACTIVE_STATUSES = new Set(["starting", "running", "waiting_approval", "interrupting"]);
 
@@ -26,6 +27,7 @@ export function createChatCoordinator({
   sessionKind = "chat",
   acceptedSessionKinds = [sessionKind],
   authorizeSession = async () => true,
+  getAccountScope,
   onTurnSettled = async () => {},
   conversation = null,
   approvalTimeoutMs = 5 * 60_000,
@@ -97,7 +99,8 @@ export function createChatCoordinator({
     const sessions = Object.values(store.sessions || {}).flat()
       .filter((session) => accepts(session) && (!session.chat_hidden || (includeHidden && session.id === input.session_id)))
       .sort((left, right) => String(right.last_message_at || right.created_at || "").localeCompare(String(left.last_message_at || left.created_at || "")) || String(left.id).localeCompare(String(right.id)));
-    const accessContext={store};
+    const accountScope = await getAccountScope?.();
+    const accessContext={store,accountScope};
     const allowed = await Promise.all(sessions.map(session => authorizeSession(session,accessContext)));
     for(let i=sessions.length-1;i>=0;i--)if(!allowed[i])sessions.splice(i,1);
     const explicitSelection = Object.prototype.hasOwnProperty.call(input, "session_id");
@@ -113,8 +116,9 @@ export function createChatCoordinator({
       .map((message) => ({ ...publicMessage(message), session_id: session.id, project_id: session.project_id, session_title: session.title })));
     const snapshot = {
       generated_at: now(),
+      account_scope: accountScope,
       projects: (store.projects || []).map(({ id, name }) => ({ id, name })),
-      sessions: sessions.map((session) => publicSession(session, chatDefaults)),
+      sessions: sessions.map((session) => publicSession(session, chatDefaults, accountScope)),
       selected_session_id: selected?.id || "",
       messages: selected ? projectedSessionMessages(store.messages?.[selected.id] || [], liveMessages.get(selected.id)).map(publicMessage) : [],
       pending_approvals: pendingApprovals,
@@ -218,8 +222,34 @@ export function createChatCoordinator({
     return getSnapshot({ session_id: sessionId });
   }
 
+  async function setActivity(input = {}) {
+    await ensureInitialized();
+    const sessionId = requireId(input.session_id, "session_id");
+    if (typeof input.active !== "boolean") throw new TypeError("请选择有效的会话活跃状态。");
+    const accountScope = await getAccountScope?.();
+    if (!accountScope) throw new Error("请先登录以更新会话活跃状态。");
+    const store = await readChatMetadata();
+    const permitted = findSessionById(store, sessionId)?.session;
+    if (!permitted || !accepts(permitted) || permitted.chat_hidden || !await authorizeSession(permitted, {store, accountScope})) {
+      throw new Error("该会话不可访问。");
+    }
+    if (await getAccountScope() !== accountScope) throw new Error("账号已变化，请重试。");
+    await updateChatMetadata(current => {
+      const session = findSessionById(current, sessionId)?.session;
+      if (!session || !accepts(session) || session.chat_hidden || session.project_id !== permitted.project_id
+        || session.workbench_account_scope !== permitted.workbench_account_scope || session.remote_project_id !== permitted.remote_project_id) {
+        throw new Error("该会话不可访问。");
+      }
+      setChatSessionActivity(session, accountScope, input.active);
+      return current;
+    });
+    changed("chat.session.activity_changed", sessionId);
+    return { session_id: sessionId, active: input.active };
+  }
+
   async function send(input = {}, scheduled = null) {
     await ensureInitialized();
+    const accountScope = !scheduled && sessionKind === "chat" ? await getAccountScope?.() : "";
     if(input.session_id){const located=findSessionById(await readChatMetadata(),String(input.session_id));if(located && !await authorizeSession(located.session))throw new Error("该会话属于其他账号或不可访问的项目。");}
     const nativeContext=normalizeChatContext(input.native_context);
     const requestedAuto = !scheduled && input.start_auto === true;
@@ -375,6 +405,7 @@ export function createChatCoordinator({
       const owner = await ownerFor(sessionId, project);
       owner.scheduledRequestId = scheduled ? requestId : "";
       owner.completion = consumeTurn({ owner, sessionId, project, text, nativeContext, requestId, startAuto, scheduled,
+        activityAccount: text ? accountScope : "",
         configuration: { ...turnConfiguration, yoloMode: !scheduled && yoloMode } });
     } catch (error) {
       await failSession(sessionId, error);
@@ -412,7 +443,7 @@ export function createChatCoordinator({
     };
   }
 
-  async function consumeTurn({ owner, sessionId, project, text, nativeContext, requestId, startAuto, scheduled, configuration }) {
+  async function consumeTurn({ owner, sessionId, project, text, nativeContext, requestId, startAuto, scheduled, configuration, activityAccount }) {
     try {
       await setupReadinessPreflight(resolve(project.path));
       if (owner.cancelled) return;
@@ -472,7 +503,9 @@ export function createChatCoordinator({
       };
       owner.adapterStarted = true;
       for await (const event of owner.adapter.runTurn({ projectRoot: project.path, prompt: context.prompt || text, options })) {
-        await projectEvent(sessionId, event, scheduled ? requestId : "");
+        const started = event?.type === "codex.turn.started" || event?.type === "codex.turn.start.completed";
+        await projectEvent(sessionId, event, scheduled ? requestId : "", started ? activityAccount : "");
+        if (started) activityAccount = "";
       }
     } catch (error) {
       if (!scheduled && !owner.adapterStarted) await mutateChatSession(sessionId, session => {
@@ -638,7 +671,7 @@ export function createChatCoordinator({
     changed("chat.thread.bound", sessionId);
   }
 
-  async function projectEvent(sessionId, event, scheduledRequest = "") {
+  async function projectEvent(sessionId, event, scheduledRequest = "", activityAccount = "") {
     if (!event?.type) return;
     if (event.type === "codex.turn.started" || event.type === "codex.turn.start.completed") {
       const owner = owners.get(sessionId);
@@ -647,6 +680,9 @@ export function createChatCoordinator({
         session.turn_id = String(event.turn_id || "");
         session.status = "running";
         session.updated_at = now();
+        if (!session.workbench_account_scope || session.workbench_account_scope === activityAccount) {
+          setChatSessionActivity(session, activityAccount, true);
+        }
       });
       changed("chat.turn.running", sessionId);
       return;
@@ -929,6 +965,7 @@ export function createChatCoordinator({
     notifyExecution:sessionId=>changed("chat.session.execution_changed",sessionId),
     createDraft,
     select,
+    setActivity,
     rename,
     send: input => send(input),
     sendScheduled,
@@ -942,13 +979,14 @@ export function createChatCoordinator({
   };
 }
 
-function publicSession(session, fallback) {
+function publicSession(session, fallback, accountScope) {
   return {
     id: session.id,
     auto_associate_task: session.auto_associate_task !== false,
     project_id: session.project_id,
     title: session.title,
     has_messages: session.chat_has_messages ?? Boolean(session.thread_id),
+    active: chatSessionIsActive(session, accountScope),
     last_message_at: session.last_message_at || session.created_at,
     task_id:String(session.task_id || ""),remote_project_id:String(session.remote_project_id || ""),source_session_id:String(session.source_session_id || ""),
     native_context:normalizeChatContext(session.native_context),

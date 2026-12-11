@@ -239,9 +239,17 @@
                 <footer class="chat-composer"><div id="chatComposerResize" class="chat-composer-resize" role="separator" tabindex="0" aria-label="调整输入框高度" aria-orientation="horizontal"></div><div id="chatErrorHost"></div><textarea id="chatInput" rows="3" placeholder="向 Codex 提问或说明希望它在当前项目中完成什么…"></textarea><div class="chat-composer-foot"><button id="chatSkillsButton" class="secondary-button" type="button" title="配置 Chat 可用技能">技能</button><div class="chat-composer-config" aria-label="当前对话 Codex 配置"><label class="chat-composer-setting"><span>Model</span><select id="chatCodexModel" aria-label="Model"></select></label><label class="chat-composer-setting"><span>Level</span><select id="chatCodexEffort" aria-label="Level"></select></label></div><small id="chatComposerHint">Enter 发送 · Shift+Enter 换行</small><button id="chatStopButton" class="secondary-button hidden" type="button"><svg class="ui-icon" aria-hidden="true"><use href="#icon-stop"></use></svg>停止</button><button id="chatSendButton" class="primary-button" type="button">发送</button></div></footer>
               </main>
               <aside id="chatSessionsPanel" class="chat-sidebar" aria-label="工作列表"><div id="chatSidebarResize" class="chat-sidebar-resize" role="separator" tabindex="0" aria-label="调整会话列表宽度" aria-orientation="vertical"></div>
-                <div class="chat-sidebar-head"><strong>工作列表</strong><button id="chatSessionsClose" class="text-button" type="button">收起</button></div>
+                <div class="chat-sessions-tools">
+                  <div class="chat-sidebar-head">
+                    <div class="chat-sidebar-tabs" role="group" aria-label="会话列表范围">
+                      <button class="text-button" type="button" data-chat-list-mode="active" aria-pressed="true" aria-controls="chatSessionList">活跃</button>
+                      <button class="text-button" type="button" data-chat-list-mode="all" aria-pressed="false" aria-controls="chatSessionList">全部</button>
+                    </div>
+                    <div class="chat-list-actions"><button id="newChatButton" class="chat-project-add" type="button" aria-label="新对话" title="新对话">＋</button><button id="chatSessionsClose" class="text-button" type="button">收起</button></div>
+                  </div>
+                  <input id="chatSessionSearch" type="search" aria-label="搜索项目或会话标题" placeholder="搜索项目或会话标题" hidden>
+                </div>
                 <div id="chatSessionList" class="chat-session-list" aria-label="对话列表"></div>
-                <button id="newChatButton" class="primary-button" type="button">新对话</button>
               </aside>
               <button id="chatDetailsToggle" class="chat-panel-reopen" type="button" aria-label="展开右侧面板" title="展开右侧面板" aria-controls="chatDetailsPanel" aria-expanded="false"><span class="chat-panel-icon" aria-hidden="true"></span><span class="chat-attention-badge" id="chatDetailsBadge" hidden></span></button>
               <aside id="chatDetailsPanel" class="chat-sidebar chat-details" aria-label="会话详情与文件"><div id="chatDetailsResize" class="chat-sidebar-resize" role="separator" tabindex="0" aria-label="调整详情面板宽度" aria-orientation="vertical"></div>

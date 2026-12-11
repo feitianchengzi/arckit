@@ -124,6 +124,7 @@ contextBridge.exposeInMainWorld("arckitDesktop", {
   chatSnapshot: (input) => ipcRenderer.invoke("arckit:chat-snapshot", input),
   createChat: (input) => ipcRenderer.invoke("arckit:chat-create", input),
   selectChat: (input) => ipcRenderer.invoke("arckit:chat-select", input),
+  setChatActivity: (input) => ipcRenderer.invoke("arckit:chat-activity", input),
   renameChat: (input) => ipcRenderer.invoke("arckit:chat-rename", input),
   deleteChat: (input) => ipcRenderer.invoke("arckit:chat-delete", input),
   sendChatMessage: (input) => ipcRenderer.invoke("arckit:chat-send", input),

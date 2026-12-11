@@ -26,6 +26,7 @@ export function createRunInputQueue({ file, send, changed = () => {}, now = () =
     if (event.status === 'queued' && entry.turn_id === turnId) turnId = '';
     await persist();
     if (event.status === 'queued' && turnId) await pump();
+    if (event.status === 'delivered') return entry;
   }); }
   return {
     enqueue(input) { return serial(async () => {

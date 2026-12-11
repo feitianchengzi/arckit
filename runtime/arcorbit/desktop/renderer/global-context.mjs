@@ -45,7 +45,7 @@ export function syncSummary(snapshot = {}, platform = {}, {authenticated = true,
 }
 
 // Serialize owner transitions. A scope switch must not overwrite another object's draft.
-export function createChatScopeController({coordinator, getScope, getProjects, defaults, storage}) {
+export function createChatScopeController({coordinator, getScope, getProjects, defaults, storage, keepAuthorizedSessions = false, isCurrentSnapshot = () => true}) {
   let previousKey = '', tail = Promise.resolve();
   let directSession = null;
   const selections = new Map(), drafts = new Map();
@@ -70,6 +70,7 @@ export function createChatScopeController({coordinator, getScope, getProjects, d
   function capture(key = previousKey) {
     if (!key) return;
     const value = coordinator.getState(), owner = value.owner;
+    if (!isCurrentSnapshot(value.snapshot)) return;
     if (hasDirectSession(owner.session_id, key)) return;
     const selection = {...owner}; selections.set(key, selection); write(`arcorbit:chat-scope:${key}`, selection);
     if (!owner.session_id && owner.project_id) {
@@ -83,19 +84,22 @@ export function createChatScopeController({coordinator, getScope, getProjects, d
       const scope = getScope(), key = scope.key;
       if (previousKey && previousKey !== key) capture();
       const value = coordinator.getState(), projects = getProjects(), ids = new Set(projects.map(p => String(p.id)));
+      if (!isCurrentSnapshot(value.snapshot)) return;
       const validOwner = ids.has(String(value.owner.project_id));
       const accountChanged = previousKey && JSON.parse(previousKey)[0] !== JSON.parse(key)[0];
       previousKey = key;
       if (!accountChanged && hasDirectSession(value.owner.session_id, key)
         && value.snapshot.sessions.some(session => session.id === value.owner.session_id)) return;
       directSession = null;
-      if (validOwner && !accountChanged) { capture(); return; }
+      const authorized = session => keepAuthorizedSessions || ids.has(String(session.project_id));
+      const ownerSession = value.snapshot.sessions.find(session => session.id === value.owner.session_id);
+      if (!accountChanged && (ownerSession ? authorized(ownerSession) : validOwner && !value.owner.session_id)) { capture(); return; }
       const saved = selections.get(key) || read(`arcorbit:chat-scope:${key}`);
-      const session = value.snapshot.sessions.find(s => s.id === saved?.session_id && ids.has(String(s.project_id)));
+      const session = value.snapshot.sessions.find(s => s.id === saved?.session_id && authorized(s));
       await coordinator.flushDraft();
       if (key !== getScope().key) return;
-      if (!projects.length) await coordinator.clearScopeSelection();
-      else if (session) await coordinator.selectSession(session.id);
+      if (session) await coordinator.selectSession(session.id);
+      else if (!projects.length) await coordinator.clearScopeSelection();
       else {
         const project = projects.find(p => String(p.id) === saved?.project_id) || projects[0];
         const draftKey = `${JSON.parse(key)[0]}:${project?.id || ''}`;
