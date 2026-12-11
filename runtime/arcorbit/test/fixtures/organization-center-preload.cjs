@@ -445,6 +445,7 @@ contextBridge.exposeInMainWorld("arckitDesktop", {
   }, onProductFeedbackUnread: () => () => {},
   setActiveWorkset: async (id) => { calls.push(["setActiveWorkset", id]); },
   syncAutomation: async () => { calls.push(["syncAutomation", {}]); return automation; },
+  syncWork: noOp,
   setAutomationEnabled: noOp, setQueuePaused: noOp,
   getFeedbackV2Messages: async (input) => {
     calls.push(["getFeedbackV2Messages", input]);
@@ -626,6 +627,7 @@ contextBridge.exposeInMainWorld("arckitDesktop", {
     }));
   },
   failNextTestPlatformSnapshot: async (message) => { workQueryFailure = String(message || "Work query failed"); },
+  setTestActiveWorksetProjects: async (ids) => { platform.active_workset.project_ids = ids; },
   setTestPlatformTasks: async (tasks) => {
     platform.tasks = Array.isArray(tasks) ? tasks : [];
     platform.product_workspaces = platform.product_workspaces.map((workspace) => {

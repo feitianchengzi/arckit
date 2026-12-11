@@ -194,15 +194,18 @@
         </header>
 
         <div id="productWorkspace" class="view-host">
+          <button id="productCatalogToggle" class="chat-panel-reopen" type="button" aria-label="展开组织与产品" title="展开组织与产品" aria-controls="productWorkspaceCatalog" aria-expanded="false" hidden><span class="chat-panel-icon" aria-hidden="true"></span></button>
           <aside id="productWorkspaceCatalog" class="product-workspace-catalog" aria-label="组织与产品" hidden>
-            <button id="productCatalogToggle" class="secondary-button product-catalog-toggle" type="button" aria-controls="productCatalogBody" aria-expanded="false">选择产品</button>
-            <div id="productCatalogBody" class="product-catalog-body">
-              <div class="product-catalog-heading"><strong>组织与产品</strong><button id="productDirectoryButton" class="text-button" type="button">产品目录</button></div>
+            <div id="productCatalogResize" class="chat-sidebar-resize" role="separator" tabindex="0" aria-label="调整组织与产品宽度" aria-controls="productWorkspaceCatalog" aria-orientation="vertical"></div>
+            <div class="product-catalog-body">
+              <div class="product-sidebar-head"><strong>组织与产品</strong><button id="productCatalogClose" class="text-button" type="button" aria-label="收起组织与产品">收起</button></div>
               <div id="productWorkspaceProjects" class="product-workspace-projects"></div>
             </div>
           </aside>
+          <button id="productStagesToggle" class="chat-panel-reopen" type="button" aria-label="展开产品阶段" title="展开产品阶段" aria-controls="productWorkspaceStages" aria-expanded="false" hidden><span class="chat-panel-icon" aria-hidden="true"></span></button>
+          <div id="productStagesResize" class="chat-sidebar-resize" role="separator" tabindex="0" aria-label="调整阶段导航宽度" aria-controls="productWorkspaceStages" aria-orientation="vertical" hidden></div>
           <nav id="productWorkspaceStages" class="product-workspace-stages" aria-label="产品功能" hidden>
-            <select id="productStageSelect" class="product-stage-select" aria-label="产品功能"></select>
+            <div class="product-sidebar-head"><strong>产品阶段</strong><button id="productStagesClose" class="text-button" type="button" aria-label="收起产品阶段">收起</button></div>
           <button class="nav-item" data-page="scheduled" type="button" title="定时任务" aria-label="定时任务"><svg class="ui-icon" aria-hidden="true"><use href="#icon-clock"></use></svg><strong>定时任务</strong></button>
           <p class="nav-label">生命周期</p>
           <button class="nav-item nav-experimental" data-page="idea" type="button" title="Idea：实验功能，开发探索中，暂不建议使用" aria-describedby="navExperimentNotice"><svg class="ui-icon" aria-hidden="true"><use href="#icon-idea"></use></svg><strong>Idea</strong><span class="nav-item-status"><span class="nav-experiment-badge">实验中</span></span></button>
@@ -214,6 +217,7 @@
             <p id="navExperimentNotice" class="sr-only">标有「实验中」的功能仍在开发探索，暂不建议使用。</p>
           </nav>
           <aside id="productWorkspaceDetail" class="product-workspace-detail" aria-labelledby="productWorkspaceDetailTitle" hidden>
+            <div id="productDetailResize" class="chat-sidebar-resize" role="separator" tabindex="0" aria-label="调整详情宽度" aria-controls="productWorkspaceDetail" aria-orientation="vertical" hidden></div>
             <header class="product-workspace-detail-bar">
               <strong id="productWorkspaceDetailTitle"></strong>
               <button type="button" id="productWorkspaceDetailClose" class="secondary-button">关闭详情</button>
@@ -251,12 +255,12 @@
             </div>
           </section>
 
-          <section id="productView" class="app-view" data-page-view="product-directory"><div id="productListHost" class="product-page"></div></section>
           <section id="productDetailView" class="app-view" data-page-view="product-detail"><div id="productDetailHost" class="product-page"></div></section>
-          <section id="ideaView" class="app-view" data-page-view="idea"><div id="ideaListHost" class="product-page"></div></section>
-          <section id="ideaAddView" class="app-view" data-page-view="idea-add">
+          <section id="ideaView" class="app-view" data-page-view="idea">
             <div class="product-intake-page">
-              <header class="product-heading"><div><p class="eyebrow">IDEA</p><h1 id="ideaTitle">添加 Idea</h1><p id="ideaStatus">选择文件夹，或从空白开始。</p></div><button id="ideaBack" class="secondary-button" type="button">返回 Idea</button></header>
+              <header class="product-heading"><div><p class="eyebrow">IDEA</p><h1 id="ideaTitle">添加 Idea</h1><p id="ideaStatus">选择文件夹，或从空白开始。</p></div><button id="ideaBack" class="secondary-button" type="button">返回 Idea</button><button id="ideaProductDetails" class="secondary-button" type="button" hidden>产品资料</button></header>
+              <p id="ideaSourceIssue" class="product-notice" role="status" hidden></p>
+              <div id="ideaProjectEmpty" class="product-empty hidden"><p id="ideaProjectMessage" role="status"></p><button id="ideaProjectAttach" class="primary-button" type="button">开始整理 Idea</button></div>
               <div id="ideaStart" class="product-empty"><h2>把想法放进 ArcOrbit</h2><p>选择材料后，Agent 会开始阅读并准备接入方案；不会自动创建远端资源。</p><button id="ideaFolder" class="primary-button" type="button">选择文件夹</button><button id="ideaBlank" class="secondary-button" type="button">创建空白 Idea</button><form id="ideaGithubForm"><label class="product-field"><span>GitHub 仓库地址</span><input id="ideaGithubUrl" type="text" required placeholder="https://github.com/owner/repository" autocomplete="off" spellcheck="false"></label><p>先创建本机 Idea；选择正式目录并确认接入后下载仓库。</p><button id="ideaGithub" class="secondary-button" type="submit">从 GitHub 仓库创建</button><p id="ideaGithubError" role="alert"></p></form></div>
               <div id="ideaBody" class="product-intake-body hidden">
                 <section id="ideaEditor" class="product-editor" aria-label="Idea 内容与接入方案"></section>
@@ -276,7 +280,7 @@
           </section>
 
           <section id="workView" class="app-view" data-page-view="work">
-            <div class="page platform-page primary-workspace-page work-primary-workspace"><section class="panel-card primary-control-rail work-control-rail" aria-label="Work 页面控制轨"><strong class="control-rail-identity">Work</strong><div id="workStateFilters" class="work-state-filters" aria-label="待办七状态筛选"></div><label class="work-state-compact"><span class="sr-only">当前状态</span><select id="workStateSelect" aria-label="当前待办状态"></select></label><input id="platformWorkFilter" class="platform-filter" type="search" placeholder="搜索标题与内容" aria-label="搜索待办"><details class="work-filter-menu unified-work-filter" data-work-filter-menu><summary><span>筛选</span><strong id="workFilterSummary">全部</strong></summary><div class="work-filter-popover work-filter-groups"><section data-work-filter-group><h3>创建人</h3><div id="workCreatorFilter" role="group" aria-label="创建人"></div></section><section data-work-filter-group><h3>执行人</h3><div id="workExecutorFilter" role="group" aria-label="执行人"></div></section><section data-work-filter-group><h3>标签</h3><div id="workTagFilter" role="group" aria-label="标签"></div></section><section data-work-filter-group><h3>优先级</h3><div id="workPriorityFilter" role="group" aria-label="优先级"></div></section><section class="work-date-group" data-work-filter-group><h3>创建日期</h3><label><span>从</span><input id="workStartDateFilter" type="date"></label><label><span>至</span><input id="workEndDateFilter" type="date"></label></section></div></details><details class="control-rail-more"><summary aria-label="更多 Work 操作">更多</summary><div><button id="openTaskReferenceButton" class="secondary-button" type="button">打开任务引用</button><button id="resetWorkFiltersButton" class="secondary-button" type="button">重置筛选</button><button id="createTagButton" class="secondary-button" type="button">管理标签</button></div></details><button id="createTaskButton" class="primary-button" type="button">创建待办</button></section><div id="platformWorkLayout" class="platform-work-layout"><section class="panel-card work-list-panel"><div class="section-title-row"><div><span class="section-icon">≡</span><div><h2>待办列表</h2><p id="workStateSummary"></p></div></div></div><div id="platformWorkTable" class="workspace-pane-scroll"></div></section><aside class="inspector-card task-inspector platform-work-inspector" data-product-detail="work" hidden><div id="workInspectorSeparator" class="work-inspector-separator" role="separator" aria-label="调整待办详情宽度" aria-orientation="vertical" aria-valuemin="360" aria-valuemax="640" aria-valuenow="440" tabindex="0"></div><div class="section-title-row"><div><span class="section-icon">◇</span><div><h2>待办详情</h2><p>当前选择与完整协作上下文</p></div></div></div><div id="platformWorkInspector" class="workspace-pane-scroll"></div></aside></div></div>
+            <div class="page platform-page primary-workspace-page work-primary-workspace"><section class="panel-card primary-control-rail work-control-rail" aria-label="Work 页面控制轨"><strong class="control-rail-identity">Work</strong><div id="workStateFilters" class="work-state-filters" aria-label="待办七状态筛选"></div><label class="work-state-compact"><span class="sr-only">当前状态</span><select id="workStateSelect" aria-label="当前待办状态"></select></label><input id="platformWorkFilter" class="platform-filter" type="search" placeholder="搜索标题与内容" aria-label="搜索待办"><details class="work-filter-menu unified-work-filter" data-work-filter-menu><summary><span>筛选</span><strong id="workFilterSummary">全部</strong></summary><div class="work-filter-popover work-filter-groups"><section data-work-filter-group><h3>创建人</h3><div id="workCreatorFilter" role="group" aria-label="创建人"></div></section><section data-work-filter-group><h3>执行人</h3><div id="workExecutorFilter" role="group" aria-label="执行人"></div></section><section data-work-filter-group><h3>标签</h3><div id="workTagFilter" role="group" aria-label="标签"></div></section><section data-work-filter-group><h3>优先级</h3><div id="workPriorityFilter" role="group" aria-label="优先级"></div></section><section class="work-date-group" data-work-filter-group><h3>创建日期</h3><label><span>从</span><input id="workStartDateFilter" type="date"></label><label><span>至</span><input id="workEndDateFilter" type="date"></label></section></div></details><details class="control-rail-more"><summary aria-label="更多 Work 操作">更多</summary><div><button id="openTaskReferenceButton" class="secondary-button" type="button">打开任务引用</button><button id="resetWorkFiltersButton" class="secondary-button" type="button">重置筛选</button><button id="createTagButton" class="secondary-button" type="button">管理标签</button></div></details><button id="createTaskButton" class="primary-button" type="button">创建待办</button></section><div id="platformWorkLayout" class="platform-work-layout"><section class="panel-card work-list-panel"><div class="section-title-row"><div><span class="section-icon">≡</span><div><h2>待办列表</h2><p id="workStateSummary"></p></div></div></div><div id="platformWorkTable" class="workspace-pane-scroll"></div></section><aside class="inspector-card task-inspector platform-work-inspector" data-product-detail="work" hidden><div class="section-title-row"><div><span class="section-icon">◇</span><div><h2>待办详情</h2><p>当前选择与完整协作上下文</p></div></div></div><div id="platformWorkInspector" class="workspace-pane-scroll"></div></aside></div></div>
           </section>
 
           <section id="feedbackView" class="app-view" data-page-view="feedback">
@@ -291,7 +295,7 @@
               </div>
 
               <div id="metricGrid" class="metric-grid"></div>
-              <div id="attentionHost"></div><div id="recoveryList" class="recovery-list"></div>
+              <div id="attentionHost"></div><div id="recoveryList" class="recovery-list automation-scroll" role="region" aria-label="待恢复执行" tabindex="0"></div>
 
               <div class="command-grid">
                 <div class="command-main">
@@ -301,25 +305,25 @@
                       <button class="text-button" type="button" data-decision-refresh>刷新</button>
                     </div>
                     <p class="automation-decision-status" role="status" data-decision-status hidden></p>
-                    <div data-decision-list></div>
+                    <div class="automation-scroll" data-decision-list role="region" aria-labelledby="automationDecisionHeading" tabindex="0"></div>
                   </section>
                   <section id="ordinaryQueueCard" class="panel-card queue-card">
                     <div class="section-title-row"><div><span class="section-icon">≡</span><div><h2>普通待办队列</h2><p>独立的远端待处理任务队列</p></div></div><button id="viewPendingButton" class="text-button" type="button">查看全部待处理</button></div>
-                    <div id="queueTable"></div>
+                    <div id="queueTable" class="automation-scroll" role="region" aria-label="普通待办队列列表" tabindex="0"></div>
                   </section>
 
                   <section id="feedbackQueueCard" class="panel-card queue-card">
                     <div class="section-title-row"><div><span class="section-icon">◇</span><div><h2>验收问题队列</h2><p>独立问题、进展、Run 与 Case</p></div></div><span id="feedbackQueueSummary" class="status-pill pending_review">0 项</span></div>
-                    <div id="feedbackQueueTable"></div>
+                    <div id="feedbackQueueTable" class="automation-scroll" role="region" aria-label="验收问题队列列表" tabindex="0"></div>
                   </section>
 
                   <section class="panel-card">
                     <div class="section-title-row"><div><h2>执行历史与恢复</h2><p>查看异常和已停止执行，恢复原对话，或取消误提交的问题。</p></div><label class="execution-history-archive-toggle"><input id="showArchivedExecutions" type="checkbox"><span>显示已归档</span></label></div>
-                    <div id="executionHistoryList"></div>
+                    <div id="executionHistoryList" class="automation-scroll" role="region" aria-label="执行历史与恢复列表" tabindex="0"></div>
                   </section>
                   <section id="recentCompletionsCard" class="panel-card completions-card">
                     <div class="section-title-row"><div><span class="section-icon">✓</span><div><h2>最近完成</h2><p>本地证据与远端完成确认</p></div></div></div>
-                    <div id="recentCompletions" class="completion-list"></div>
+                    <div id="recentCompletions" class="completion-list automation-scroll" role="region" aria-label="最近完成列表" tabindex="0"></div>
                   </section>
                 </div>
 
@@ -332,7 +336,7 @@
 
                   <section class="inspector-card"><h3>项目源</h3><div id="projectSourceSummary"></div></section>
                   <section class="inspector-card"><h3>执行边界</h3><div id="executionBoundary"></div></section>
-                  <section class="inspector-card"><h3>项目绑定</h3><div id="projectBindingList"></div></section>
+                  <section class="inspector-card"><h3>项目绑定</h3><div id="projectBindingList" class="automation-scroll" role="region" aria-label="执行绑定列表" tabindex="0"></div></section>
                 </aside>
               </div>
             </div>

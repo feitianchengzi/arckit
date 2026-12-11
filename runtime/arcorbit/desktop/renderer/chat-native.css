@@ -16,8 +16,8 @@
 
 /* Conversation navigation and current-task controls. */
 .chat-auto-controls button:focus-visible{outline:2px solid var(--semantic-text);outline-offset:2px}
-#chatView .chat-project-add{flex:none;display:grid;place-items:center;width:24px;height:24px;min-height:24px;padding:0;border:0;border-radius:5px;background:transparent;color:var(--semantic-muted);font-size:16px;line-height:1;cursor:pointer}
-#chatView .chat-project-add:hover,#chatView .chat-project-add:focus-visible{background:var(--semantic-nav-selected);color:var(--semantic-text)}
+:is(#chatView,#productWorkspaceCatalog) .chat-project-add{flex:none;display:grid;place-items:center;width:24px;height:24px;min-height:24px;padding:0;border:0;border-radius:5px;background:transparent;color:var(--semantic-muted);font-size:16px;line-height:1;cursor:pointer}
+:is(#chatView,#productWorkspaceCatalog) .chat-project-add:hover,:is(#chatView,#productWorkspaceCatalog) .chat-project-add:focus-visible{background:var(--semantic-nav-selected);color:var(--semantic-text)}
 #chatView #chatSessionsPanel{grid-template-rows:auto minmax(0,1fr)}
 #chatView #newChatButton{display:none}
 #chatAutoControls{display:flex;gap:6px;align-items:center;min-width:0;justify-content:flex-end;flex-wrap:wrap;margin-inline-start:auto;font-size:var(--type-caption)}

@@ -17,7 +17,7 @@
 | `automation-workspace/` | ✅ | 登录后只消费 Work 发布的本地待办状态，以本地 workspace lane 串行仲裁普通待办与验收问题，并在最多 3 条独立 lane 间并行；账号设置分别维护 Chat 与 Automation 的 Codex 默认值 | Chat/Automation 两组 Model/Level、Automation Run 配置固定、Work 同步健康摘要、资格原因引导、双队列总览、活动执行选择、槽位容量、lane 串行、跨 workspace 并行、问题等待/运行/待人工/阻塞、external dependency 人工介入与同 thread 恢复、项目范围切换、CLI 接管、人工介入、外部等待、执行停止、完成续接、Work 动作失败、领取冲突与用量诊断 |
 | `task-browser/` | ✅ | 在 Work 的单行控制轨中组合本地查询，并用 Work-owned 同步和任务树/可持久调宽 Inspector 完成分区详情、评论附件、产品限定维护、编辑七状态兜底及引导式状态动作；Automation 只消费确认结果 | 本地查询、Work Sync、单行控制轨与窄窗口收敛、多维筛选、任务树、Inspector 440px 默认/拖拽/键盘/跨重启恢复、内容/紧凑属性/协作/验收分区、评论附件、新建/编辑七状态 Picker、新建 Automation 合并提示、条件解释和开启方法、Inspector 下一步动作、待评审/执行人/项目连接引导、标签生命周期、运行/验收查看、外部状态恢复、空态与冲突 |
 
-| Product / Idea / Today 续接 | ✅ | 产品目录与详情、空白/材料接入、双区协作、显式状态、Git 共享冲突与来源恢复。 |
+| Product / Idea | ✅ | 产品目录与详情、空白/材料接入、双区协作、显式状态、Git 共享冲突与来源恢复。原型覆盖本机草稿删除与取消。 |
 
 Release 复用产品选择。普通 Chat 与页面共用发布方式、运行身份及本机历史。产品规则见 `arckit/spec/agentic-software-development/arcorbit-release-workspace.md`，页面与操作见 `arckit/interaction/release-workspace/interaction.md`，授权、持久化与结果契约见 `arckit/tech/arcorbit/release-workspace-solution.md`。
 

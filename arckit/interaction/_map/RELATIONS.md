@@ -15,6 +15,8 @@
 
 Platform Workspace 消费 `arckit/spec/agentic-software-development/arcorbit-platform-capabilities.md`、`arcorbit-planned-workspaces.md` 与 `arckit/tech/arcorbit/platform-composition-solution.md`。Product Workspace 组合 Workshop Project 与 ArcOrbit 本地 repository binding、participation 和偏好；Workset 只控制同时展示范围，不能改变 Automation participation、workspace lane 串行顺序或全局并发容量。
 
+产品左栏的本机 Idea 删除规则见 [Product 列表](../product-list/interaction.md)。
+
 ## Today Workspace
 
 `today-workspace/interaction.md` 定义登录后的人工责任工作台。页面复用 PERSONAL、PRODUCT LIFECYCLE、ORGANIZATION 三组稳定主导航；项目栏持续表达多项目的配置状态、人工责任数量和最小自动状态；责任栏只在“需要你处理”“项目配置”间切换；操作台复用来源身份、权限、校验、幂等与恢复语义。`default.html` 投影三栏桌面主视图和两个模式，`readiness-details.html` 投影首次使用与多项目并行配置，`action-details.html` 投影各来源完整操作台，`action-continuity.html` 投影选择、提交、即时确认、冲突和重启恢复。

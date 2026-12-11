@@ -5,9 +5,12 @@
  const stored=C.state;stored.today??={project:'all',configs:{},fail:false};stored.pageObjects??={};stored.account??={tasks:[],offline:false};
  window.AccountHost={get state(){return C.state.account;},save:C.save};
  const titles={Today:'需要你处理',Work:'待办',Feedback:'反馈',Automation:'自动化任务',Release:'工作区',Operations:'运营事项',Organization:'组织产品',Idea:'Idea'};
+ const localIdea={id:'idea-local',project:'',name:'新创意'};
+ const hasLocalIdea=()=>!C.state.localIdeaDeleted;
+ const localIdeaLink=()=>`<a data-resume-idea href="${C.href('Idea')}">${localIdea.name}</a>`;
  function records(){
   if(productPage)return C.projects.filter(p=>C.includes(p.id));
-  if(page==='Idea')return C.projects.filter(p=>C.includes(p.id)).map(p=>({id:'idea-'+p.id,project:p.id,name:p.name+' 产品想法'})).concat(C.state.project==='all'?[{id:'idea-local',project:'',name:'新创意 · 仅本机'}]:[]);
+  if(page==='Idea')return C.projects.filter(p=>C.includes(p.id)).map(p=>({id:'idea-'+p.id,project:p.id,name:p.name+' 产品想法'})).concat(C.state.project==='all'&&hasLocalIdea()?[localIdea]:[]);
   if(['Release','Organization'].includes(page))return C.projects.filter(p=>C.includes(p.id)).map(p=>({...p,project:p.id}));
   const names={Today:['确认数据迁移方案','检查本机执行准备'],Work:['保留编辑草稿与阅读位置','检查消息同步恢复'],Feedback:['窄窗口内容遮挡','同步失败后需要明确重试入口'],Automation:['检查交互原型与实现一致性','验证恢复路径'],Operations:['整理发布说明','安排用户反馈回访']};
   const items=C.state.pageObjects[page]??=C.projects.flatMap(p=>[1,2].map(n=>({id:page+'-'+p.id+'-'+n,project:p.id,name:p.name+' · '+(names[page]?.[n-1]||titles[page]||page)})));
@@ -46,6 +49,7 @@
    const key='global:'+page;content=`<h2>${page==='Engineering'?'本机 Skills 与配置':page==='产品反馈'?'向 ArcOrbit 提交产品反馈':'整理新的 Idea'}</h2><p>${page==='Engineering'?'本机配置独立于产品观察范围。':page==='产品反馈'?'此反馈属于 ArcOrbit 产品，与当前产品筛选无关。':'未接入的 Idea 仅在全部范围中展示。'}</p>${page==='添加 Idea'?`<form data-github-idea><label>GitHub 仓库地址<input name=repository data-draft=idea-repository value="${esc(C.state.drafts['idea-repository']||'')}" placeholder="https://github.com/owner/repository" required></label><p>先保存本机 Idea；选择正式目录并确认接入后下载仓库。</p><button>从 GitHub 创建 Idea</button><p role=alert data-github-error></p></form>`:''}${page==='Engineering'?'<label>Automation · Auto 能力<select aria-label="Auto 能力" data-auto-capability><option value="arckit">Arckit Auto</option></select></label><p>所需 Skills：using-arckit、arckit-development-ledger。下一次 Automation 运行生效；此处仅为本地模拟。</p>':''}<label>${page==='Engineering'?'本机配置备注':'内容'}<textarea data-draft="${key}">${esc(C.state.drafts[key]||'')}</textarea></label><button data-save>保存本机草稿</button><p role="status" id="gc-result"></p>`;
   }else if(productPage&&!detailProduct){
    content=`<section class="gc-object-list">${items.map(p=>`<button data-product="${p.id}">${p.name}<small>打开产品详情</small></button>`).join('')||'<p>当前范围没有产品。</p>'}</section><a href="../idea-add/default.html" data-new-idea>添加 Idea</a>`;
+   if(hasLocalIdea())content+=`<section><h2>本机 Idea</h2>${localIdeaLink()} <button type="button" popovertarget="gc-idea-actions" aria-label="新创意的操作">⋯</button><div id="gc-idea-actions" popover><button type="button" data-delete-local-idea autofocus>删除草稿</button></div></section>`;
   }else if(page==='Release'&&window.ReleasePreview){
    content=window.ReleasePreview.content(items,selected);
   }else{
@@ -63,6 +67,19 @@
  root.addEventListener('input',e=>{if(e.target.dataset.draft){C.state.drafts[e.target.dataset.draft]=e.target.value;C.save();}if(e.target.id==='gc-search'){const at=e.target.selectionStart;search=e.target.value;render();const input=root.querySelector('#gc-search');input.focus();input.setSelectionRange(at,at);}});
  root.addEventListener('change',e=>{if(e.target.matches('[data-auto-capability]')){C.state.engineeringAuto=e.target.value;C.save();root.querySelector('#gc-result').textContent='已保存 Auto 配置（本地模拟）；下一次运行生效。';}});
  root.addEventListener('click',e=>{
+  if(e.target.closest('[data-resume-idea]')){C.change('all');C.remember('Idea',localIdea.id);return;}
+  if(e.target.closest('[data-delete-local-idea]')){
+   root.querySelector('#gc-idea-actions').hidePopover();
+   const trigger=root.querySelector('[popovertarget="gc-idea-actions"]');
+   trigger.focus();
+   if(window.confirm(`删除 Idea 草稿“${localIdea.name}”？本机编辑与 Agent 对话将一并删除。`)){
+    C.state.localIdeaDeleted=true;
+    delete C.state.drafts[`Idea:${localIdea.id}`];
+    render();
+    root.querySelector('[data-new-idea]')?.focus();
+   }
+   return;
+  }
   const today=e.target.closest('[data-today-project]');if(today){chooseToday(today.dataset.todayProject);return;}
   const object=e.target.closest('[data-object]');if(object){
    selected=object.dataset.object;C.remember(page,selected);render();

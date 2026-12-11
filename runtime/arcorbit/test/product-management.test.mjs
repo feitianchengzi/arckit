@@ -34,11 +34,100 @@ test('temporary blank Idea persists locally; formal completion requires a GitHub
  const reopened=createProductCoordinator(f.options);t.after(()=>reopened.close());assert.equal((await reopened.snapshot()).ideas[0].id,p.id);
 });
 
+test('deleting a local Idea stops its conversation and clears its transcript without touching user directories',async t=>{
+ let finishTurn;
+ const activeTurn=new Promise(resolve=>{finishTurn=resolve;});
+ let interrupted=false;
+ const f=await fixture(t,{createAdapter:()=>({
+   async *runTurn({options}){
+     await options.onThreadBound({threadId:'draft-thread'});
+     yield {type:'codex.turn.started',turn_id:'draft-turn'};
+     await activeTurn;
+     yield {type:'codex.turn.completed',turn:{status:'interrupted'}};
+   },
+   async interrupt(){interrupted=true;finishTurn();},
+   close(){finishTurn();}
+ })});
+ const c=f.coordinator;
+ const p=await c.command('create',{material_path:f.material});
+ const other=await c.command('create',{name:'Keep this draft'});
+ const target=join(f.root,'development');await mkdir(target);await writeFile(join(target,'keep.txt'),'working files');
+ await c.chooseWorkspace(p.id,target);
+ await c.command('plan',{id:p.id,revision:0,plan:{...intakePlan(),directory:'selected',workspace_path:target}});
+ await c.chatAction({id:p.id,action:'send',text:'An Idea to discard',client_request_id:'delete-chat'});
+ const transcript=join(f.options.dataDir,'conversations',`${p.id}.json`);
+ assert.match(await readFile(transcript,'utf8'),/An Idea to discard/);
+ for(let attempt=0;attempt<50 && (await c.chatAction({id:p.id,action:'snapshot'})).sessions[0]?.status!=='running';attempt++){
+   await new Promise(resolve=>setTimeout(resolve,10));
+ }
+ assert.equal((await c.chatAction({id:p.id,action:'snapshot'})).sessions[0].status,'running');
+ f.setScope('server:user-b');
+ await assert.rejects(c.command('deleteDraft',{id:p.id}),/当前账号/);
+ f.setScope('server:user-a');
+ assert.equal((await c.snapshot()).ideas.find(idea=>idea.id===p.id).can_delete_draft,true);
+ const events=[];c.onEvent(event=>events.push(event));
+ assert.deepEqual(await c.command('deleteDraft',{id:p.id}),{deleted_id:p.id});
+ assert.ok(interrupted);
+ assert.ok(events.some(event=>event.type==='product.draft.deleted' && event.product_id===p.id));
+ assert.equal(await readFile(join(f.material,'README.md'),'utf8'),'Demo for designers');
+ assert.equal(await readFile(join(target,'keep.txt'),'utf8'),'working files');
+ assert.equal(f.creates(),0);
+ const reopened=createProductCoordinator(f.options);t.after(()=>reopened.close());
+ const restored=await reopened.refresh();
+ assert.deepEqual(restored.ideas.map(idea=>idea.id),[other.id]);
+ assert.deepEqual(restored.deleted_draft_ids,[p.id]);
+ f.setScope('server:user-b');
+ assert.deepEqual((await reopened.snapshot()).deleted_draft_ids,[]);
+ await reopened.command('acknowledgeDraftDeletion',{ids:[p.id]});
+ f.setScope('server:user-a');
+ assert.deepEqual((await reopened.snapshot()).deleted_draft_ids,[p.id]);
+ await reopened.command('acknowledgeDraftDeletion',{ids:[p.id]});
+ assert.deepEqual((await reopened.snapshot()).deleted_draft_ids,[]);
+ await assert.rejects(reopened.chatAction({id:p.id,action:'snapshot'}),/无法访问/);
+ await assert.rejects(readFile(transcript),{code:'ENOENT'});
+});
+
+test('conversation cleanup resumes after restart without restoring the deleted Idea',async t=>{
+ const f=await fixture(t);const c=f.coordinator;const p=await c.command('create');
+ const transcript=join(f.options.dataDir,'conversations',`${p.id}.json`);
+ await mkdir(transcript,{recursive:true});
+ assert.deepEqual(await c.command('deleteDraft',{id:p.id}),{deleted_id:p.id,cleanup_pending:true});
+ await rm(transcript,{recursive:true});
+ await writeFile(transcript,'old conversation');
+ const reopened=createProductCoordinator(f.options);t.after(()=>reopened.close());
+ assert.deepEqual((await reopened.snapshot()).ideas,[]);
+ await assert.rejects(readFile(transcript),{code:'ENOENT'});
+});
+
+test('deletion rechecks live intake and protects a newly associated Idea',async t=>{
+ let releaseCreate, notifyCreate;
+ const gate=new Promise(resolve=>{releaseCreate=resolve;});
+ const createStarted=new Promise(resolve=>{notifyCreate=resolve;});
+ const f=await fixture(t,{executePlatform:async(_action,input)=>{
+   notifyCreate();await gate;return {id:'p1',name:input.name,git_url:input.git_url};
+ }});
+ const c=f.coordinator;
+ const p=await c.command('create',{material_path:f.material});
+ const a=await approve(c,p.id,intakePlan());
+ const running=c.command('execute',{id:p.id,approved_digest:a.approved_digest});
+ const executionResult=running.catch(error=>error); // This fixture deliberately leaves the binding unresolved.
+ await createStarted;
+ try {
+   assert.equal((await c.snapshot()).ideas[0].can_delete_draft,false);
+   await assert.rejects(c.command('deleteDraft',{id:p.id}),/接入正在执行/);
+ } finally {releaseCreate();}
+ await executionResult;
+ assert.equal((await c.detail(p.id)).remote_project_id,'p1');
+ assert.equal((await c.snapshot()).ideas[0].can_delete_draft,false);
+ await assert.rejects(c.command('deleteDraft',{id:p.id}),/尚未关联/);
+});
+
 test('formal Idea moves to arckit/product and survives loss of the temporary store, recovered only from selected bound directories',async t=>{
  const f=await fixture(t);const c=f.coordinator;const p=await c.command('create',{material_path:f.material});
  await c.command('save',{id:p.id,revision:0,patch:{vision:'Make product work understandable'}});
  const a=await approve(c,p.id,intakePlan());const done=await c.command('execute',{id:p.id,approved_digest:a.approved_digest});
  assert.equal(done.kind,'formal');assert.equal(done.record.status,null);assert.equal(done.record.idea.id,p.id);
+ await assert.rejects(c.command('deleteDraft',{id:p.id}),/本机 Idea 草稿/);
  assert.equal(f.creates(),1);assert.equal((await protocol.readRecord(f.material)).vision,'Make product work understandable');
  const store=JSON.parse(await readFile(join(f.root,'app','products.json'),'utf8'));assert.equal(store.ideas.length,0);assert.equal(Object.values(store.controls)[0].record,undefined);
  await c.close();await rm(join(f.root,'app','products.json'));
@@ -71,6 +160,8 @@ test('lost create response remains uncertain across restart and is never blindly
  const fresh=createProductCoordinator(f.options);t.after(()=>fresh.close());const b=await approve(fresh,p.id,intakePlan());
  await assert.rejects(fresh.command('execute',{id:p.id,approved_digest:b.approved_digest}),/待核对/);assert.equal(count,1);
  assert.equal((await fresh.detail(p.id)).receipts.project.status,'uncertain');
+ assert.equal((await fresh.snapshot()).ideas[0].can_delete_draft,false);
+ await assert.rejects(fresh.command('deleteDraft',{id:p.id}),/待核对/);
 });
 
 test('protocol preserves corrupt and foreign files, rejects stale revisions and symlink parents',async t=>{

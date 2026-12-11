@@ -1,3 +1,5 @@
+import { installSidebarResize, sidebarLimits } from './chat-resize.mjs';
+
 const stageForPage = {
   scheduled: 'scheduled',
   idea: 'idea',
@@ -15,7 +17,7 @@ export function productStage(page) {
 }
 
 export function isProductWorkspacePage(page) {
-  return Boolean(productStage(page)) || ['product-directory', 'product-detail'].includes(page);
+  return Boolean(productStage(page)) || page === 'product-detail';
 }
 
 function groupProjects(projects, organizations) {
@@ -32,34 +34,151 @@ function groupProjects(projects, organizations) {
   return [...groups];
 }
 
-export function createProductWorkspace({ root, getProjects, getOrganizations, selectProject, openDirectory }) {
+export function createProductWorkspace({ root, getProjects, getOrganizations, selectProject, getLocalIdeas, openLocalIdea, deleteLocalIdea, newIdea }) {
   const catalog = root.querySelector('#productWorkspaceCatalog');
   const list = root.querySelector('#productWorkspaceProjects');
   const stages = root.querySelector('#productWorkspaceStages');
-  const toggle = root.querySelector('#productCatalogToggle');
   const drawer = root.querySelector('#productWorkspaceDetail');
   const drawerBody = root.querySelector('#productWorkspaceDetailBody');
   const drawerTitle = root.querySelector('#productWorkspaceDetailTitle');
   const drawerClose = root.querySelector('#productWorkspaceDetailClose');
-  const narrow = matchMedia('(max-width: 740px)');
-  const stageSelect = root.querySelector('#productStageSelect');
+  const drawerResize = root.querySelector('#productDetailResize');
+  const narrow = matchMedia('(max-width: 760px)');
   const stageButtons = [...stages.querySelectorAll('[data-page]')];
-  stageSelect.append(new Option('产品功能', ''), ...stageButtons.map(button =>
-    new Option(button.querySelector('strong').textContent, button.dataset.page)
-  ));
-  stageSelect.options[0].disabled = true;
-  stageSelect.addEventListener('change', () => {
-    stageButtons.find(button => button.dataset.page === stageSelect.value)?.click();
-  });
-  let groupsKey, selection, scopeKey, opened;
+  let groupsKey, selection, scopeKey, opened, active;
   const groupOpen = new Map();
   const detailScroll = new WeakMap();
+  const panels = {
+    left: {
+      element: catalog, media: narrow, toggle: root.querySelector('#productCatalogToggle'),
+      close: root.querySelector('#productCatalogClose'), resize: root.querySelector('#productCatalogResize')
+    },
+    right: {
+      element: stages, media: matchMedia('(max-width: 1100px)'), toggle: root.querySelector('#productStagesToggle'),
+      close: root.querySelector('#productStagesClose'), resize: root.querySelector('#productStagesResize')
+    }
+  };
+  const expanded = panel => panel.media.matches ? panel.overlay : panel.desktop;
+  const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+  const rail = 34;
+  const mainMinimum = 360;
+  const detailMainMinimum = 280;
+  const detailLimits = { initial: 540, min: 360, max: 720 };
+  const detailWidthKey = 'arcorbit.product.detailWidth';
+  let detailWidth = detailLimits.initial;
+  try { detailWidth = Number(localStorage.getItem(detailWidthKey)) || detailWidth; } catch {}
+  let detailMax = detailLimits.max;
+  let effectiveDetailWidth = detailWidth;
 
-  function updateDetailBackground() {
-    stages.inert = Boolean(opened);
-    catalog.inert = Boolean(opened && narrow.matches);
-    if (opened) opened.view.inert = narrow.matches;
+  installSidebarResize(drawerResize, {
+    side: 'right',
+    size: () => effectiveDetailWidth,
+    limits: () => ({ min: detailLimits.min, max: detailMax }),
+    resize: value => {
+      detailWidth = clamp(value, detailLimits.min, detailMax);
+      updatePanels();
+    },
+    commit: () => { try { localStorage.setItem(detailWidthKey, String(detailWidth)); } catch {} }
+  });
+
+  function updatePanels() {
+    if (!active) return;
+    const { left, right } = panels;
+    const available = root.clientWidth - mainMinimum;
+    const leftInGrid = expanded(left) && !left.media.matches;
+    const rightInGrid = expanded(right) && !right.media.matches;
+    const leftLimits = sidebarLimits.left;
+    const rightLimits = sidebarLimits.right;
+    left.effective = clamp(left.width, leftLimits.min, leftLimits.max);
+    right.effective = clamp(right.width, rightLimits.min, Math.min(rightLimits.max,
+      right.media.matches ? root.clientWidth - rail : available - (leftInGrid ? leftLimits.min : rail)));
+    if (leftInGrid) left.effective = Math.min(left.effective, Math.max(leftLimits.min, available - (rightInGrid ? right.effective : rail)));
+    root.style.setProperty('--product-left-width', `${left.effective}px`);
+    root.style.setProperty('--product-right-width', `${right.effective}px`);
+    const leftColumn = leftInGrid ? left.effective : rail;
+    const stagesColumn = rightInGrid ? right.effective : rail;
+    detailMax = Math.min(detailLimits.max, root.clientWidth - leftColumn - detailMainMinimum);
+    effectiveDetailWidth = clamp(detailWidth, detailLimits.min, detailMax);
+    const fullDetail = Boolean(opened && (narrow.matches || detailMax < detailLimits.min));
+    const rightColumn = opened ? (fullDetail ? 0 : effectiveDetailWidth) : stagesColumn;
+    root.style.setProperty('--product-left-column', `${leftColumn}px`);
+    root.style.setProperty('--product-right-column', `${rightColumn}px`);
+    drawer.classList.toggle('is-full-width', fullDetail);
+    const focus = document.activeElement;
+    if (fullDetail && (focus === drawerResize || focus === left.toggle || catalog.contains(focus) || opened.view.contains(focus))) {
+      drawerClose.focus({ preventScroll: true });
+    }
+    drawerResize.hidden = !opened || fullDetail;
+    if (!drawerResize.hidden) {
+      drawerResize.setAttribute('aria-valuenow', String(effectiveDetailWidth));
+      drawerResize.setAttribute('aria-valuemin', String(detailLimits.min));
+      drawerResize.setAttribute('aria-valuemax', String(detailMax));
+    }
+    catalog.inert = left.toggle.inert = fullDetail;
+    if (opened) opened.view.inert = fullDetail;
+    for (const [side, panel] of Object.entries(panels)) {
+      const open = expanded(panel);
+      const covered = side === 'right' && Boolean(opened);
+      panel.element.hidden = !open || covered;
+      panel.toggle.hidden = open || covered;
+      panel.toggle.setAttribute('aria-expanded', String(open));
+      panel.element.classList.toggle('is-overlay', panel.media.matches && open && !covered);
+      const { min } = sidebarLimits[side];
+      panel.resize.setAttribute('aria-valuenow', String(panel.effective));
+      panel.resize.setAttribute('aria-valuemin', String(min));
+      panel.resize.setAttribute('aria-valuemax', String(resizeMax(side)));
+    }
+    right.resize.hidden = narrow.matches || Boolean(opened) || !expanded(right);
   }
+
+  function resizeMax(side) {
+    const { left, right } = panels;
+    const other = side === 'left' ? right : left;
+    const otherWidth = expanded(other) && !other.media.matches ? other.effective : rail;
+    const { min, max } = sidebarLimits[side];
+    const available = panels[side].media.matches ? root.clientWidth - rail : root.clientWidth - mainMinimum - otherWidth;
+    return clamp(available, min, max);
+  }
+
+  function setPanel(side, open, focus = false) {
+    const panel = panels[side];
+    if (panel.media.matches) panel.overlay = open;
+    else panel.desktop = open;
+    if (open && narrow.matches) panels[side === 'left' ? 'right' : 'left'].overlay = false;
+    updatePanels();
+    if (focus) (open ? panel.close : panel.toggle).focus({ preventScroll: true });
+  }
+
+  function closeOverlay(side, focus = false) {
+    const panel = panels[side];
+    if (panel.media.matches && panel.overlay) setPanel(side, false, focus);
+  }
+
+  for (const [side, panel] of Object.entries(panels)) {
+    const { initial, min } = sidebarLimits[side];
+    const key = `arcorbit.product.${side}SidebarWidth`;
+    panel.width = initial;
+    try { panel.width = Number(localStorage.getItem(key)) || initial; } catch {}
+    panel.desktop = true;
+    panel.overlay = false;
+    panel.toggle.addEventListener('click', () => setPanel(side, true, true));
+    panel.close.addEventListener('click', () => setPanel(side, false, true));
+    panel.element.addEventListener('keydown', event => {
+      if (event.key !== 'Escape' || opened || !panel.media.matches) return;
+      event.preventDefault();
+      setPanel(side, false, true);
+    });
+    panel.media.addEventListener('change', () => {
+      panel.overlay = false;
+      updatePanels();
+    });
+    installSidebarResize(panel.resize, {
+      side, size: () => panel.effective, limits: () => ({ min, max: resizeMax(side) }),
+      resize: value => { panel.width = clamp(value, min, resizeMax(side)); updatePanels(); },
+      commit: () => { try { localStorage.setItem(key, String(panel.width)); } catch {} }
+    });
+  }
+  new ResizeObserver(updatePanels).observe(root);
 
   function closeDetails(restoreFocus = true) {
     if (!opened) return;
@@ -72,11 +191,12 @@ export function createProductWorkspace({ root, getProjects, getOrganizations, se
     drawer.hidden = true;
     delete drawer.dataset.kind;
     view.inert = false;
-    updateDetailBackground();
+    updatePanels();
     if (restoreFocus) {
       const candidate = focus?.();
       const stage = stageButtons.find(button => button.dataset.page === kind);
-      const target = candidate?.isConnected && candidate.getClientRects().length ? candidate : narrow.matches ? stageSelect : stage;
+      const target = candidate?.isConnected && candidate.getClientRects().length ? candidate
+        : stages.hidden ? panels.right.toggle : stage;
       target?.focus({ preventScroll: true });
     }
   }
@@ -99,8 +219,8 @@ export function createProductWorkspace({ root, getProjects, getOrganizations, se
     drawer.dataset.kind = kind;
     drawerTitle.textContent = title;
     drawer.hidden = false;
-    closeCatalog();
-    updateDetailBackground();
+    closeOverlay('left');
+    updatePanels();
     for (const [node, scrollTop] of detailScroll.get(source) || []) {
       if (source.contains(node)) node.scrollTop = scrollTop;
     }
@@ -108,86 +228,131 @@ export function createProductWorkspace({ root, getProjects, getOrganizations, se
   }
 
   drawerClose.addEventListener('click', () => closeDetails());
-  narrow.addEventListener('change', updateDetailBackground);
   document.addEventListener('keydown', event => {
     if (event.key !== 'Escape' || !opened || event.defaultPrevented || document.querySelector('dialog[open]')) return;
     event.preventDefault();
     closeDetails();
   });
 
-  function closeCatalog() {
-    catalog.classList.remove('is-open');
-    toggle.setAttribute('aria-expanded', 'false');
+  stages.addEventListener('click', event => {
+    if (event.target.closest('[data-page]')) closeOverlay('right', true);
+  });
+  list.addEventListener('click', event => {
+    const button = event.target.closest('[data-new-product-idea], [data-workspace-product], [data-workspace-idea]');
+    if (!button) return;
+    closeOverlay('left', true);
+    if (button.hasAttribute('data-new-product-idea')) {
+      const organizationId = button.dataset.newProductIdea;
+      const organization = getOrganizations().find(item => String(item.id) === organizationId);
+      newIdea(organizationId, organization?.name);
+    } else if (button.dataset.workspaceIdea) openLocalIdea(button.dataset.workspaceIdea);
+    else selectProject(button.dataset.workspaceProduct);
+  });
+
+  function newIdeaButton(organizationId, organizationName) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.newProductIdea = organizationId === 'personal' ? '' : organizationId;
+    button.textContent = organizationName ? '＋' : '＋ 新建 Idea';
+    if (organizationName) {
+      button.className = 'chat-project-add';
+      const label = `在${organizationName}新建 Idea`;
+      button.setAttribute('aria-label', label);
+      button.title = label;
+    }
+    return button;
   }
 
-  toggle.addEventListener('click', () => {
-    const open = catalog.classList.toggle('is-open');
-    toggle.setAttribute('aria-expanded', String(open));
-  });
-  root.querySelector('#productDirectoryButton').onclick = () => {
-    const compact = catalog.classList.contains('is-open');
-    closeCatalog();
-    if (compact) toggle.focus();
-    openDirectory();
-  };
-  list.addEventListener('click', event => {
-    const button = event.target.closest('[data-workspace-product]');
-    if (!button) return;
-    const compact = catalog.classList.contains('is-open');
-    closeCatalog();
-    if (compact) toggle.focus();
-    selectProject(button.dataset.workspaceProduct);
-  });
-  catalog.addEventListener('keydown', event => {
-    if (event.key !== 'Escape' || !catalog.classList.contains('is-open')) return;
-    event.preventDefault();
-    closeCatalog();
-    toggle.focus();
-  });
+  function ideaRow(idea, openButton) {
+    const row = document.createElement('div');
+    row.className = 'product-idea-row';
+    const trigger = document.createElement('button');
+    trigger.type = 'button';
+    trigger.textContent = '⋯';
+    trigger.dataset.ideaMenu = idea.id;
+    trigger.setAttribute('aria-label', `“${idea.name}”的操作`);
+    trigger.title = 'Idea 操作';
+    const menu = document.createElement('div');
+    menu.className = 'product-idea-menu';
+    menu.setAttribute('popover', 'auto');
+    trigger.popoverTargetElement = menu;
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.textContent = '删除草稿';
+    remove.autofocus = true;
+    remove.dataset.deleteIdea = idea.id;
+    menu.append(remove);
+    menu.addEventListener('beforetoggle', event => {
+      if (event.newState !== 'open') return;
+      const { right, top, bottom } = trigger.getBoundingClientRect();
+      menu.style.left = `${Math.max(8, right - 144)}px`;
+      menu.style.top = `${bottom + 52 <= innerHeight ? bottom + 4 : top - 48}px`;
+    });
+    remove.addEventListener('click', () => {
+      menu.hidePopover();
+      trigger.focus({ preventScroll: true });
+      void deleteLocalIdea(idea.id);
+    });
+    row.append(openButton, trigger, menu);
+    return row;
+  }
 
-  function renderList(projects, currentId) {
+  function renderList(projects, currentId, ideas, ideaId) {
     const groups = groupProjects(projects, getOrganizations());
-    const key = JSON.stringify(groups.map(([id, group]) => [id, group.name, group.projects.map(p => [p.id, p.name])]));
+    if (ideas.length) groups.push(['local-ideas', { name: '本机 Idea', ideas }]);
+    const key = JSON.stringify(groups.map(([id, group]) => [id, group.name, (group.projects || group.ideas).map(p => [p.id, p.name, p.can_delete_draft])]));
     if (key !== groupsKey) {
       const focused = list.contains(document.activeElement) ? document.activeElement : null;
-      const focusId = focused?.dataset.workspaceProduct;
+      const focusMenu = focused?.dataset.ideaMenu || focused?.dataset.deleteIdea;
+      const focusId = focused?.dataset.workspaceProduct || focused?.dataset.workspaceIdea || focusMenu;
       const focusGroup = focused?.closest('details')?.dataset.organization;
+      const focusCreate = focused?.dataset.newProductIdea;
       groupsKey = key;
       selection = null;
       const fragment = document.createDocumentFragment();
       for (const [id, group] of groups) {
+        const wrapper = document.createElement('section');
+        wrapper.className = 'product-workspace-group';
         const details = document.createElement('details');
         details.dataset.organization = id;
         details.open = groupOpen.get(id) ?? true;
         const summary = document.createElement('summary');
         summary.textContent = group.name;
         details.append(summary);
-        for (const project of group.projects) {
+        for (const project of group.projects || group.ideas) {
           const button = document.createElement('button');
           button.type = 'button';
-          button.dataset.workspaceProduct = String(project.id);
+          button.dataset[group.ideas ? 'workspaceIdea' : 'workspaceProduct'] = String(project.id);
           button.textContent = project.name;
           button.title = project.name;
-          details.append(button);
+          details.append(project.can_delete_draft && group.ideas ? ideaRow(project, button) : button);
         }
         details.addEventListener('toggle', () => groupOpen.set(id, details.open));
-        fragment.append(details);
+        wrapper.append(details);
+        if (group.projects) wrapper.append(newIdeaButton(id, group.name));
+        fragment.append(wrapper);
       }
-      if (!groups.length) {
+      if (!projects.length) {
         const empty = document.createElement('p');
         empty.textContent = '当前产品集没有产品';
-        fragment.append(empty);
+        fragment.prepend(empty, newIdeaButton(''));
       }
       list.replaceChildren(fragment);
-      const nextFocus = focusId
-        ? [...list.querySelectorAll('[data-workspace-product]')].find(button => button.dataset.workspaceProduct === focusId)
-        : [...list.querySelectorAll('details')].find(group => group.dataset.organization === focusGroup)?.querySelector('summary');
-      nextFocus?.focus({ preventScroll: true });
+      const nextMenu = focusMenu && [...list.querySelectorAll('[data-idea-menu]')].find(button => button.dataset.ideaMenu === focusMenu);
+      const nextFocus = nextMenu || (focusId
+        ? [...list.querySelectorAll('[data-workspace-product], [data-workspace-idea]')]
+          .find(button => (button.dataset.workspaceProduct || button.dataset.workspaceIdea) === focusId)
+        : focusCreate !== undefined
+          ? [...list.querySelectorAll('[data-new-product-idea]')].find(button => button.dataset.newProductIdea === focusCreate)
+          : [...list.querySelectorAll('details')].find(group => group.dataset.organization === focusGroup)?.querySelector('summary'));
+      const fallback = focusMenu && list.querySelector('[data-workspace-idea], [data-new-product-idea]');
+      (nextFocus || fallback)?.focus({ preventScroll: true });
     }
-    if (selection !== currentId) {
-      selection = currentId;
-      for (const button of list.querySelectorAll('[data-workspace-product]')) {
-        const selected = button.dataset.workspaceProduct === currentId;
+    const selectionKey = JSON.stringify([currentId, ideaId]);
+    if (selection !== selectionKey) {
+      selection = selectionKey;
+      for (const button of list.querySelectorAll('[data-workspace-product], [data-workspace-idea]')) {
+        const selected = ideaId ? button.dataset.workspaceIdea === ideaId : button.dataset.workspaceProduct === currentId;
         if (selected) {
           button.setAttribute('aria-current', 'true');
           button.closest('details').open = true;
@@ -205,18 +370,23 @@ export function createProductWorkspace({ root, getProjects, getOrganizations, se
     render(page, currentId, referencedProject, nextScopeKey) {
       if (opened && (opened.kind !== page || scopeKey !== nextScopeKey)) closeDetails(false);
       scopeKey = nextScopeKey;
-      const active = isProductWorkspacePage(page);
+      active = isProductWorkspacePage(page);
       root.classList.toggle('product-workspace-active', active);
-      catalog.hidden = stages.hidden = !active;
-      if (!active) { closeCatalog(); return; }
+      if (!active) {
+        for (const panel of Object.values(panels)) {
+          panel.overlay = false;
+          panel.element.hidden = panel.toggle.hidden = panel.resize.hidden = true;
+        }
+        return;
+      }
+      panels.left.resize.hidden = false;
+      updatePanels();
       const projects = getProjects();
       const visible = referencedProject && !projects.some(p => String(p.id) === String(referencedProject.id))
         ? [...projects, referencedProject] : projects;
-      const project = visible.find(item => String(item.id) === currentId);
-      toggle.textContent = project?.name || '选择产品';
-      renderList(visible, currentId);
+      const { ideas, selectedIdea } = getLocalIdeas();
+      renderList(visible, currentId, ideas, selectedIdea);
       const stage = productStage(page);
-      stageSelect.value = stage;
       for (const button of stageButtons) {
         if (button.dataset.page === stage) button.setAttribute('aria-current', 'page');
         else button.removeAttribute('aria-current');

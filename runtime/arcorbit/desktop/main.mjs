@@ -822,7 +822,8 @@ function registerIpc() {
     const result = await dialog.showOpenDialog(mainWindow, { properties: ["openDirectory", "createDirectory"], title: input.copy ? "选择复制材料的父目录" : "选择 Idea 材料目录" });
     if (result.canceled || !result.filePaths[0]) return null;
     if (input.copy) return productCoordinator.copyMaterial(String(input.id), result.filePaths[0]);
-    return input.id ? productCoordinator.chooseMaterial(String(input.id), result.filePaths[0]) : productCoordinator.command("create", {material_path:result.filePaths[0]});
+    return input.id ? productCoordinator.chooseMaterial(String(input.id), result.filePaths[0])
+      : productCoordinator.command("create", { material_path: result.filePaths[0], organization_id: input.organization_id });
   });
   handle("arckit:product-pick-workspace", async (event, input = {}) => {
     assertMainRenderer(event);

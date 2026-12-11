@@ -1,3 +1,39 @@
+export const sidebarLimits = {
+  left: { initial: 240, min: 220, max: 560 },
+  right: { initial: 320, min: 240, max: 480 }
+};
+
+export function installSidebarResize(handle, { side, size, limits, resize, commit }) {
+  const direction = side === 'left' ? 1 : -1;
+  let drag;
+  handle.addEventListener('pointerdown', event => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    drag = { id: event.pointerId, origin: event.clientX, size: size() };
+    handle.setPointerCapture(event.pointerId);
+    handle.classList.add('is-resizing');
+  });
+  handle.addEventListener('pointermove', event => {
+    if (drag?.id === event.pointerId) resize(drag.size + direction * (event.clientX - drag.origin));
+  });
+  for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+    handle.addEventListener(name, event => {
+      if (drag?.id !== event.pointerId) return;
+      drag = null;
+      handle.classList.remove('is-resizing');
+      commit();
+    });
+  }
+  handle.addEventListener('keydown', event => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    event.preventDefault();
+    const { min, max } = limits();
+    const delta = event.key === 'ArrowRight' ? 20 : -20;
+    resize(event.key === 'Home' ? min : event.key === 'End' ? max : size() + direction * delta);
+    commit();
+  });
+}
+
 // Local layout preferences never alter session state or interrupt a running turn.
 export function installChatResize(doc) {
   const view = doc.getElementById('chatView');

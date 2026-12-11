@@ -10,14 +10,22 @@ const active=s=>['starting','running','waiting_approval','interrupting'].include
 const button=(action,label,extra='')=>`<button type="button" class="${extra.includes('class="primary-button"')?'primary-button':'secondary-button'}" data-product-action="${action}" ${extra.replace('class="primary-button"','')}>${label}</button>`;
 const field=(label,name,value,type='text')=>`<label class="product-field"><span>${label}</span>${type==='textarea'?`<textarea data-field="${name}" rows="3">${esc(value)}</textarea>`:`<input data-field="${name}" value="${esc(value)}">`}</label>`;
 const select=(label,name,value,options)=>`<label class="product-field"><span>${label}</span><select data-field="${name}">${options.map(([id,title])=>`<option value="${esc(id)}" ${String(value)===String(id)?'selected':''}>${esc(title)}</option>`).join('')}</select></label>`;
-export function createProductSurface({api,normalizeChatSnapshot,formatTime,performAction,navigate,getPlatform,getScope=()=>null,isAuthenticated=()=>true}) {
-  const el=id=>document.getElementById(id);let snapshot={ideas:[],records:[],projects:[],organizations:[],errors:[]};let current=null;let page='';let search='';let filter='all';let tab='overview';let error='';let loading=false;let loaded=false;let chat=null;let epoch=0;let eventTimer;let listPromise;let contextKey='';const scopeSelections=new Map();
+export function createProductSurface({api,normalizeChatSnapshot,formatTime,performAction,navigate,getPlatform,getScope=()=>null,isAuthenticated=()=>true,onCatalogChange=()=>{}}) {
+  const el=id=>document.getElementById(id);let snapshot={ideas:[],records:[],projects:[],organizations:[],errors:[]};let current=null;let page='';let tab='overview';let error='';let loaded=false;let chat=null;let epoch=0;let eventTimer;let listPromise;let contextKey='';let catalogEpoch=0;
   const chats=new Map();const drafts=new Map();let manual=false;let confirming=false;let confirmationBinding=null;
+  const deletingDrafts=new Set();
+  let sidebarRequested=false;
+  let newIdeaTarget={id:'',name:''};
+  const onIdeaPage=()=>page==='idea'||page==='idea-add';
+  function setCurrent(product) {
+    if(current?.id!==product?.id)chat=null;
+    current=product;manual=Boolean(product?.plan);confirming=false;confirmationBinding=null;
+  }
   const draftKey=id=>`arcorbit:product-editor:${id}`;
   function draft(p) {
     if(drafts.has(p.id)){const d=drafts.get(p.id);adoptProposal(p,d);return d;}
     let value;try{value=JSON.parse(localStorage.getItem(draftKey(p.id))||'null');}catch{}
-    value ||= {revision:p.record.revision,name:p.name,patch:structuredClone(p.record),plan:p.plan || {mode:p.remote_project_id?'existing':'create',project_id:p.remote_project_id,name:p.name,organization_id:'',repository:p.remote_project_id?'none':'existing',git_url:p.sync.url || '',github_owner:'',github_name:'',directory:p.material_path?'material':'selected',workspace_path:''},dirty:false};
+    value ||= {revision:p.record.revision,name:p.name,patch:structuredClone(p.record),plan:p.plan || {mode:p.remote_project_id?'existing':'create',project_id:p.remote_project_id,name:p.name,organization_id:p.intake_organization_id||'',repository:p.remote_project_id?'none':'existing',git_url:p.sync.url || '',github_owner:'',github_name:'',directory:p.material_path?'material':'selected',workspace_path:''},dirty:false};
     if(value.plan?.directory==='managed'){value.plan={...value.plan,directory:'selected',workspace_path:''};value.dirty=true;}
     delete value.patch.product_id;delete value.patch.schema_version;delete value.patch.revision;delete value.patch.idea;
     adoptProposal(p,value);drafts.set(p.id,value);return value;
@@ -29,6 +37,12 @@ export function createProductSurface({api,normalizeChatSnapshot,formatTime,perfo
   }
   function remember(p,d){drafts.set(p.id,d);localStorage.setItem(draftKey(p.id),JSON.stringify(d));}
   function clearDraft(id){drafts.delete(id);localStorage.removeItem(draftKey(id));}
+  function clearDeletedEditors(ids) {
+    if (!ids?.length) return;
+    for (const id of ids) clearDraft(id);
+    // Keep the deletion receipt on disk until the renderer clears its editor cache.
+    void api.productCommand('acknowledgeDraftDeletion',{ids}).catch(()=>{});
+  }
   const owner=()=>({id:current?.id,epoch,page});
   const isOwner=o=>o.id===current?.id && o.epoch===epoch && o.page===page;
   async function action(fn) {
@@ -37,48 +51,106 @@ export function createProductSurface({api,normalizeChatSnapshot,formatTime,perfo
   async function load(refresh=false) {
     if(!isAuthenticated())return;
     if(listPromise)return listPromise;
-    listPromise=(async()=>{const next=await api.productSnapshot({refresh});if(!isAuthenticated())return;snapshot=next;loaded=true;})();
-    try{await listPromise;}finally{listPromise=null;}
+    const session=catalogEpoch;
+    const pending=(async()=>{
+      const next=await api.productSnapshot({refresh});
+      if(!isAuthenticated()||catalogEpoch!==session||listPromise!==pending)return;
+      clearDeletedEditors(next.deleted_draft_ids);
+      snapshot=next;loaded=true;onCatalogChange();
+    })();
+    listPromise=pending;
+    try{await pending;}finally{if(listPromise===pending)listPromise=null;}
   }
-  function inScope(p) {
-    const scope=getScope();if(!scope)return true;
-    const id=String(p?.remote_project_id || p?.project_id || '');
-    return id ? scope.projectIds.includes(id) : scope.projectId==='all';
-  }
-  async function scopeChanged(force=false) {
-    const scope=getScope();if(!scope)return;
-    if(contextKey===scope.key&&!force&&(!current||inScope(current))){renderCurrent();return;}
-    if(contextKey&&current)scopeSelections.set(contextKey,current.id);
-    contextKey=scope.key; const token=++epoch;
-    if(!['product','product-detail','idea','idea-add'].includes(page))return;
-    await load();if(token!==epoch)return;
-    if(page==='product-detail') {
-      if(scope.projectId==='all'){current=null;chat=null;page='product';await navigate('product');return;}
-      let p=snapshot.records.find(p=>String(p.remote_project_id)===scope.projectId);
-      if(!p){p=await api.productCommand('attach',{project_id:scope.projectId});if(token!==epoch)return;await load();}
-      const detail=await api.productDetail(p.id);if(token!==epoch)return;current=detail;
-    } else if(current&&!inScope(current)) {
-      const remembered=snapshot.records.find(p=>p.id===scopeSelections.get(scope.key)&&inScope(p));
-      current=null;chat=null;
-      if(remembered){const detail=await api.productDetail(remembered.id);if(token!==epoch)return;current=detail;}
-      else if(page==='idea-add'){page='idea';await navigate('idea');return;}
+  async function scopeChanged(force=false,refresh=false) {
+    const scope=getScope();
+    if(page==='idea-add'){
+      if(contextKey && scope && contextKey!==scope.key){
+        epoch++;contextKey='';
+        // The scope change may itself be waiting for this view to reconcile.
+        void navigate('idea');
+        return;
+      }
+      contextKey=scope?.key||'';
+      return;
     }
-    renderCurrent();if(page==='idea-add'&&current)await loadChat();
+    if(page!=='idea'&&page!=='product-detail')return;
+    const key=scope?.key||'';
+    if(contextKey===key&&!force)return;
+    const token=++epoch;
+    contextKey=key;
+    const id=scope?.projectId;
+    if(!refresh && current && (!scope || (id!=='all' && current.remote_project_id===id))){
+      renderCurrent();
+      if(page==='idea')await loadChat();
+      return;
+    }
+    setCurrent(null);error='';renderCurrent();
+    if(!id||id==='all')return;
+    await load(!loaded||refresh);if(token!==epoch)return;
+    let product=snapshot.records.find(p=>String(p.remote_project_id)===id);
+    if(!product&&page==='product-detail'){
+      product=await api.productCommand('attach',{project_id:id});
+      if(token!==epoch)return;
+      await load();
+    }
+    if(token!==epoch)return;
+    const detail=product&&await api.productDetail(product.id);
+    if(token!==epoch)return;
+    setCurrent(detail||null);
+    renderCurrent();
+    if(page==='idea'&&current)await loadChat();
   }
   function projectFor(p){return snapshot.projects.find(r=>String(r.id)===p?.remote_project_id);}
   function label(p){return p.kind==='formal'?`${p.record.idea?'已录入':'产品资料'} · ${syncLabels[p.sync.status]||'待共享'}`:p.kind==='product'?'产品资料草稿 · 仅本机':'录入未完成 · 仅本机';}
   async function open(id,where='idea-add') {
     const token=++epoch;const p=await api.productDetail(id);if(token!==epoch)return;
-    current=p;manual=Boolean(p.plan);confirming=false;page=where;contextKey='';await navigate(where,p.remote_project_id || 'all');if(token!==epoch||current?.id!==id)return;if(where==='idea-add')await loadChat();
+    setCurrent(p);error='';page=where;contextKey='';await navigate(where,p.remote_project_id || undefined);
+  }
+  function startNew(id='',name='') {
+    newIdeaTarget={id,name};
+    epoch++;setCurrent(null);error='';page='idea-add';contextKey='';
+    return navigate('idea-add');
+  }
+  async function forgetDeletedDraft(id) {
+    clearDeletedEditors([id]);
+    chats.delete(id);
+    // Ignore an older list request that may still include the deleted draft.
+    listPromise=null;
+    snapshot={...snapshot,ideas:snapshot.ideas.filter(p=>p.id!==id),records:snapshot.records.filter(p=>p.id!==id)};
+    if (current?.id!==id) {
+      onCatalogChange();
+      return;
+    }
+    epoch++;
+    setCurrent(null);
+    contextKey='';
+    el('ideaEditor').replaceChildren();
+    renderChat();
+    onCatalogChange();
+    await navigate('idea');
+  }
+  async function deleteLocalIdea(id) {
+    const idea=snapshot.records.find(p=>p.id===id && p.can_delete_draft);
+    if (!idea || deletingDrafts.has(id)) return;
+    if (!window.confirm(`删除 Idea 草稿“${idea.name}”？\n本机编辑和这条 Idea 的 Agent 对话将一并删除。原始材料、开发目录及远端资源会保留。`)) return;
+    deletingDrafts.add(id);
+    try {
+      const result=await api.productCommand('deleteDraft',{id});
+      await forgetDeletedDraft(result.deleted_id);
+      if (result.cleanup_pending) throw new Error('草稿已移除。专属对话清理尚未完成，重启 ArcOrbit 后会重试。');
+    } finally {
+      deletingDrafts.delete(id);
+    }
   }
   async function loadChat() {
-    if(!current)return;const id=current.id,o=owner();
+    if(!current || deletingDrafts.has(current.id))return;
+    const id=current.id,o=owner();
     if(!chats.has(id)) {
       const call=(method,input={})=>api.productChat({id,action:method,...input});
       chats.set(id,createChatStateCoordinator({api:{createChat:i=>call('draft',i),selectChat:i=>call('snapshot',i),deleteChat:()=>Promise.reject(new Error('场景会话保留')),renameChat:()=>Promise.reject(new Error('场景使用产品名')),interruptChat:i=>call('stop',i),decideChatApproval:i=>call('approval',i),sendChatMessage:i=>call('send',i),chatSnapshot:i=>call('snapshot',i)},normalizeSnapshot:normalizeChatSnapshot,createRequestId:()=>crypto.randomUUID()}));
       await chats.get(id).initialize(await api.productChat({id,action:'snapshot'}));
     }
-    if(!isOwner(o))return;const scene=chats.get(id);await scene.refresh();if(!isOwner(o))return;chat=scene;renderChat();
+    if(!isOwner(o)||deletingDrafts.has(id))return;const scene=chats.get(id);await scene.refresh();if(!isOwner(o)||deletingDrafts.has(id))return;chat=scene;renderChat();
   }
   const conversation=createConversationSurface({element:el('ideaTranscript'),jumpButton:el('ideaJump'),formatTime,performAction,
     onApproval:(message,decision)=>action(async()=>{await chat.decideApproval(message.approval_request_id,decision);renderChat();}),onExternalLink:url=>action(()=>api.openWorkExternalLink(url))});
@@ -93,24 +165,23 @@ export function createProductSurface({api,normalizeChatSnapshot,formatTime,perfo
   }
   el('ideaChatRetry').onclick=()=>action(loadChat);
   el('ideaBack').onclick=()=>action(()=>navigate('idea'));
+  el('ideaProductDetails').onclick=()=>action(()=>navigate('product-detail'));
+  el('ideaProjectAttach').onclick=()=>action(async()=>{
+    const id=getScope()?.projectId;
+    if(!id||id==='all'||page!=='idea')return;
+    const o=owner();
+    const p=await api.productCommand('attach',{project_id:id});
+    if(!isOwner(o)||getScope()?.projectId!==id)return;
+    await load();
+    if(!isOwner(o)||getScope()?.projectId!==id)return;
+    setCurrent(p);renderCurrent();await loadChat();
+  });
   let creatingGithub=false;
-  el('ideaGithubForm').onsubmit=e=>{e.preventDefault();if(creatingGithub)return;const input=el('ideaGithubUrl');const git_url=input.value;const o=owner();creatingGithub=true;el('ideaGithub').disabled=true;el('ideaGithubError').textContent='';return action(async()=>{try{const p=await api.productCommand('create',{git_url});await load();if(isOwner(o)){input.value='';await open(p.id);}}catch(e){if(isOwner(o))el('ideaGithubError').textContent=e.message;throw e;}finally{creatingGithub=false;el('ideaGithub').disabled=false;}});};
-  el('ideaBlank').onclick=()=>action(async()=>{const p=await api.productCommand('create',{});await load();await open(p.id);});
-  el('ideaFolder').onclick=()=>action(async()=>{const p=await api.pickProductMaterial({});if(p){await load();await open(p.id);if(current?.id===p.id&&page==='idea-add')await prepare(true);}});
-  function header(title,subtitle){return `<header class="product-heading"><div><p class="eyebrow">PRODUCT</p><h1>${title}</h1><p>${subtitle}</p></div><div>${button('refresh','刷新')}${button('new','添加 Idea')}</div></header>`;}
-  function renderList(ideasOnly=false) {
-    const host=el(ideasOnly?'ideaListHost':'productListHost');
-    const rows=ideasOnly?snapshot.ideas:[...snapshot.projects.map(r=>({remote:r,p:snapshot.records.find(p=>p.remote_project_id===String(r.id))})),...snapshot.records.filter(p=>!p.remote_project_id).map(p=>({p}))];
-    const normalized=ideasOnly?rows.map(p=>({p})):rows;
-    const visible=normalized.filter(({p,remote})=>inScope(p||{remote_project_id:remote?.id}) && String(remote?.name||p?.name).toLowerCase().includes(search.toLowerCase()) && (filter==='all'||(p?.record.status||'')===filter));
-    host.innerHTML=header(ideasOnly?'Idea':'你的产品',ideasOnly?'本机未完成录入，以及当前产品集本地目录中的正式 Idea。':'围绕产品保存长期上下文，进入已有的工作页面。')+`<div class="product-toolbar"><input data-search type="search" placeholder="搜索产品" value="${esc(search)}">${select('状态','filter',filter,[['all','全部状态'],...Object.entries(statuses)])}</div>`+errorHtml()+sourceErrors()+`<div class="product-grid">${visible.map(({p,remote})=>`<button class="product-card" data-open="${esc(p?.id||'')}" data-remote="${esc(remote?.id||'')}" type="button"><span class="product-status">${esc(statuses[p?.record.status||''])}</span><h2>${esc(remote?.name||p.name)}</h2><p>${esc(p?.record.description||'尚未整理产品说明')}</p><small>${p?esc(label(p)):'Workshop 项目 · 产品资料尚未设置'}</small>${p?.material_path?`<small class="product-path">${esc(p.material_path)}</small>`:''}</button>`).join('')||'<div class="product-empty"><h2>这里还没有记录</h2><p>添加一个 Idea，或关联产品集的本地项目目录。</p></div>'}</div>`;
-    host.querySelector('[data-search]').oninput=e=>{search=e.target.value;renderList(ideasOnly);const input=host.querySelector('[data-search]');input.focus();input.setSelectionRange(search.length,search.length);};
-    host.querySelector('[data-field="filter"]').onchange=e=>{filter=e.target.value;renderList(ideasOnly);};
-    host.querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>action(async()=>{let id=b.dataset.open;if(!id){const p=await api.productCommand('attach',{project_id:b.dataset.remote});id=p.id;await load();}await open(id,ideasOnly?'idea-add':'product-detail');}));
-    bind(host);
-  }
+  el('ideaGithubForm').onsubmit=e=>{e.preventDefault();if(creatingGithub)return;const input=el('ideaGithubUrl');const git_url=input.value;const organization_id=newIdeaTarget.id;const o=owner();creatingGithub=true;el('ideaGithub').disabled=true;el('ideaGithubError').textContent='';return action(async()=>{try{const p=await api.productCommand('create',{git_url,organization_id});await load();if(isOwner(o)){input.value='';await open(p.id);}}catch(e){if(isOwner(o))el('ideaGithubError').textContent=e.message;throw e;}finally{creatingGithub=false;el('ideaGithub').disabled=false;}});};
+  el('ideaBlank').onclick=()=>action(async()=>{const o=owner();const p=await api.productCommand('create',{organization_id:newIdeaTarget.id});await load();if(isOwner(o))await open(p.id);});
+  el('ideaFolder').onclick=()=>action(async()=>{const o=owner();const p=await api.pickProductMaterial({organization_id:newIdeaTarget.id});if(p){await load();if(!isOwner(o))return;await open(p.id);if(current?.id===p.id&&onIdeaPage())await prepare(true);}});
+  function header(title,subtitle){return `<header class="product-heading"><div><p class="eyebrow">PRODUCT</p><h1>${title}</h1><p>${subtitle}</p></div><div>${button('refresh','刷新')}</div></header>`;}
   function errorHtml(){return error?`<div class="product-error" role="alert">${esc(error)}</div>`:'';}
-  function sourceErrors(){return snapshot.errors.length?`<details class="product-notice"><summary>部分资料尚无法确认 · ${snapshot.errors.length}</summary>${snapshot.errors.map(e=>`<p>${esc(e.name||e.section||'来源')}：${esc(e.message||e.error?.message||'读取失败')}</p>`).join('')}</details>`:'';}
   function editor(p) {
     const d=draft(p);const stale=d.revision!==p.record.revision;const q=p.proposal;
     return `${errorHtml()}${stale?'<div class="product-error">资料已由其他操作更新，你的输入仍保留。请比较最新记录后重新整理。</div>':''}<section class="product-section"><div class="product-section-heading"><h2>产品资料</h2><small>${d.dirty?'有本机编辑草稿':`修订 ${p.record.revision}`}</small></div>${p.remote_project_id?'':field('Idea 名称','name',d.name)}${field('产品说明','description',d.patch.description,'textarea')}${select('产品状态','status',d.patch.status||'',Object.entries(statuses))}${field('目标用户','audience',d.patch.audience,'textarea')}${field('产品理念','vision',d.patch.vision,'textarea')}${field('产品原则','principles',d.patch.principles,'textarea')}<div class="product-actions">${button('save','保存资料',stale?'disabled':'')}${button('reload','采用最新资料')}</div></section>
@@ -119,8 +190,22 @@ export function createProductSurface({api,normalizeChatSnapshot,formatTime,perfo
       `;
   }
   function renderIntake() {
-    el('ideaStart').classList.toggle('hidden',Boolean(current));el('ideaBody').classList.toggle('hidden',!current);
-    el('ideaTitle').textContent=current?.name||'添加 Idea';el('ideaStatus').textContent=current?label(current):'选择文件夹、输入 GitHub 仓库地址，或从空白开始。';
+    const creating=page==='idea-add'&&!current;
+    const ideaScope=getScope();
+    const project=(getPlatform().projects||[]).find(p=>String(p.id)===ideaScope?.projectId);
+    const sourceProjectId=current?.remote_project_id||project?.id;
+    const sourceError=sourceProjectId && snapshot.errors.find(item=>String(item.project_id)===String(sourceProjectId));
+    el('ideaStart').classList.toggle('hidden',!creating);el('ideaBody').classList.toggle('hidden',!current);
+    el('ideaProjectEmpty').classList.toggle('hidden',Boolean(current)||creating);
+    el('ideaBack').hidden=page!=='idea-add';
+    el('ideaProductDetails').hidden=page!=='idea'||!project||current?.kind==='formal';
+    el('ideaSourceIssue').textContent=current?sourceError?.message||'':'';
+    el('ideaSourceIssue').hidden=!el('ideaSourceIssue').textContent;
+    el('ideaProjectAttach').hidden=!project||!loaded;
+    el('ideaProjectMessage').textContent=error||sourceError?.message||(project?(loaded?'还没有 Idea 资料。':'正在读取 Idea 资料…'):'请从左侧选择产品，或新建 Idea。');
+    el('ideaTitle').textContent=current?.name||(creating?'新建 Idea':project?.name||'Idea');
+    const creationHint='选择文件夹、输入 GitHub 仓库地址，或从空白开始。';
+    el('ideaStatus').textContent=current?label(current):creating?[newIdeaTarget.name,creationHint].filter(Boolean).join(' · '):'';
     if(!current)return;
     const host=el('ideaEditor'),scroll=host.scrollTop,focus=document.activeElement;
     const focused=host.contains(focus)?{field:focus.dataset.field,asset:focus.dataset.asset,key:focus.dataset.key,start:focus.selectionStart,end:focus.selectionEnd}:null;
@@ -134,7 +219,7 @@ export function createProductSurface({api,normalizeChatSnapshot,formatTime,perfo
     renderChat();
   }
   function renderDetail() {
-    const host=el('productDetailHost');if(!current){host.innerHTML=header('产品详情','请从目录选择产品。');bind(host);return;}
+    const host=el('productDetailHost');if(!current){host.innerHTML=header('产品详情','请从左侧选择产品。');bind(host);return;}
     const p=current;const remote=projectFor(p);const platform=getPlatform();const workspace=platform.product_workspaces?.find(w=>String(w.project_id||w.id)===p.remote_project_id);
     host.innerHTML=header(esc(p.name),`${esc(statuses[p.record.status||''])} · ${esc(p.kind==='formal'?(syncLabels[p.sync.status]||'待共享'):'资料仅本机')}`)+`<nav class="product-tabs">${[['overview','总览'],['vision','理念'],['assets','核心资产'],['relations','项目关系']].map(([id,title])=>`<button class="${tab===id?'is-active':''}" data-tab="${id}" type="button">${title}</button>`).join('')}</nav>${errorHtml()}`+
     (tab==='overview'?`<section class="product-section"><h2>这个产品要做什么</h2><p>${esc(p.record.description||'尚未整理产品说明')}</p><p>${esc(p.record.vision||'可以和 Agent 一起整理理念，也可以直接编辑。')}</p><div class="product-actions">${button('collaborate','与 Agent 整理')}${button('edit','编辑资料')}</div></section><section class="product-section"><h2>继续推进产品</h2><div class="product-grid">${[['work','Work','待办管理'],['command','Automation','执行与人工介入'],['feedback','Feedback','用户反馈']].map(([key,name,desc])=>`<button class="product-card" data-go="${key}" type="button" ${!p.remote_project_id?'disabled':''}><h3>${name}</h3><p>${desc}</p><small>${workspace?'来自现有业务页面':'进入来源页面读取当前结果'}</small></button>`).join('')}</div></section>${syncPanel(p)}`:
@@ -152,7 +237,7 @@ export function createProductSurface({api,normalizeChatSnapshot,formatTime,perfo
       if(d.plan.mode==='existing')d.plan.repository='none';else {d.plan.name=d.name;if(d.plan.repository==='none')d.plan.repository='existing';}
       d.dirty=true;confirming=false;remember(current,d);
       host.querySelectorAll('[data-product-action=approve],[data-product-action=approve-agent],[data-product-action=accept]').forEach(b=>b.disabled=true);
-      if(page==='idea-add'||input.tagName==='SELECT')renderCurrent();
+      if(onIdeaPage()||input.tagName==='SELECT')renderCurrent();
     }));
   }
   async function reloadCurrent() {
@@ -214,16 +299,15 @@ export function createProductSurface({api,normalizeChatSnapshot,formatTime,perfo
         const d=draft(current);d.revision=current.record.revision;d.proposal_id='';d.dirty=true;remember(current,d);return renderCurrent();
       }
       if(a==='cancel-confirm'){confirming=false;return renderCurrent();}
-      if(a==='approve-agent'&&page==='idea-add'){confirmationBinding={revision:current.record.revision,plan_digest:current.plan_digest};confirming=true;renderCurrent();host.querySelector('.idea-confirmation')?.scrollIntoView?.({block:'nearest'});return;}
+      if(a==='approve-agent'&&onIdeaPage()){confirmationBinding={revision:current.record.revision,plan_digest:current.plan_digest};confirming=true;renderCurrent();host.querySelector('.idea-confirmation')?.scrollIntoView?.({block:'nearest'});return;}
       if(a==='confirm-agent'||a==='confirm-direct'){
         if(!confirmationBinding)throw new Error('请先审阅接入方案。');const o=owner(),approved=await api.productCommand('approve',{id:o.id,...confirmationBinding});if(!isOwner(o))return;confirming=false;confirmationBinding=null;
         if(a==='confirm-direct'){await api.productCommand('execute',{id:o.id,approved_digest:approved.approved_digest});clearDraft(o.id);if(isOwner(o))await reloadCurrent();return;}
         await loadChat();if(!isOwner(o))return;const scene=chat;scene.setDraft('我已核对并确认界面显示的接入方案。请读取 product_context 中的确认摘要，使用 product_execute 完成接入并核对结果；失败时保留步骤并说明恢复方法。');await scene.send();if(isOwner(o))await reloadCurrent();return;
       }
-      if(a==='new'){epoch++;current=null;chat=null;return navigate('idea-add','all');}
       if(a==='refresh'){const o=owner();await load(true);if(!isOwner(o))return;if(current)return reloadCurrent();return renderCurrent();}
       if(a==='detail')return open(current.id,'product-detail');
-      if(a==='collaborate')return open(current.id,'idea-add');
+      if(a==='collaborate')return open(current.id,current.remote_project_id?'idea':'idea-add');
       if(a==='organization')return navigate('organization',current.remote_project_id);
       if(a==='edit'){tab='vision';return renderDetail();}
       if(a==='save')return save();
@@ -240,18 +324,60 @@ export function createProductSurface({api,normalizeChatSnapshot,formatTime,perfo
       }
     }));
   }
-  function renderCurrent(){if(page==='product')renderList();else if(page==='idea')renderList(true);else if(page==='idea-add')renderIntake();else if(page==='product-detail')renderDetail();}
+  function renderCurrent(){if(onIdeaPage())renderIntake();else if(page==='product-detail')renderDetail();}
   api.onProductEvent?.(event=>{
+    if (event.type==='product.draft.deleted') {
+      if (!deletingDrafts.has(event.product_id)) void forgetDeletedDraft(event.product_id);
+      return;
+    }
+    if (deletingDrafts.has(event.product_id)) return;
     if(event.product_id===current?.id && chat && event.messages && chat.applyStreamEvent(event)){renderChat();return;}
     clearTimeout(eventTimer);eventTimer=setTimeout(()=>{
       load().then(async()=>{
-        if(current?.id===event.product_id){
+        if(current?.id===event.product_id && !deletingDrafts.has(event.product_id)){
           const o=owner(),before=current.kind,p=await api.productDetail(o.id);if(!isOwner(o))return;
           current=p;if(before!=='formal'&&p.kind==='formal')clearDraft(o.id);
           const scene=chats.get(o.id);if(scene)await scene.refresh();if(isOwner(o))renderCurrent();
-        }else if(['product','idea'].includes(page))renderCurrent();
+        }else if(onIdeaPage())renderCurrent();
       }).catch(()=>{});
     },100);
   });
-  return {reset(){epoch++;contextKey='';scopeSelections.clear();current=null;chat=null;loaded=false;snapshot={ideas:[],records:[],projects:[],organizations:[],errors:[]};for(const id of ['productListHost','productDetailHost','ideaListHost','ideaEditor','ideaTranscript'])el(id).innerHTML='';},async show(next){if(page!==next)epoch++;page=next;if(!isAuthenticated()||!api.productSnapshot)return;await load(!loaded||['product','idea'].includes(next));if(current && !snapshot.records.some(p=>p.id===current.id)){current=null;chat=null;}await scopeChanged(next==='product-detail');renderCurrent();if(page==='idea-add'&&current)await loadChat();},scopeChanged};
+  return {
+    reset(){
+      epoch++;catalogEpoch++;contextKey='';page='';setCurrent(null);loaded=false;sidebarRequested=false;listPromise=null;
+      clearTimeout(eventTimer);chats.clear();drafts.clear();
+      snapshot={ideas:[],records:[],projects:[],organizations:[],errors:[]};
+      for(const id of ['productDetailHost','ideaEditor','ideaTranscript'])el(id).innerHTML='';
+    },
+    hide(){if(page){epoch++;contextKey='';page='';setCurrent(null);}},
+    async loadSidebar(){
+      if(!isAuthenticated()||!api.productSnapshot||loaded||sidebarRequested)return;
+      sidebarRequested=true;
+      await load(true);
+    },
+    localIdeas:()=>({
+      ideas:snapshot.records.filter(p=>!p.remote_project_id && p.kind!=='formal'),
+      selectedIdea:page==='idea-add'&&!current?.remote_project_id?current?.id:undefined
+    }),
+    startNew:(id,name)=>action(()=>startNew(id,name)),
+    openLocalIdea:id=>action(()=>open(id)),
+    deleteLocalIdea:id=>action(()=>deleteLocalIdea(id)),
+    async show(next){
+      const changed=page!==next;
+      if(changed){epoch++;contextKey='';if(!current?.remote_project_id)setCurrent(null);}
+      page=next;
+      if(!isAuthenticated()||!api.productSnapshot)return;
+      const token=epoch;
+      if(next==='idea-add'){
+        await scopeChanged();
+        if(token!==epoch)return;
+        renderCurrent();onCatalogChange();if(current)await loadChat();
+        return;
+      }
+      await scopeChanged(true,changed&&next==='idea');
+      if(!loaded)await load(true);
+      renderCurrent();onCatalogChange();
+    },
+    scopeChanged
+  };
 }

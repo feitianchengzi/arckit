@@ -4,7 +4,7 @@ export const DIRECTORY_OPTIONS = [
   {value:'selected',label:'选择其他工作目录',effect:'使用你选择的对应 GitHub 本地仓库或空文件夹；空目录克隆仓库，复制材料并保留来源。'}
 ];
 export function intakeInteraction(p, candidates={}, plan=p.plan) {
-  const v=plan || {},projects=candidates.projects || [];
+  const v=plan || {organization_id:p.intake_organization_id},projects=candidates.projects || [];
   const project=projects.find(x=>String(x.id)===String(v.project_id));
   const directory=v.directory==='managed'?'selected':v.directory || (p.material_path?'material':'selected');
   const source=p.source_path || p.material_path || '';

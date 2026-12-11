@@ -544,13 +544,8 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .control-rail-more > summary::-webkit-details-marker, .feedback-more-menu > summary::-webkit-details-marker { display: none; }
 .control-rail-more > div { position: absolute; z-index: 35; top: calc(100% + 5px); right: 0; display: grid; gap: 6px; min-width: 165px; padding: 7px; border: 1px solid var(--ink-200); border-radius: 8px; background: var(--semantic-canvas); box-shadow: var(--shadow-lg); }
 .control-rail-more:not([open]) > div { display: none; }
-.platform-work-layout { --work-inspector-width: 440px; display: grid; grid-template-columns: minmax(420px, 1fr) 12px minmax(0, var(--work-inspector-width)); gap: 0; align-items: stretch; min-width: 0; min-height: 0; overflow: hidden; }
+.platform-work-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; align-items: stretch; min-width: 0; min-height: 0; overflow: hidden; }
 .platform-work-layout > .panel-card, .platform-work-inspector { display: flex; flex-direction: column; height: 100%; min-height: 0; margin-bottom: 0; overflow: hidden; }
-.work-inspector-separator { position: relative; z-index: 2; width: 12px; min-width: 12px; touch-action: none; cursor: col-resize; outline: 0; }
-.work-inspector-separator::before { content: ""; position: absolute; inset: 0 5px; background: var(--ink-150); transition: background-color .14s ease, box-shadow .14s ease; }
-.work-inspector-separator:hover::before, .work-inspector-separator.is-resizing::before { background: var(--colors-accent-hover); }
-.work-inspector-separator:focus-visible::before { background: var(--colors-accent-base); box-shadow: 0 0 0 3px var(--colors-accent-soft); }
-body.is-resizing-work-inspector { cursor: col-resize; user-select: none; }
 .workspace-pane-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
 .platform-work-inspector > .workspace-pane-scroll { padding: 12px; }
 .work-list-panel > .section-title-row, .platform-work-inspector > .section-title-row, .feedback-list-panel > .section-title-row, .feedback-inspector > .section-title-row { flex: 0 0 auto; }
@@ -579,8 +574,6 @@ body.is-resizing-work-inspector { cursor: col-resize; user-select: none; }
 .insight-callout small { display: block; margin-bottom: 4px; color: var(--violet-700); font-size: var(--type-micro); font-weight: 800; }
 .insight-callout p { margin: 0; color: var(--ink-800); font-size: var(--type-caption); line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
 .work-inspector-collaboration .platform-work-management { margin-top: 0; }
-.platform-work-layout.is-inspector-narrow .work-inspector-facts { grid-template-columns: 1fr; }
-.platform-work-layout.is-inspector-narrow .work-inspector-facts .fact-row.is-wide { grid-column: auto; }
 
 /* Planning workspaces reuse the production shell while keeping every non-integrated action visibly inert. */
 .planning-page { max-width: 1380px; }

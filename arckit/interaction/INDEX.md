@@ -75,10 +75,10 @@
   - interaction.md 任务浏览交互：本地七状态计数、Work-owned 同步、沿用上次创建设置、新建 Automation 状态/原因/开启方法、编辑七状态兜底、Inspector 引导动作、持久宽度、紧凑分区、跨产品受控替换与图片浏览。✅ (359行)
   - verify-automation-hint.cjs 合并提示的本地场景、动态更新和主题验证；证据目录可配置。
   - verify-create-settings.cjs 复用设置的本地原型验证；ARCORBIT_TEST_OUTPUT 指定证据输出，默认临时目录。
-- product-list/ Product 列表：浏览全部可访问项目与本机 Idea，查找并进入产品长期上下文。✅
+- product-list/ Product 列表：浏览可访问项目、续接或删除本机 Idea 草稿。✅
   - default.html 统一顶部与范围内对象的可操作入口：范围切换、草稿恢复及本地模拟。✅
   - page-states.html Product 列表状态与恢复。辅助状态说明 (62行)
-  - interaction.md Product 列表状态与恢复。✅ (27行)
+  - interaction.md Product 列表状态与恢复。✅ (32行)
 - product-detail/ Product 详情：查看并维护产品状态、理念、资产与项目关系，从同一产品进入已有能力页面。✅
   - default.html 统一顶部与范围内对象的可操作入口：范围切换、草稿恢复及本地模拟。✅
   - page-states.html Product 详情状态与恢复。辅助状态说明 (101行)

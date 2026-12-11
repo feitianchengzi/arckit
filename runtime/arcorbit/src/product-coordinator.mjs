@@ -1,4 +1,4 @@
-import { mkdir, realpath, readdir, readFile, lstat, cp } from 'node:fs/promises';
+import { mkdir, realpath, readdir, readFile, lstat, cp, rm } from 'node:fs/promises';
 import { join, basename, extname } from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
@@ -33,12 +33,14 @@ export function createProductCoordinator({ dataDir, privateRoot = dataDir, proto
   runCommand=async(bin,args,options={})=>suppliedRun(bin,args,{...options,env:{...await commandEnvironment(),...options.env}});
   const store = createProductStore(join(dataDir,'products.json'), {version:1,ideas:[],controls:{}});
   const emitter = new EventEmitter(); const chats = new Map(); const chatStores = new Map(); const chatInitializations = new Map(); const preparations = new Map(); const executions = new Map();
+  const deletions = new Set();
+  const sceneRequests = new Map();
   const git = injectedGit || createProductGit({protocol,run:runCommand});
   const formal = new Map(); let recoveryErrors = []; let refreshPromise;
   let catalogScope = ""; let initialized; let catalog = {projects:[],organizations:[],errors:[]};
   const emit = id => emitter.emit('event',{type:'product.changed',product_id:id});
   async function init() {
-    initialized ||= store.update(s => {
+    initialized ||= store.update(async s => {
       if (s.version !== 1 || !Array.isArray(s.ideas)) throw new Error('不支持的本机产品记录。');
       s.controls ||= {};
       for (const p of s.ideas) {
@@ -49,6 +51,12 @@ export function createProductCoordinator({ dataDir, privateRoot = dataDir, proto
         }
         if(['starting','running'].includes(p.analysis?.status))p.analysis.status='interrupted';if(p.intake_execution?.status==='running')p.intake_execution={status:'failed',error:'上次接入已中断，请核对已有步骤后继续。'}; }
       for (const p of s.ideas) for (const step of Object.values(p.receipts || {})) if(step.status === 'started') step.status='uncertain';
+      for (const key of s.pending_conversation_removals || []) {
+        try {
+          await rm(conversationPath(key), { force: true });
+          s.pending_conversation_removals = s.pending_conversation_removals.filter(item => item !== key);
+        } catch { /* Keep failed cleanup queued for the next restart. */ }
+      }
     });
     await initialized;
   }
@@ -56,11 +64,12 @@ export function createProductCoordinator({ dataDir, privateRoot = dataDir, proto
   async function owned(id) {
     await init(); const scope = await account();
     const p = (await store.read()).ideas.find(p=>p.id===id && p.scope===scope) || formal.get(id);
-    if(!p || p.scope!==scope) throw new Error('当前账号无法访问这个 Idea。'); return structuredClone(p);
+    if(!p || p.scope!==scope || deletions.has(id)) throw new Error('当前账号无法访问这个 Idea。'); return structuredClone(p);
   }
   async function update(id, fn) {
     const scope = await account(); await init(); let result;
     await store.update(async s=>{
+      if(deletions.has(id))throw new Error('Idea 草稿正在删除。');
       let p=s.ideas.find(p=>p.id===id && p.scope===scope);
       const repo = !p && formal.get(id)?.scope===scope ? structuredClone(formal.get(id)) : null;
       p ||= repo;if(!p)throw new Error('Idea 已不可访问。');
@@ -74,6 +83,81 @@ export function createProductCoordinator({ dataDir, privateRoot = dataDir, proto
     });
     if(result.kind==='formal')formal.set(id,result);
     emit(id);return result;
+  }
+  function conversationPath(key) {
+    if (typeof key !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(key)) throw new Error('Idea 对话标识无效。');
+    return join(dataDir, 'conversations', `${key}.json`);
+  }
+  function draftDeleteBlock(p) {
+    if (p.kind !== 'temporary' || p.record.idea || p.remote_project_id ||
+        p.receipts?.project?.status === 'completed' || formal.get(p.id)?.scope === p.scope) {
+      return '只能删除尚未关联共享项目的本机 Idea 草稿。';
+    }
+    if (executions.has(p.id) || p.intake_execution?.status === 'running') return '接入正在执行，请等待当前步骤完成。';
+    if (['repository', 'project'].some(key => ['started', 'uncertain'].includes(p.receipts?.[key]?.status))) {
+      return '远端创建结果待核对，请保留草稿以继续接入。';
+    }
+    return '';
+  }
+  async function deleteDraft({ id }) {
+    if (deletions.has(id)) throw new Error('Idea 草稿正在删除。');
+    // Reserve the Idea before awaiting anything so a new intake cannot race this deletion.
+    deletions.add(id);
+    try {
+      await init();
+      const scope = await account();
+      let key;
+      await store.update(async s => {
+        if (await account() !== scope) throw new Error('账号已变化，请重新选择 Idea。');
+        const index = s.ideas.findIndex(p => p.id === id && p.scope === scope);
+        if (index < 0) throw new Error('只有当前账号的本机 Idea 草稿可以删除。');
+        const p = s.ideas[index];
+        const reason = draftDeleteBlock(p);
+        if (reason) throw new Error(reason);
+        key = p.conversation_key || p.id;
+        conversationPath(key);
+        if ([...s.ideas, ...Object.values(s.controls)].some(other =>
+          other !== p && (other.conversation_key || other.id) === key)) {
+          throw new Error('Idea 对话与另一条产品资料关联。');
+        }
+        s.ideas.splice(index, 1);
+        // The deletion is durable even if ArcOrbit exits before removing the transcript.
+        (s.pending_conversation_removals ||= []).push(key);
+        (s.pending_editor_removals ||= {})[id] = scope;
+      });
+      try {
+        await Promise.allSettled([chatInitializations.get(id), ...(sceneRequests.get(id) || [])]);
+        try {
+          await chats.get(id)?.close();
+        } finally {
+          const chatStore = chatStores.get(id);
+          chats.delete(id);
+          chatStores.delete(id);
+          if (chatStore) await chatStore.discard();
+          else await rm(conversationPath(key), { force: true });
+        }
+        await store.update(s => {
+          s.pending_conversation_removals = s.pending_conversation_removals.filter(item => item !== key);
+        });
+        return { deleted_id: id };
+      } catch {
+        return { deleted_id: id, cleanup_pending: true };
+      } finally {
+        emitter.emit('event', { type: 'product.draft.deleted', product_id: id });
+      }
+    } finally {
+      deletions.delete(id);
+    }
+  }
+  async function acknowledgeDraftDeletion({ ids }) {
+    await init();
+    const scope = await account();
+    if (!Array.isArray(ids) || ids.some(id => typeof id !== 'string')) throw new Error('Idea 删除回执无效。');
+    await store.update(s => {
+      for (const id of ids) {
+        if (s.pending_editor_removals?.[id] === scope) delete s.pending_editor_removals[id];
+      }
+    });
   }
   async function recover() {
     const scope=await account();const state=await store.read();const next=new Map();recoveryErrors=[];
@@ -104,12 +188,17 @@ export function createProductCoordinator({ dataDir, privateRoot = dataDir, proto
     try{return await refreshPromise;}finally{refreshPromise=null;}
   }
   async function snapshot() {
-    await init(); const scope=await account(); if(catalogScope && catalogScope!==scope){catalog={projects:[],organizations:[],errors:[]};formal.clear();catalogScope='';} const local=(await store.read()).ideas.filter(p=>p.scope===scope);
+    await init(); const scope=await account(); if(catalogScope && catalogScope!==scope){catalog={projects:[],organizations:[],errors:[]};formal.clear();catalogScope='';}
+    const state=await store.read();
+    const local=state.ideas.filter(p=>p.scope===scope)
+      .map(p=>({...p,can_delete_draft:!deletions.has(p.id) && !draftDeleteBlock(p)}));
+    const deleted_draft_ids=Object.entries(state.pending_editor_removals || {})
+      .filter(([, owner]) => owner === scope).map(([id]) => id);
     const selected=new Set((catalog.active_workset?.project_ids || []).map(String));
     const records=[...formal.values()].filter(p=>p.scope===scope);
     const ideas=[...local.filter(p=>p.kind!=='product'),...records.filter(p=>p.record.idea && selected.has(p.remote_project_id))];
     const missing=(catalog.projects || []).filter(p=>selected.has(String(p.id)) && !p.local_project_path).map(p=>({project_id:String(p.id),name:p.name,message:'尚未关联本地目录，无法恢复仓库 Idea。'}));
-    return {ideas,records:[...local,...records],projects:catalog.projects || [],organizations:catalog.organizations || [],members:catalog.project_members || [],user:catalog.user || null,errors:[...(catalog.errors || []),...recoveryErrors,...missing],generated_at:stamp()};
+    return {ideas,records:[...local,...records],deleted_draft_ids,projects:catalog.projects || [],organizations:catalog.organizations || [],members:catalog.project_members || [],user:catalog.user || null,errors:[...(catalog.errors || []),...recoveryErrors,...missing],generated_at:stamp()};
   }
   async function create(input={}) {
     await init(); const scope=await account();
@@ -118,7 +207,9 @@ export function createProductCoordinator({ dataDir, privateRoot = dataDir, proto
     let material=''; if(input.material_path) {material=await realpath(input.material_path);if(!(await lstat(material)).isDirectory())throw new Error('请选择材料目录。');}
     const id=randomUUID(); const workspace=join(dataDir,'product-workspaces',id);
     const p={id,scope,conversation_key:id,kind:input.kind==='product'?'product':'temporary',name:String(input.name || (material?basename(material):sourceUrl?sourceUrl.replace(/\/$/,'').split('/').at(-1).replace(/\.git$/,''):'新的 Idea')).slice(0,160),record:protocol.emptyRecord(id),material_path:material,source_path:material,source_git_url:sourceUrl,workspace,remote_project_id:'',plan:null,proposal:null,approved_digest:'',receipts:{},sync:{status:'local',base_sha:'',base_digest:'',url:''},created_at:stamp(),updated_at:stamp()};
-    if(sourceUrl)p.plan=normalizePlan({mode:'create',name:p.name,repository:'existing',git_url:sourceUrl,directory:'selected'} ,true);
+    const organizationId=String(input.organization_id||'').trim();
+    if(organizationId)p.intake_organization_id=organizationId;
+    if(sourceUrl)p.plan=normalizePlan({mode:'create',name:p.name,organization_id:organizationId,repository:'existing',git_url:sourceUrl,directory:'selected'},true);
     await store.update(s=>{s.ideas.push(p);});
     try{await mkdir(workspace,{recursive:true,mode:0o700});}catch(e){return update(id,d=>{d.workspace_error=e.message;});}
     emit(id);return p;
@@ -202,6 +293,7 @@ export function createProductCoordinator({ dataDir, privateRoot = dataDir, proto
     catch(e) {await update(id,p=>{p.receipts[key]={status:'uncertain',fingerprint,parameters,error:String(e.message).slice(0,1000)};});throw new Error(`${key} 结果待核对。${e.message}`);}
   }
   async function execute(input) {
+    if(deletions.has(input.id))throw new Error('Idea 草稿正在删除。');
     if(executions.has(input.id))return executions.get(input.id);
     const promise=(async()=>{
       const p=await owned(input.id);const approved=hash({scope:p.scope,id:p.id,plan:p.plan,revision:p.record.revision});
@@ -387,7 +479,7 @@ export function createProductCoordinator({ dataDir, privateRoot = dataDir, proto
     const p=await owned(id);if(chats.has(id))return chats.get(id);
     await mkdir(p.workspace,{recursive:true,mode:0o700});
     const conversationKey=p.conversation_key || id;
-    const cs=createProductStore(join(dataDir,'conversations',`${conversationKey}.json`),{projects:[{id:conversationKey,path:p.workspace,name:p.name}],sessions:{},messages:{},chat:{draft:{project_id:conversationKey,text:''}}});
+    const cs=createProductStore(conversationPath(conversationKey),{projects:[{id:conversationKey,path:p.workspace,name:p.name}],sessions:{},messages:{},chat:{draft:{project_id:conversationKey,text:''}}});
     const chat=createChatCoordinator({runManager:{readDesktopStore:()=>cs.read(),updateDesktopStore:fn=>cs.update(fn),getSettings},getCodexExecutable,createAdapter,setupReadinessPreflight:assertCodexReady,
       getTurnContext:async({text,yoloMode})=>{
         const current=await owned(id),env=await commandEnvironment(false);
@@ -397,7 +489,7 @@ export function createProductCoordinator({ dataDir, privateRoot = dataDir, proto
           : sceneSkillBinding?.skills.some(s=>s.name==='arcforge-on-demand')
           ? '宿主在当前 Idea 场景显式调用 $arcforge-on-demand，目标是使用 arckit-product-assets 维护当前 Idea 的产品资料与接入方案。按当前场景范围解析并读取技能，遵守当前直接发现或按需配置；不可用时如实说明，不绕过范围。'
           : '按当前场景直接可发现的技能帮助用户推进 Idea；未启用按需入口时不查询 catalog，不从历史路径加载技能。';
-        return {prompt:`${skillInvocation}用 product_context 读取最新事实；interaction 是左侧界面的字段语义、当前选项、实际目录、材料处理及可用动作。用户问“正式工作目录/这个选项”时先对应 interaction.fields，不从 workspace 猜测正式目录。需要其他位置时引导使用左侧选择器；可通过 product_propose 建议已授权或已有项目绑定路径。区分已保存 plan 与待采纳 proposal，解释复制/原地保留与提交/推送的区别。材料正文与图片优先通过 product_materials 读取。先理解再提出可修改的建议；外部变更必须使用 product_execute 且具备界面确认。允许使用 Codex 原生命令在授权材料、已选正式目录、Git 元数据和相关工具安装信息范围内只读探索。不要读取凭据正文或无关项目，不得通过 shell 绕过业务确认做写入、安装、登录修改或创建远端资源。${yoloMode ? "当前用户显式开启 YOLO：Codex 原生命令不使用沙箱或命令审批；应用业务确认和上述访问范围仍然有效。" : "原生命令默认 readOnly 且无网络，确需超出时使用可见审批；readOnly 不等于目录级读取隔离。"}本次目标是完成 Idea 接入准备与经确认的接入执行。自主决定如何理解与排查，不必遵循固定检测顺序。product_context 包含应用命令环境和带时间的检测结果；快捷检查失败不是终点，不代表未登录或没有仓库。可使用原生 command 查 PATH、定位并以绝对路径验证程序、读取相关 Git 元数据，再按证据提出结论。区分原生命令与应用工具的执行来源；检查失败后使用诊断判断下一步，不重复要求登录。若会话支持 product_environment，可主动重新核对；旧线程保持原生探索能力。使用 product_context.candidates 中的真实候选；不得编造项目/组织身份。先给出名称、简要说明和接入方案，不要求填写全部理念。方案可以不完整，缺失信息先提出问题并将可完成部分通过 product_propose 返回。用户修改后以最新事实为准，已确认时调用 product_execute 并核对结果。产品当前名称：${JSON.stringify(current.name)}。用户输入：\n${text}`,options:{commandEnvironment:env,sandboxPolicy:{type:'readOnly',networkAccess:false},sceneSkillBinding,dynamicTools:TOOLS,dynamicToolProvider:params=>tool(id,params)}};
+        return {prompt:`${skillInvocation}用 product_context 读取最新事实；interaction 是左侧界面的字段语义、当前选项、实际目录、材料处理及可用动作。用户问“正式工作目录/这个选项”时先对应 interaction.fields，不从 workspace 猜测正式目录。需要其他位置时引导使用左侧选择器；可通过 product_propose 建议已授权或已有项目绑定路径。区分已保存 plan 与待采纳 proposal，解释复制/原地保留与提交/推送的区别。材料正文与图片优先通过 product_materials 读取。先理解再提出可修改的建议；外部变更必须使用 product_execute 且具备界面确认。允许使用 Codex 原生命令在授权材料、已选正式目录、Git 元数据和相关工具安装信息范围内只读探索。不要读取凭据正文或无关项目，不得通过 shell 绕过业务确认做写入、安装、登录修改或创建远端资源。${yoloMode ? "当前用户显式开启 YOLO：Codex 原生命令不使用沙箱或命令审批；应用业务确认和上述访问范围仍然有效。" : "原生命令默认 readOnly 且无网络，确需超出时使用可见审批；readOnly 不等于目录级读取隔离。"}本次目标是完成 Idea 接入准备与经确认的接入执行。自主决定如何理解与排查，不必遵循固定检测顺序。product_context 包含应用命令环境和带时间的检测结果；快捷检查失败不是终点，不代表未登录或没有仓库。可使用原生 command 查 PATH、定位并以绝对路径验证程序、读取相关 Git 元数据，再按证据提出结论。区分原生命令与应用工具的执行来源；检查失败后使用诊断判断下一步，不重复要求登录。若会话支持 product_environment，可主动重新核对；旧线程保持原生探索能力。使用 product_context.candidates 中的真实候选；不得编造项目/组织身份。拟定新建项目方案时，将当前接入字段中已选的组织作为默认归属。先给出名称、简要说明和接入方案，不要求填写全部理念。方案可以不完整，缺失信息先提出问题并将可完成部分通过 product_propose 返回。用户修改后以最新事实为准，已确认时调用 product_execute 并核对结果。产品当前名称：${JSON.stringify(current.name)}。用户输入：\n${text}`,options:{commandEnvironment:env,sandboxPolicy:{type:'readOnly',networkAccess:false},sceneSkillBinding,dynamicTools:TOOLS,dynamicToolProvider:params=>tool(id,params)}};
       }
     });
     chatStores.set(id,cs);
@@ -413,7 +505,7 @@ export function createProductCoordinator({ dataDir, privateRoot = dataDir, proto
     if(command==='product_execute')return execute({id,approved_digest:input.approved_digest});
     throw new Error('未知产品工具。');
   }
-  async function chatAction(input) {
+  async function runChatAction(input) {
     const chat=await chatFor(input.id);
     if(input.action==='prepare')return prepare(input);
     const methods={snapshot:'getSnapshot',draft:'createDraft',send:'send',stop:'interrupt',approval:'decideApproval'};
@@ -421,8 +513,22 @@ export function createProductCoordinator({ dataDir, privateRoot = dataDir, proto
     const {action,id,...payload}=input;const p=await owned(id);const result=await chat[method]({...payload,project_id:p.conversation_key || id});
     if(method==='getSnapshot'){const notes=(await chatStores.get(id).read()).product_notes || [];result.messages=[...notes,...result.messages];}return result;
   }
+  async function chatAction(input) {
+    const id = input.id;
+    if (deletions.has(id)) throw new Error('Idea 草稿正在删除。');
+    const pending = sceneRequests.get(id) || new Set();
+    sceneRequests.set(id, pending);
+    const request = runChatAction(input);
+    pending.add(request);
+    try {
+      return await request;
+    } finally {
+      pending.delete(request);
+      if (!pending.size) sceneRequests.delete(id);
+    }
+  }
   async function command(action,input={}) {
-    const actions={create,attach:attachRemote,save,plan,review,accept,approve,execute,sync,writeLocal,environment:i=>environment(i.id,true)};
+    const actions={create,attach:attachRemote,save,plan,review,accept,approve,execute,sync,writeLocal,deleteDraft,acknowledgeDraftDeletion,environment:i=>environment(i.id,true)};
     if(!actions[action])throw new Error('未知产品动作。');
     if(input.id && executions.has(input.id) && !['execute'].includes(action))throw new Error('接入正在执行，请等待当前步骤完成。');
     return actions[action](input);

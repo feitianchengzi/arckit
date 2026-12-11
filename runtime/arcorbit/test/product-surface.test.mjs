@@ -34,7 +34,7 @@ async function fixture(t,{failAgent=false,getScope=()=>null}={}) {
  const surface=createProductSurface({api,normalizeChatSnapshot:s=>({sessions:[],projects:[],messages:[],draft:{project_id:'',text:''},selected_session_id:'',...s}),formatTime:x=>x,performAction:async fn=>{try{return await fn();}catch(e){errors.push(e.message);}},getPlatform:()=>platform,getScope,navigate:async page=>surface.show(page)});
  const $=s=>document.querySelector(s);const click=s=>{assert.ok($(s),`missing ${s}`);assert.ok(!$(s).disabled,`disabled ${s}`);$(s).click();};const input=(s,v)=>{$(s).value=v;$(s).dispatchEvent(new window.Event('input',{bubbles:true}));};
  t.after(async()=>{await new Promise(r=>setTimeout(r,180));await c.close();await rm(root,{recursive:true,force:true});});
- await surface.show('idea');click('#ideaListHost [data-product-action=new]');await wait(()=>!$('#ideaStart').classList.contains('hidden'),'start');
+ await surface.startNew();await wait(()=>!$('#ideaStart').classList.contains('hidden'),'start');
  return {c,api,surface,root,material,platform,errors,turns,tools,contexts,$,click,input};
 }
 test('folder selection actively reads real materials and Git candidates; edited proposal is confirmed without prompting or manual repository entry',async t=>{
@@ -44,7 +44,7 @@ test('folder selection actively reads real materials and Git candidates; edited 
  assert.equal($('#ideaEditor [data-disclosure=advanced]').open,false);assert.match($('#ideaStatus').textContent,/仅本机/);
  input('#ideaEditor [data-field=description]','Human adjusted purpose');click('#ideaEditor [data-product-action=review-save]');await wait(()=>$('#ideaEditor [data-product-action=approve-agent]'),'reviewed');
  const p=(await c.snapshot()).ideas[0];assert.equal(p.record.description,'Human adjusted purpose');assert.equal(p.plan.project_id,'p1');
- await surface.show('idea');click('#ideaListHost [data-open]');await new Promise(r=>setTimeout(r,100));assert.equal(turns.length,1,'reopening must not restart analysis');
+ await surface.show('idea');await surface.openLocalIdea(p.id);assert.equal(turns.length,1,'reopening must not restart analysis');
  click('#ideaEditor [data-product-action=approve-agent]');assert.ok($('.idea-confirmation'));assert.doesNotMatch($('.idea-confirmation').textContent,/project_id|github_owner/);
  click('#ideaEditor [data-product-action=confirm-agent]');await wait(()=>$('#ideaStatus').textContent.includes('已录入'),'formal');assert.equal((await protocol.readRecord(material)).description,'Human adjusted purpose');
  assert.match($('#ideaTranscript').textContent,/通过界面保存/);assert.equal(turns.length,2);click('#ideaEditor [data-product-action=detail]');await wait(()=>$('#productDetailHost [data-tab=relations]'),'product detail');
@@ -75,7 +75,7 @@ test('late preparation from Idea A cannot replace Idea B conversation or later m
  let release,started=false;const gate=new Promise(r=>release=r),original=api.productChat;
  api.productChat=async i=>{const result=await original(i);if(i.action==='prepare'){started=true;await gate;}return result;};
  click('#ideaFolder');await wait(()=>started,'A preparing');const b=await c.command('create',{name:'Idea B'});
- await surface.show('idea');click(`#ideaListHost [data-open="${b.id}"]`);await wait(()=>$('#ideaTitle').textContent==='Idea B','B selected');release();await new Promise(r=>setTimeout(r,180));
+ await surface.show('idea');await surface.openLocalIdea(b.id);await wait(()=>$('#ideaTitle').textContent==='Idea B','B selected');release();await new Promise(r=>setTimeout(r,180));
  assert.equal($('#ideaTitle').textContent,'Idea B');assert.doesNotMatch($('#ideaTranscript').textContent,/识别这个应用及已有 Git 仓库/);
  input('#ideaEditor [data-field=description]','B description');input('#ideaChatInput','Only discuss B');click('#ideaChatSend');await wait(()=>f.contexts.some(p=>p.id===b.id),'B context');
  assert.equal(f.contexts.at(-1).id,b.id);assert.equal(f.contexts.at(-1).record.description,'B description');assert.deepEqual(f.errors,[]);
@@ -91,7 +91,7 @@ test('late save stays on its original Idea and typing during a save is retained'
  // Hold a second response, switch objects, then let the original result return.
  let release2,started2=false;const gate2=new Promise(r=>release2=r);
  api.productCommand=async(action,i)=>{const result=await original(action,i);if(action==='review'){started2=true;await gate2;}return result;};
- click('#ideaEditor [data-product-action=review-save]');await wait(()=>started2,'second save held');const b=await c.command('create',{name:'Other Idea'});await surface.show('idea');click(`#ideaListHost [data-open="${b.id}"]`);await wait(()=>$('#ideaTitle').textContent==='Other Idea','other selected');release2();await new Promise(r=>setTimeout(r,150));
+ click('#ideaEditor [data-product-action=review-save]');await wait(()=>started2,'second save held');const b=await c.command('create',{name:'Other Idea'});await surface.show('idea');await surface.openLocalIdea(b.id);await wait(()=>$('#ideaTitle').textContent==='Other Idea','other selected');release2();await new Promise(r=>setTimeout(r,150));
  assert.equal($('#ideaTitle').textContent,'Other Idea');assert.equal((await c.detail(a.id)).record.description,'Typed while saving');assert.deepEqual(f.errors,[]);
 });
 
@@ -129,25 +129,29 @@ test('signed-out product surfaces skip snapshots and resume loading after login'
 });
 
 
-test('Product list and detail follow shared scope while preserving product-specific editor drafts',async t=>{
+test('Idea opens the selected product directly and product details preserve product-specific drafts',async t=>{
  let scope={key:'all',projectId:'all',projectIds:['p1','p2']};
  const f=await fixture(t,{getScope:()=>scope});
  f.platform.projects.push({id:'p2',name:'Second product',git_url:''});
  const a=await f.c.command('attach',{project_id:'p1'}),b=await f.c.command('attach',{project_id:'p2'});
- await f.surface.show('product');
- assert.match(f.$('#productListHost').textContent,/Second product/);
- scope={key:'p1',projectId:'p1',projectIds:['p1']};await f.surface.scopeChanged();
- assert.doesNotMatch(f.$('#productListHost').textContent,/Second product/);
- await f.surface.show('product-detail');
- // A direct detail route also resolves the current top-level product.
+ f.click('#ideaBlank');await wait(()=>f.surface.localIdeas().ideas.length===1,'local draft');
+ scope={key:'p1',projectId:'p1',projectIds:['p1']};await f.surface.show('idea');
+ assert.match(f.$('#ideaTitle').textContent,/Design review/);
+ assert.equal(f.$('#ideaListHost'),null);
+ assert.equal(f.$('#ideaStart').classList.contains('hidden'),true);
+ scope={key:'p2',projectId:'p2',projectIds:['p2']};await f.surface.scopeChanged();
+ assert.match(f.$('#ideaTitle').textContent,/Second product/);
+ assert.equal(f.surface.localIdeas().ideas.length,1);
+ scope={key:'p1',projectId:'p1',projectIds:['p1']};
  await f.surface.scopeChanged();
+ f.click('#ideaProductDetails');await wait(()=>f.$('#productDetailHost [data-tab=relations]'),'product details from Idea');
  assert.match(f.$('#productDetailHost').textContent,/Design review/);
  f.click('#productDetailHost [data-product-action=edit]');await wait(()=>f.$('#productDetailHost [data-field=description]'),'editor');f.input('#productDetailHost [data-field=description]','A unsaved draft');
  scope={key:'p2',projectId:'p2',projectIds:['p2']};await f.surface.scopeChanged();
  assert.match(f.$('#productDetailHost').textContent,/Second product/);
  scope={key:'p1',projectId:'p1',projectIds:['p1']};await f.surface.scopeChanged();assert.equal(f.$('#productDetailHost [data-field=description]').value,'A unsaved draft');
  scope={key:'all',projectId:'all',projectIds:['p1','p2']};await f.surface.scopeChanged();
- assert.match(f.$('#productListHost').textContent,/Design review/);assert.match(f.$('#productListHost').textContent,/Second product/);
+ assert.match(f.$('#productDetailHost').textContent,/请从左侧选择产品/);
  assert.equal((await f.c.detail(a.id)).remote_project_id,'p1');assert.equal((await f.c.detail(b.id)).remote_project_id,'p2');
 });
 

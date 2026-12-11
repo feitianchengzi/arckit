@@ -1129,11 +1129,10 @@ test("desktop groups lifecycle entries in Product while Chat remains an isolated
     assert.match(html, new RegExp(`data-page-view="${page}"`));
   }
   assert.match(html, /class="commandbar"/);
-  const chatPage = html.slice(html.indexOf('id="chatView"'), html.indexOf('id="productView"'));
+  const chatPage = html.slice(html.indexOf('id="chatView"'), html.indexOf('id="productDetailView"'));
   assert.ok(chatPage.indexOf('class="chat-main"') < chatPage.indexOf('id="chatSessionsPanel"'));
   assert.ok(chatPage.indexOf('id="chatSessionList"') < chatPage.indexOf('id="newChatButton"'));
   assert.doesNotMatch(chatPage, /data-page-view="command"|id="currentRunPanel"/);
-  assert.match(html, /data-page-view="idea-add"/);
   assert.match(source, /createReleaseSurface/);
   assert.match(html, /id="releaseView"[^>]+data-page-view="release"/);
   assert.match(html, /PRODUCT LIFECYCLE · OPERATIONS/);
@@ -1698,7 +1697,8 @@ test("ADVANCE owns one top product-set scope while Work and Automation own their
   assert.match(commandbar, /管理当前产品集/);
   assert.match(workView, /id="workStateFilters"/);
   assert.match(workView, /class="platform-work-layout"/);
-  assert.match(workView, /id="workInspectorSeparator"[^>]+role="separator"[^>]+aria-orientation="vertical"[^>]+aria-valuemin="360"[^>]+aria-valuemax="640"/);
+  assert.match(html, /id="productStagesResize"[^>]+role="separator"[^>]+aria-controls="productWorkspaceStages"[^>]+aria-orientation="vertical"/);
+  assert.match(html, /id="productDetailResize"[^>]+role="separator"[^>]+aria-controls="productWorkspaceDetail"[^>]+aria-orientation="vertical"/);
   assert.match(workView, /id="platformWorkInspector"/);
   assert.match(commandView, /id="acceptanceFeedbackOnlyButton"/);
   assert.match(commandView, /仅看验收问题/);
@@ -1731,16 +1731,6 @@ test("ADVANCE owns one top product-set scope while Work and Automation own their
   }
   assert.match(styles, /\.acceptance-feedback-item > span:first-child \{ min-width: 0; white-space: normal; \}/);
   assert.match(styles, /\.acceptance-feedback-item strong, \.acceptance-feedback-item small \{ display: block; overflow-wrap: anywhere; white-space: normal; \}/);
-  assert.match(source, /function initializeWorkInspectorResize\(\)/);
-  assert.match(source, /workInspectorKeyboardWidth\(state\.workInspectorWidthPx, event\.key, event\.shiftKey\)/);
-  assert.match(source, /workInspectorPointerWidth\(session\.startWidth, session\.startX, event\.clientX\)/);
-  assert.match(source, /createWorkInspectorWidthPersistence\(\{/);
-  assert.match(source, /persistWidth: \(width\) => api\.setWorkInspectorWidth\(width\)/);
-  assert.match(source, /workInspectorWidthPersistence\.persist\(width\)/);
-  const resizeSource = source.slice(source.indexOf("function initializeWorkInspectorResize"), source.indexOf("\nfunction syncWorkInspectorWidth"));
-  assert.match(resizeSource, /pointerup[\s\S]+persistWorkInspectorWidth/);
-  assert.match(resizeSource, /dblclick[\s\S]+WORK_INSPECTOR_DEFAULT_WIDTH/);
-  assert.doesNotMatch(resizeSource, /renderPlatformWorkInspector|replaceChildren/);
   assert.match(source, /automationTask\?\.state === "completed"/);
   assert.match(source, /该待办已验收，不再接受新的验收问题/);
   assert.doesNotMatch(html.slice(html.indexOf('id="feedbackView"'), html.indexOf('id="commandView"')), /验收问题队列|验收反馈|acceptanceFeedbackPlatformTable/);
@@ -1763,9 +1753,7 @@ test("ADVANCE owns one top product-set scope while Work and Automation own their
   assert.match(styles, /#workView\.is-active, #feedbackView\.is-active \{ overflow: hidden; \}/);
   assert.match(styles, /\.primary-workspace-page[^}]+grid-template-rows: 44px minmax\(0, 1fr\)[^}]+height: 100%[^}]+min-height: 0/);
   assert.match(styles, /\.platform-work-layout[^}]+align-items: stretch[^}]+min-height: 0[^}]+overflow: hidden/);
-  assert.match(styles, /\.platform-work-layout \{[^}]*grid-template-columns: minmax\(420px, 1fr\) 12px minmax\(0, var\(--work-inspector-width\)\)/);
   assert.match(styles, /\.work-inspector-facts \{[^}]*repeat\(2, minmax\(0, 1fr\)\)/);
-  assert.match(styles, /\.platform-work-layout\.is-inspector-narrow \.work-inspector-facts \{[^}]*grid-template-columns: 1fr/);
   assert.match(styles, /\.workspace-pane-scroll[^}]+overflow-y: auto[^}]+overscroll-behavior: contain[^}]+scrollbar-gutter: stable/);
 });
 

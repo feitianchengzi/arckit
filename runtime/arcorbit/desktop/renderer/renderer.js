@@ -65,13 +65,6 @@ import { taskDisplayTitle } from "../../src/task-display-title.mjs";
 import { initializeWindowControls } from "./window-controls.mjs";
 import { activityOwnerMatchesRun, applyRunActivityPatch, createSingleFlightActivitySync } from "./run-activity-sync.mjs";
 import {
-  createWorkInspectorWidthPersistence,
-  normalizeWorkInspectorWidth,
-  workInspectorKeyboardWidth,
-  workInspectorPointerWidth,
-  WORK_INSPECTOR_DEFAULT_WIDTH
-} from "../../src/desktop/work-inspector-preference.mjs";
-import {
   canManageProject,
   deriveAutomationGuidance,
   deriveWorkEligibilityGuidance,
@@ -184,7 +177,6 @@ const state = {
   workQueryOffset: 0,
   platformTaskAttachments: {},
   pendingTaskCommentResources: {},
-  workInspectorWidthPx: WORK_INSPECTOR_DEFAULT_WIDTH,
   platformTaskAttachmentPreviews: {},
   taskAttachmentCacheEpoch: 0,
   taskAttachmentIdentityEpoch: 0,
@@ -276,21 +268,6 @@ let chatTaskPanelMode = "detail";
 let chatTaskDetailOwner = "";
 let chatTaskDetailStatus = "idle";
 let chatTaskDetailError = "";
-let workInspectorResizeSession = null;
-let workInspectorResizeObserver = null;
-const workInspectorWidthPersistence = createWorkInspectorWidthPersistence({
-  initialWidth: state.workInspectorWidthPx,
-  persistWidth: (width) => api.setWorkInspectorWidth(width),
-  onVisibleWidth: (width) => {
-    state.workInspectorWidthPx = width;
-    applyWorkInspectorWidth();
-  },
-  onConfirmedWidth: (width) => {
-    if (state.platform.ui_preferences) {
-      state.platform.ui_preferences.work_inspector_width_px = width;
-    }
-  }
-});
 const activityRefreshQueue = createSingleFlightActivitySync({
   consume: (event) => refreshVisibleAutomationActivity(event),
   isEligible: (event) => activityEventOwnerIsVisible(event),
@@ -355,11 +332,12 @@ async function performGlobalScopeChange(projectId, worksetId = '', {skipProduct 
   state.workQuery = {key:'', projection:null, loading:false, error:''};
   if (!worksetId) {
     renderCommandBar(); renderWorkset(); renderChat();
+    if (!skipProduct && state.page === 'idea') void productSurface.scopeChanged().catch(error => showToast(error.message));
   }
   await refreshSnapshot({quiet:true,afterMutation:true});
   if (epoch !== globalScopeEpoch) return;
   await chatScopeController.reconcile();
-  if (!skipProduct && ['product-directory','product-detail','idea','idea-add'].includes(state.page)) await productSurface.scopeChanged();
+  if (!skipProduct && ['product-detail','idea','idea-add'].includes(state.page)) await productSurface.scopeChanged();
   const remembered=rememberedScopeViews();
   const work=previousObjects.work&&includesProject(globalScope(),previousObjects.work.project_id)?String(previousObjects.work.id):remembered.work||'';
   setPlatformTaskSelectionIntent(work);
@@ -388,10 +366,11 @@ const productSurface = createProductSurface({
   getPlatform: () => state.platform,
   getScope: globalScope,
   isAuthenticated: () => state.authentication.authenticated,
+  onCatalogChange: renderProductWorkspace,
   navigate: async (page, projectId, feedbackId) => {
     if (projectId && state.selectedProjectId !== String(projectId)) await changeGlobalScope(String(projectId), '', {skipProduct:true});
     if (feedbackId) state.selectedFeedbackId = String(feedbackId);
-    showPage(page === 'product' ? 'product-directory' : page);
+    await showPage(page);
     if (["feedback", "organization", "command"].includes(page)) await refreshSnapshot();
     if (page === 'feedback' && feedbackId && state.selectedFeedbackId === String(feedbackId)) openProductFeedbackDetail(feedbackId);
   }
@@ -404,10 +383,15 @@ const productWorkspace = createProductWorkspace({
   selectProject: id => runAction(async () => {
     if (scheduledReferencedProject?.id === id) return;
     scheduledReferencedProject = null;
+    const inIdea = productStage(state.page) === 'idea';
     if (state.selectedProjectId !== id) await changeGlobalScope(id);
+    if (inIdea && state.page === 'idea-add') await showPage('idea');
     else render();
   }),
-  openDirectory: () => showPage('product-directory')
+  getLocalIdeas: productSurface.localIdeas,
+  openLocalIdea: productSurface.openLocalIdea,
+  deleteLocalIdea: productSurface.deleteLocalIdea,
+  newIdea: productSurface.startNew
 });
 const releaseSurface = createReleaseSurface({
   api, normalizeChatSnapshot, formatTime, performAction: runAction,
@@ -824,7 +808,6 @@ function wireEvents() {
   legacyButton.addEventListener('click',()=>{const opening=!document.body.classList.contains('page-navigation-open');document.body.classList.toggle('page-navigation-open',opening);legacyButton.setAttribute('aria-expanded',String(opening));if(opening)legacyMenu.querySelector('.is-active,button')?.focus();});
   document.addEventListener('click',event=>{if(!event.target.closest('.sidebar,#legacyPagesButton'))closePageNavigation();});
   document.addEventListener('keydown',event=>{if(event.key==='Escape'&&document.body.classList.contains('page-navigation-open')){event.preventDefault();closePageNavigation(true);}});
-  initializeWorkInspectorResize();
   els.setupRetryButton.addEventListener("click", () => runAction(async () => {
     state.setupActionError = "";
     state.setupBusy = true;
@@ -1298,84 +1281,6 @@ function wireEvents() {
   });
 }
 
-function initializeWorkInspectorResize() {
-  const separator = els.workInspectorSeparator;
-  const layout = els.platformWorkLayout;
-  if (!separator || !layout) return;
-  const finishPointerResize = (event, persist) => {
-    const session = workInspectorResizeSession;
-    if (!session || event.pointerId !== session.pointerId) return;
-    workInspectorResizeSession = null;
-    separator.classList.remove("is-resizing");
-    document.body.classList.remove("is-resizing-work-inspector");
-    if (separator.hasPointerCapture?.(event.pointerId)) separator.releasePointerCapture(event.pointerId);
-    if (persist) runAction(() => persistWorkInspectorWidth(session.previewWidth));
-    else applyWorkInspectorWidth();
-  };
-  separator.addEventListener("pointerdown", (event) => {
-    if (event.button !== 0) return;
-    event.preventDefault();
-    workInspectorResizeSession = {
-      pointerId: event.pointerId,
-      startX: event.clientX,
-      startWidth: state.workInspectorWidthPx,
-      previewWidth: state.workInspectorWidthPx
-    };
-    separator.setPointerCapture?.(event.pointerId);
-    separator.classList.add("is-resizing");
-    document.body.classList.add("is-resizing-work-inspector");
-  });
-  separator.addEventListener("pointermove", (event) => {
-    const session = workInspectorResizeSession;
-    if (!session || event.pointerId !== session.pointerId) return;
-    session.previewWidth = workInspectorPointerWidth(session.startWidth, session.startX, event.clientX);
-    applyWorkInspectorWidth(session.previewWidth);
-  });
-  separator.addEventListener("pointerup", (event) => finishPointerResize(event, true));
-  separator.addEventListener("pointercancel", (event) => finishPointerResize(event, false));
-  separator.addEventListener("keydown", (event) => {
-    const width = workInspectorKeyboardWidth(state.workInspectorWidthPx, event.key, event.shiftKey);
-    if (width === null) return;
-    event.preventDefault();
-    runAction(() => persistWorkInspectorWidth(width));
-  });
-  separator.addEventListener("dblclick", (event) => {
-    event.preventDefault();
-    runAction(() => persistWorkInspectorWidth(WORK_INSPECTOR_DEFAULT_WIDTH));
-  });
-  if (typeof ResizeObserver === "function") {
-    workInspectorResizeObserver = new ResizeObserver(() => applyWorkInspectorWidth());
-    workInspectorResizeObserver.observe(layout);
-  } else {
-    window.addEventListener("resize", () => applyWorkInspectorWidth());
-  }
-  applyWorkInspectorWidth();
-}
-
-function syncWorkInspectorWidth(platform) {
-  workInspectorWidthPersistence.synchronize(platform?.ui_preferences?.work_inspector_width_px);
-}
-
-function applyWorkInspectorWidth(requestedWidth = state.workInspectorWidthPx) {
-  const layout = els.platformWorkLayout;
-  const separator = els.workInspectorSeparator;
-  if (!layout || !separator) return;
-  const savedWidth = normalizeWorkInspectorWidth(requestedWidth);
-  const root = document.getElementById('productWorkspace');
-  const effectiveWidth = Math.min(savedWidth, root.clientWidth || savedWidth);
-  layout.style.setProperty("--work-inspector-width", `${effectiveWidth}px`);
-  root.style.setProperty("--product-work-detail-width", `${effectiveWidth}px`);
-  layout.classList.toggle("is-inspector-narrow", effectiveWidth < 400);
-  separator.setAttribute("aria-valuenow", String(savedWidth));
-  separator.setAttribute("aria-valuetext", effectiveWidth === savedWidth
-    ? `${savedWidth} 像素`
-    : `保存 ${savedWidth} 像素，当前窗口有效 ${effectiveWidth} 像素`);
-}
-
-function persistWorkInspectorWidth(width) {
-  return workInspectorWidthPersistence.persist(width);
-}
-
 // isBlockingSetupStatus 仅安装/迁移/冲突/阻塞类状态允许在非 Setup 入口抢占全屏。
 function isBlockingSetupStatus(readiness) {
   if (!readiness) return false;
@@ -1760,7 +1665,6 @@ async function refreshSnapshot({ quiet = false, surface = "all", afterMutation =
     // 快照刷新替换 platform 对象不再丢失/闪烁（旧版把 retrieval 挂在对象上做拷贝保留）。
     state.platform = platform;
     if (!workSurface) state.feedbackSnapshotEpoch += 1;
-    syncWorkInspectorWidth(platform);
     const scopeIds = new Set((state.platform.organization_scopes || []).map((item) => String(item.id)));
     if ((!state.organizationScopeChosen && scopeIds.size > 0) || !state.organizationScopeId || (state.organizationScopeId !== "personal" && !scopeIds.has(state.organizationScopeId))) {
       state.organizationScopeId = String(state.platform.organization_scopes?.[0]?.id || "personal");
@@ -2478,16 +2382,23 @@ function renderPageVisibility() {
   scheduledTasksPage.show(state.page === 'scheduled', schedulingScope);
   if(state.page==='operations')renderOperationsScope();
   releaseSurface.show({active:state.page === "release", projectId:state.selectedProjectId, workset:state.platform.active_workset});
-  document.querySelectorAll("[data-page-view]").forEach((view) => view.classList.toggle("is-active", view.dataset.pageView === state.page));
+  const viewPage = state.page === 'idea-add' ? 'idea' : state.page;
+  document.querySelectorAll("[data-page-view]").forEach((view) => view.classList.toggle("is-active", view.dataset.pageView === viewPage));
+  if (!['idea', 'idea-add', 'product-detail'].includes(state.page)) productSurface.hide();
   if(state.page==='chat')chatConversationSurface.setSuspended(Boolean(globalThis.arcorbitChatFiles?.fileActive()));
   const workspaceActive = isProductWorkspacePage(state.page);
-  productWorkspace.render(state.page, scheduledReferencedProject?.id || state.selectedProjectId, scheduledReferencedProject, globalScope().key);
+  renderProductWorkspace();
+  if (workspaceActive) void productSurface.loadSidebar().catch(() => {});
   document.querySelectorAll("#legacyPagesMenu [data-page]").forEach((button) => {
     button.classList.toggle("is-active", button.dataset.page === (workspaceActive ? "product" : state.page));
   });
   document.querySelectorAll("#productWorkspaceStages [data-page]").forEach((button) => {
     button.classList.toggle("is-active", button.dataset.page === productStage(state.page));
   });
+}
+
+function renderProductWorkspace() {
+  productWorkspace.render(state.page, scheduledReferencedProject?.id || state.selectedProjectId, scheduledReferencedProject, globalScope().key);
 }
 
 function renderNavigation() {
@@ -2540,7 +2451,7 @@ function renderCommandBar() {
     ? organizationScope?.name || "个人项目"
     : project?.name || state.platform.active_workset?.name || "项目集全部";
   els.pageTitle.textContent = {
-    chat: "Chat", scheduled: "定时任务", "product-directory": "产品目录", "product-detail": "产品详情", "idea-add": "添加 Idea", idea: "Idea", organization: "Organization", engineering: "Engineering",
+    chat: "Chat", scheduled: "定时任务", "product-detail": "产品详情", "idea-add": "添加 Idea", idea: "Idea", organization: "Organization", engineering: "Engineering",
     work: "Work", feedback: "Feedback", command: "Automation", release: "Release", operations: "Operations",
     tasks: STATE_LABELS[state.selectedState]
   }[state.page] || "ArcOrbit";
@@ -5622,7 +5533,7 @@ function renderCurrentRun(blockedPendingTasks = []) {
   const run = state.snapshot.active_run;
   const activeInScope = activeExecutionMatchesSelectedProject(active);
   const executionSelector = executions.length > 1 || (executions.length > 0 && !activeInScope)
-    ? `<div class="execution-lane-list" aria-label="活动项目执行">${executions.map(execution => `<button class="execution-lane ${execution.execution_id === state.snapshot.selected_execution_id ? "is-active" : ""}" data-automation-execution="${escapeHtml(execution.execution_id)}" type="button"><span><strong>${escapeHtml(projectName(execution.project_id))}</strong><small>${escapeHtml(taskDisplayTitle(execution.task_title, execution.task_id))}</small></span><em>${escapeHtml(automationPhaseLabel(execution.phase))}</em></button>`).join("")}</div>`
+    ? `<div class="execution-lane-list automation-scroll" role="region" aria-label="活动项目执行" tabindex="0">${executions.map(execution => `<button class="execution-lane ${execution.execution_id === state.snapshot.selected_execution_id ? "is-active" : ""}" data-automation-execution="${escapeHtml(execution.execution_id)}" type="button"><span><strong>${escapeHtml(projectName(execution.project_id))}</strong><small>${escapeHtml(taskDisplayTitle(execution.task_title, execution.task_id))}</small></span><em>${escapeHtml(automationPhaseLabel(execution.phase))}</em></button>`).join("")}</div>`
     : "";
   if (!activeInScope) {
     const stopped = [...(state.snapshot.stopped_executions || [])].reverse().find(scopedTaskFilter);
@@ -6269,10 +6180,17 @@ function showPage(page, autoTarget=null) {
   state.page = page;
   void chatSessionDecisions.sync();
   automationDecisionReviews.update();
-  if (["product-directory", "product-detail", "idea", "idea-add"].includes(page)) {
+  if (["product-detail", "idea", "idea-add"].includes(page)) {
     renderPageVisibility(); renderNavigation(); renderCommandBar();
-    productSurface.show(page === "product-directory" ? "product" : page).catch(error => showToast(error.message));
-    return;
+    return (async () => {
+      const scope = globalScope();
+      if (page === 'idea' && scope.projectId === 'all' && scope.projectIds.length) {
+        const pending = productSurface.show(page);
+        await changeGlobalScope(scope.projectIds[0], '', { skipProduct: true });
+        await pending;
+      }
+      if (state.page === page) await productSurface.show(page);
+    })().catch(error => showToast(error.message));
   }
   if (page === "chat") {
     renderPageVisibility();
@@ -7114,7 +7032,6 @@ function emptyPlatformSnapshot() {
     user: null,
     worksets: [],
     active_workset: null,
-    ui_preferences: { work_inspector_width_px: WORK_INSPECTOR_DEFAULT_WIDTH },
     projects: [],
     organizations: [],
     organization_scopes: [],
