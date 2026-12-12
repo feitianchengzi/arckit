@@ -20,7 +20,9 @@ export function isProductWorkspacePage(page) {
   return Boolean(productStage(page)) || page === 'product-detail';
 }
 
-function groupProjects(projects, organizations) {
+const nameOrder = new Intl.Collator('zh-Hans-CN-u-co-pinyin', { sensitivity: 'base' });
+
+export function groupProjects(projects, organizations) {
   const groups = new Map();
   for (const project of projects) {
     const organizationId = String(project.organization_id || project.raw?.organization_id || '');
@@ -31,7 +33,10 @@ function groupProjects(projects, organizations) {
     }
     groups.get(id).projects.push(project);
   }
-  return [...groups];
+  for (const group of groups.values()) {
+    group.projects.sort((a, b) => nameOrder.compare(a.name, b.name) || String(a.id).localeCompare(String(b.id)));
+  }
+  return [...groups].sort(([aId, a], [bId, b]) => nameOrder.compare(a.name, b.name) || aId.localeCompare(bId));
 }
 
 export function createProductWorkspace({ root, getProjects, getOrganizations, selectProject, getLocalIdeas, openLocalIdea, deleteLocalIdea, newIdea }) {

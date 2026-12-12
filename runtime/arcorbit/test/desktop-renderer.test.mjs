@@ -1017,7 +1017,8 @@ test("desktop primary surface is a simultaneous multi-product platform while pre
   assert.match(createTaskHandler, /platformField\("priority", "优先级", \{ type: "select"/);
   assert.doesNotMatch(createTaskHandler, /服务优先级|type: "number"/);
   assert.match(editTaskHandler, /taskProjectFields\(task\.project_id/);
-  assert.match(editTaskHandler, /platformField\("project_id", "产品", \{ type: "select", required: true, value: task\.project_id, options: projects \}\)/);
+  assert.match(createTaskHandler, /taskProductField\(defaultProjectId\)/);
+  assert.match(editTaskHandler, /taskProductField\(task\.project_id\)/);
   assert.match(editTaskHandler, /bindTaskFormProjectScope\(task\.project_id/);
   assert.match(editTaskHandler, /"task\.replace_project"/);
   assert.match(editTaskHandler, /source_task_id: task\.id/);

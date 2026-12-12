@@ -40,10 +40,23 @@ app.whenReady().then(async () => {
       document.querySelector('#productScopeSelect').value = '11';
       document.querySelector('#productScopeSelect').dispatchEvent(new Event('change', { bubbles: true }));
       await wait();
+      function checkProducts() {
+        const productSelect = document.querySelector('[name="project_id"]');
+        const team = productSelect.querySelector('optgroup');
+        if (team?.label !== '飞天橙子' || Array.from(team.children, option => option.value).join() !== '11,12' || productSelect.value !== '11') {
+          throw new Error('Unexpected product groups: ' + productSelect.outerHTML);
+        }
+      }
+      click('#createTaskButton');
+      await wait();
+      checkProducts();
+      click('#cancelPlatformActionButton');
+      await wait();
       click('[data-platform-task-select="W-11"]');
       click('[data-work-inspector-edit="W-11"]');
       await wait();
 
+      checkProducts();
       document.querySelector('[name="project_id"]').value = '12';
       document.querySelector('[name="project_id"]').dispatchEvent(new Event('change', { bubbles: true }));
       document.querySelector('[name="content"]').value = 'Preserve this cross-product draft';

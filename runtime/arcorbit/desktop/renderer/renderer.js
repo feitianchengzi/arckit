@@ -22,7 +22,7 @@ import { applyWorkSyncHealth } from './work-sync-health.mjs';
 import { openMemberAddSheet } from "./project-member-add.mjs";
 import { createEngineeringSurface } from './engineering-surface.mjs';
 import { createScheduledTasksPage } from './scheduled-tasks.mjs';
-import { createProductWorkspace, isProductWorkspacePage, productStage } from './product-workspace.mjs';
+import { createProductWorkspace, groupProjects, isProductWorkspacePage, productStage } from './product-workspace.mjs';
 import { createReleaseSurface } from "./release-surface.mjs";
 import { createProductSurface } from "./product-surface.mjs";
 import { createConversationComposer } from "./conversation-composer.mjs";
@@ -386,7 +386,7 @@ let scheduledReferencedProject = null;
 const productWorkspace = createProductWorkspace({
   root: document.getElementById('productWorkspace'),
   getProjects: advanceProjectsInActiveWorkset,
-  getOrganizations: () => [...(state.platform.organization_scopes || []), ...(state.platform.organizations || [])],
+  getOrganizations: productOrganizations,
   selectProject: id => runAction(async () => {
     if (scheduledReferencedProject?.id === id) return;
     scheduledReferencedProject = null;
@@ -4615,7 +4615,7 @@ async function createTask(trigger = document.activeElement, chatDefaults = null)
     returnFocus: trigger,
     fields: [
       `<section class="task-create-settings"><label class="task-create-reuse"><input data-task-create-reuse type="checkbox" role="switch" aria-describedby="taskCreateReuseHelp" ${creationSettings.enabled ? "checked" : ""} ${settingsKey ? "" : "disabled"}><span><strong>沿用上次创建设置</strong><small id="taskCreateReuseHelp">下次新建时保留其他选项，待办内容留空</small></span></label><p data-task-create-settings-status role="status" ${restored.notice ? "" : "hidden"}>${escapeHtml(restored.notice)}</p></section>`,
-      platformField("project_id", "产品", { type: "select", required: true, value: defaultProjectId, options: projects }),
+      taskProductField(defaultProjectId),
       platformField("content", "待办内容", { type: "textarea", required: true, value: "" }),
       platformField("state", "状态", { type: "select", value: defaults.state, options: taskStateOptions() }),
       taskProjectFields(defaultProjectId, { includeExecutorAutomationHelp: true, taskState: defaults.state }),
@@ -4672,13 +4672,12 @@ async function createTask(trigger = document.activeElement, chatDefaults = null)
 async function editTask(taskId, { focusField = "" } = {}) {
   if((state.snapshot.active_executions||[]).some(e=>String(e.task_id)===String(taskId)))throw new Error("Auto 尚未释放执行，请先暂停再编辑待办。");
   const task = findPlatformTask(taskId);
-  const projects = workspaceOptions();
   const action = openPlatformAction({
     title: `编辑待办 ${task.id}`,
     lead: "切换产品会先创建新待办，确认成功后再删除旧待办。新待办获得新 ID；评论、附件和 Automation 执行关系不会迁移。",
     confirmLabel: "保存",
     fields: [
-      platformField("project_id", "产品", { type: "select", required: true, value: task.project_id, options: projects }),
+      taskProductField(task.project_id),
       platformField("content", "待办内容", { type: "textarea", required: true, value: task.content ?? "" }),
       platformField("state", "状态", { type: "select", value: task.state, options: taskStateOptions(), help: "Automation 归属不限制 Work 修改状态；保存后由 Work Sync 等待服务器确认。" }),
       taskProjectFields(task.project_id, { executorId: task.executor_id, fatherId: task.father_id, excludedTaskId: task.id, tags: task.tags }),
@@ -5165,12 +5164,29 @@ function serializePlatformAction() {
   return values;
 }
 
+function productOrganizations() {
+  return [...(state.platform.organization_scopes || []), ...(state.platform.organizations || [])];
+}
+
+function taskProductField(value) {
+  const options = groupProjects(state.platform.product_workspaces || [], productOrganizations())
+    .map(([, group]) => ({ label: group.name, options: group.projects.map(workspaceOption) }));
+  return platformField("project_id", "产品", { type: "select", required: true, value, options });
+}
+
+function selectOptions(options, value) {
+  return options.map((option) => option.options
+    ? `<optgroup label="${escapeHtml(option.label)}">${selectOptions(option.options, value)}</optgroup>`
+    : `<option value="${escapeHtml(option.value)}" ${String(option.value) === String(value ?? "") ? "selected" : ""}>${escapeHtml(option.label)}</option>`
+  ).join("");
+}
+
 function platformField(name, label, { type = "text", value = "", required = false, readonly = false, placeholder = "", options = [], min, help = "" } = {}) {
   const attrs = `${required ? " required" : ""}${readonly ? " readonly" : ""}${placeholder ? ` placeholder="${escapeHtml(placeholder)}"` : ""}${min !== undefined ? ` min="${escapeHtml(min)}"` : ""}`;
   const control = type === "textarea"
     ? `<textarea name="${escapeHtml(name)}" rows="4"${attrs}>${escapeHtml(value)}</textarea>`
     : type === "select"
-      ? `<select name="${escapeHtml(name)}"${attrs}>${options.map((option) => `<option value="${escapeHtml(option.value)}" ${String(option.value) === String(value ?? "") ? "selected" : ""}>${escapeHtml(option.label)}</option>`).join("")}</select>`
+      ? `<select name="${escapeHtml(name)}"${attrs}>${selectOptions(options, value)}</select>`
       : `<input name="${escapeHtml(name)}" type="${escapeHtml(type)}" value="${escapeHtml(value)}"${attrs}>`;
   return `<label class="platform-action-field"><span>${escapeHtml(label)}</span>${control}${help ? `<small>${escapeHtml(help)}</small>` : ""}</label>`;
 }
@@ -5410,7 +5426,8 @@ function inviteFields() {
 function roleOptions() { return [{ value: "member", label: "Member" }, { value: "admin", label: "Admin" }]; }
 function taskStateOptions() { return TASK_STATES.map((value) => ({ value, label: STATE_LABELS[value] || value })); }
 function taskPriorityOptions() { return [{ value: "", label: "无优先级" }, { value: "0", label: "最高 · 紧急且重要" }, { value: "1", label: "高 · 优先处理" }, { value: "2", label: "中 · 正常处理" }, { value: "3", label: "低 · 可以延后" }]; }
-function workspaceOptions() { return (state.platform.product_workspaces || []).map((item) => ({ value: item.id, label: item.name })); }
+function workspaceOption(item) { return { value: item.id, label: item.name }; }
+function workspaceOptions() { return (state.platform.product_workspaces || []).map(workspaceOption); }
 function projectCurrentUserExecutorId(projectId) {
   const value = String((state.platform.product_workspaces || []).find((item) => String(item.id) === String(projectId))?.current_user_id || "").trim();
   const numeric = Number(value);
