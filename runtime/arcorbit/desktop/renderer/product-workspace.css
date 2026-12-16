@@ -237,3 +237,75 @@
 @container (max-width: 600px) {
   .product-workspace-active .metric-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+.product-workspace-projects button:has(.product-status-counts) {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.product-workspace-projects button:has(.product-status-counts) > :first-child {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.product-status-counts { display: flex; gap: 4px; font-size: var(--type-caption); font-variant-numeric: tabular-nums; }
+.product-status-counts [data-state="waiting"] {
+  padding-inline: 4px;
+  border-radius: var(--radius-sm);
+  font-weight: 700;
+  background: var(--colors-warning-soft);
+  color: var(--colors-warning-strong);
+}
+
+.workspace-products { display: grid; grid-template-rows: auto minmax(0,1fr); min-height: 0; }
+.product-catalog-body:has(.workspace-split) {
+  min-height: 0;
+  min-width: 0;
+  grid-template-rows: var(--catalog-height) 10px auto minmax(0,1fr);
+}
+.workspace-split {
+  cursor: row-resize;
+  touch-action: none;
+  background: linear-gradient(var(--semantic-divider),var(--semantic-divider)) center / 100% 1px no-repeat;
+}
+.workspace-split:is(:focus-visible,:hover,:active) { background-color: var(--semantic-nav-selected); }
+#chatView #chatSessionsPanel:has(.product-catalog-body) { grid-template-rows: minmax(0,1fr); padding: 0; }
+.product-catalog-body > :is(.chat-sessions-tools,.chat-session-list) { padding: 6px 12px; min-width: 0; }
+#chatSessionsPanel #productCatalogClose, #productWorkspaceCatalog #chatSessionsClose { display: none; }
+
+#legacyPagesMenu [data-page="chat"][hidden] { display: none; }
+.product-catalog-body #chatSessionSearch {
+  border: 1px solid var(--semantic-control-border);
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--semantic-surface);
+  color: var(--semantic-text);
+}
+
+.product-workspace-active:has(> #productConversation:not([hidden])) {
+  grid-template-rows: minmax(0,1fr) auto;
+}
+.product-workspace-active > :is(.product-workspace-catalog,.product-workspace-stages,.product-workspace-detail,.chat-panel-reopen) {
+  grid-row: 1 / -1;
+}
+#productConversation {
+  grid-area: 2 / 2;
+  min-width: 0;
+  max-height: 45vh;
+  overflow: auto;
+  background: var(--semantic-canvas);
+  border-top: 1px solid var(--semantic-divider);
+  padding: 8px 12px;
+  color: var(--semantic-text);
+  font-size: var(--type-label);
+}
+#productConversation :is(.question-target,form,[data-refs]) { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+#productConversation label { flex: 1; min-width: 120px; display:flex; align-items:center; gap:6px; white-space:nowrap; }
+#productConversation select { min-width:0; max-width:100%; flex:1; color:inherit; background:transparent; border:none; }
+#productConversation button:not(.primary-button), #returnToProduct {
+  border:0; background:var(--ink-50); color:inherit; padding:5px 8px; border-radius:6px; cursor:pointer;
+}
+#productConversation form { margin-top:6px; }
+#productConversation textarea { flex:1; min-width:0; resize:vertical; padding:8px; max-height:14vh; border:1px solid var(--semantic-divider); border-radius:8px; background:transparent; color:inherit; }
+#productConversation [data-reply] { max-height:20vh; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.55; }
+#productConversation [data-refs] button { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }

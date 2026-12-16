@@ -13,7 +13,7 @@ import {createReleaseCoordinator} from '../src/release/release-coordinator.mjs';
 import {listWorkspaceFiles} from '../src/release/workspace-files.mjs';
 import {createScheduledTaskService} from '../src/scheduling/service.mjs';
 import {createScheduledTaskManagement} from '../src/scheduling/management.mjs';
-async function fixture(t,{autoAssociate=false,accountId=7,consultationPlatform,withRelease=false,releaseAdapter,releaseSkills,confirm=async()=>true,scheduling=false}={}){
+async function fixture(t,{productPlatform,autoAssociate=false,accountId=7,consultationPlatform,withRelease=false,releaseAdapter,releaseSkills,confirm=async()=>true,scheduling=false}={}){
  const root=await mkdtemp(join(tmpdir(),'chat-native-'));await writeFile(join(root,'README.md'),'file context');
  const db=createDesktopStore({dataDir:root,runsDir:join(root,'runs'),storePath:join(root,'store.json')});
  await db.updateStore(s=>{s.projects.push({id:'local',name:'Project',path:root});s.automation.project_bindings={p:'local'};return s});
@@ -45,7 +45,7 @@ async function fixture(t,{autoAssociate=false,accountId=7,consultationPlatform,w
  const scheduledService=scheduling ? createScheduledTaskService({dataDir:join(root,'schedules'),clock:()=>Date.parse('2026-12-07T00:00:00Z')}) : null;
  const scheduledPlans=scheduling ? createScheduledTaskManagement({service:scheduledService,getContext:async()=>({scope:account,
   projects:[{id:'p',name:'Project',workspace_id:'local'}]})}) : null;
- native=createChatNative({release:release?.projectTool,autoAssociate,consultations,runManager,workSync,workbench,automation,chat,getAccountScope:async()=>account,resolveSceneSkills:scene,scheduledPlans});
+ native=createChatNative({productPlatform,release:release?.projectTool,autoAssociate,consultations,runManager,workSync,workbench,automation,chat,getAccountScope:async()=>account,resolveSceneSkills:scene,scheduledPlans});
  t.after(async()=>{await chat.close();await native.close();await workbench.close();await release?.close();await rm(root,{recursive:true,force:true})});
  async function send(session_id,fn,extra={},approvalDecision){
   operation=fn;
@@ -56,7 +56,7 @@ async function fixture(t,{autoAssociate=false,accountId=7,consultationPlatform,w
    await new Promise(resolve=>setTimeout(resolve,10));
    const snapshot=await chat.getSnapshot({session_id:id});
    const status=snapshot.sessions.find(session=>session.id===id)?.status;
-   const approval=snapshot.pending_approvals.find(message=>message.session_id===id && message.approval_method==='publication.maintenance');
+   const approval=snapshot.pending_approvals.find(message=>message.session_id===id && (message.approval_method==='publication.maintenance'||message.approval_method.startsWith('feedback.')));
    if(approvalDecision && approval){
     await chat.decideApproval({session_id:id,request_id:approval.approval_request_id,decision:approvalDecision});
    }else if(!['starting','running'].includes(status)){
@@ -947,4 +947,124 @@ test('a reply to a missing trigger can complete the original creation in the sam
  const plan=(await f.scheduledService.snapshot('account:7')).plans[0];
  assert.deepEqual(plan.definition.trigger.weekdays,[1]);
  assert.equal((await f.db.readStore()).sessions.local.find(session=>session.id===first.id).scheduled_creation_pending,undefined);
+});
+
+test('unbound chat traces feedback through release and work, atomic conversion can be retried',async t=>{
+ const feedback={id:'F',project_id:'p',content:'report',updated_at:'v1',feedback_source:'v2'};
+ let writes=0;
+ const f=await fixture(t,{withRelease:true,productPlatform:{
+  feedback:async()=>[feedback,{...feedback,id:'foreign',project_id:'q'}],
+  convert:async input=>{
+   assert.deepEqual(input,{project_id:'p',feedback_id:'F',state:'pending_review',content:'fix report'});
+   writes++;
+   feedback.linked_task_id='2';
+   const task={id:'2',project_id:'p',content:input.content,state:input.state};
+   f.work.tasks.push(task);
+   return {task};
+  }
+ }});
+ const ref={kind:'feedback',id:'F',project_id:'local',remote_project_id:'p',updated_at:'v1'};
+ const result=await f.send('',async options=>{
+  const product=args=>options.dynamicToolProvider({tool:'arcorbit_product',arguments:args});
+  assert.deepEqual((await product({action:'feedback.list'})).map(r=>r.id),['F']);
+  const row=await product({action:'feedback.read',id:'F'});
+  await options.dynamicToolProvider({tool:'arcorbit_release',arguments:{action:'history'}});
+  assert.equal((await f.call(options,{action:'read',task_id:'1'})).task.id,'1');
+  const args={action:'feedback.convert',id:'F',content:'fix report',version:row.version,authorization_quote:'转待办'};
+  assert.equal((await product(args)).task.id,'2');
+  return product(args);
+ },{text:'查历史、核对后转待办',native_context:{refs:[ref]}},'accept');
+ assert.ifError(result.error);
+ assert.equal(writes,1);
+ assert.equal(result.result.existing,true);
+ assert.equal(result.snapshot.sessions.find(s=>s.id===result.id).task_id,'');
+ assert.ok(result.snapshot.messages.some(m=>m.native_result?.feedback_id==='F' && m.native_result.task_id==='2'));
+ assert.equal(result.snapshot.messages.find(m=>m.role==='user').native_context.refs[0].remote_project_id,'p');
+ await assert.rejects(f.native.authorizeProductQuestion({project_id:'local',session_id:result.id,
+   product_context:{product_id:'p',account:'account:7',task_id:''},native_context:{refs:[{...ref,updated_at:'stale'}]}}),/失效/);
+});
+
+test('product feedback refuses stale, unapproved and foreign actions, and Auto inspection stays read-only',async t=>{
+ let sends=0;
+ const feedback={id:'F',project_id:'p',content:'report',feedback_source:'v2'};
+ const f=await fixture(t,{productPlatform:{feedback:async()=>[feedback],reply:async()=>{sends++;return {id:'M'}}}});
+ f.runtime.active_executions.push({project_id:'p',execution_id:'E',task_id:'1'},{project_id:'other',execution_id:'hidden'});
+ const result=await f.send('',async options=>{
+  const product=args=>options.dynamicToolProvider({tool:'arcorbit_product',arguments:args});
+  assert.deepEqual((await product({action:'executions'})).map(x=>x.execution_id),['E']);
+  await assert.rejects(product({action:'feedback.read',id:'missing'}),/不存在/);
+  const row=await product({action:'feedback.read',id:'F'});
+  const args={action:'feedback.reply',id:'F',version:row.version,content:'reply',authorization_quote:'回复'};
+  await assert.rejects(product({...args,authorization_quote:'未授权'}),/授权/);
+  assert.equal((await product(args)).cancelled,true);
+  feedback.content='changed';
+  await assert.rejects(product(args),/最新反馈/);
+  f.setAccount('account:8');
+  await assert.rejects(product({action:'feedback.list'}),/authorization expired/);
+ },{text:'回复'},'decline');
+ assert.ifError(result.error);
+ assert.equal(sends,0);
+});
+
+test('product materials support a versioned proposal without editing the record or creating a task',async t=>{
+ const calls=[];
+ const record={revision:3,description:'existing'};
+ const f=await fixture(t,{productPlatform:{
+  materials:async id=>{assert.equal(id,'p');return {id:'idea',record}},
+  idea:async (id,action,input)=>{calls.push({id,action});return {proposal:{id:'proposal',...input}}}
+ }});
+ const result=await f.send('',async options=>{
+  const product=args=>options.dynamicToolProvider({tool:'arcorbit_product',arguments:args});
+  assert.deepEqual((await product({action:'materials'})).record,record);
+  await assert.rejects(product({action:'idea.execute',authorization_quote:'request'}),/确认/);
+  await assert.rejects(product({action:'idea.propose',revision:2,patch:{description:'old'}}),/最新/);
+  return product({action:'idea.propose',revision:3,patch:{description:'new'}});
+ });
+ assert.ifError(result.error);
+ assert.equal(result.result.id,'proposal');
+ assert.equal(result.snapshot.messages.find(m=>m.native_result)?.native_result.status,'proposed');
+ assert.equal(record.description,'existing');
+ assert.deepEqual(calls,[{id:'idea',action:'product_propose'}]);
+});
+
+test('feedback reply displays the exact body for approval and writes only after acceptance',async t=>{
+ const sent=[];
+ const f=await fixture(t,{productPlatform:{
+  feedback:async()=>[{id:'F',project_id:'p',feedback_source:'v2',content:'test'}],
+  reply:async input=>{sent.push(input);return {id:'M',feedback_id:'F',project_id:'p'}}
+ }});
+ const result=await f.send('',async options=>{
+  const product=args=>options.dynamicToolProvider({tool:'arcorbit_product',arguments:args});
+  const {version}=await product({action:'feedback.read',id:'F'});
+  return product({action:'feedback.reply',id:'F',version,content:'已收到',authorization_quote:'回复'});
+ },{text:'请回复已收到'},'accept');
+ assert.ifError(result.error);
+ assert.match(result.snapshot.messages.find(m=>m.approval_method==='feedback.reply').content,/已收到/);
+ assert.deepEqual(sent,[{project_id:'p',feedback_id:'F',content:'已收到'}]);
+ assert.equal(result.result.message.id,'M');
+});
+
+test('lost feedback response preserves a recoverable receipt and reuses the linked task',async t=>{
+ let calls=0;
+ const row={id:'F',project_id:'p',feedback_source:'v2',content:'report'};
+ const f=await fixture(t,{productPlatform:{
+  feedback:async()=>[row],
+  convert:async()=>{calls++;row.linked_task_id='2';throw Error('connection lost')},
+  messages:async()=>[{feedback_id:'F',project_id:'p',id:'ok'},{feedback_id:'F',project_id:'other',id:'foreign'},{feedback_id:'X',id:'unrelated'}]
+ }});
+ const result=await f.send('',async options=>{
+  const product=args=>options.dynamicToolProvider({tool:'arcorbit_product',arguments:args});
+  const {version}=await product({action:'feedback.read',id:'F'});
+  const args={action:'feedback.convert',id:'F',version,content:'fix',authorization_quote:'转待办'};
+  await assert.rejects(product(args),/connection lost/);
+  assert.deepEqual((await product({action:'feedback.messages',id:'F'})).map(m=>m.id),['ok']);
+  return product(args);
+ },{text:'转待办'},'accept');
+ assert.ifError(result.error);
+ assert.equal(calls,1);
+ assert.equal(result.result.task_id,'2');
+ const failed=result.snapshot.messages.find(m=>m.native_result?.status==='failed');
+ assert.equal(failed.native_result.feedback_id,'F');
+ const {renderConversationSurfaceMessage}=await import('../desktop/renderer/conversation-surface.mjs');
+ assert.match(renderConversationSurfaceMessage(failed),/data-recover-feedback="F"/);
 });

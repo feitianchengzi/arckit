@@ -36,6 +36,7 @@ const chatFixtureEnabled = autoChatFixture || chatStreamPerformanceTest || chatC
 const knowledgeRepos = [];
 let knowledgeRepoSequence = 0;
 let chatSnapshotDelayMs = 0;
+let delayedSession = '', releaseSnapshot;
 let chatNativeDelayMs = 0;
 let chatNativeTaskCount = 1;
 let chatStreamEmitted = 0;
@@ -206,6 +207,7 @@ if (todayCreateIdentityMode) {
 }
 
 if (autoChatFixture) {
+  if (process.env.ARCORBIT_PRODUCT_WORKSPACE_ELECTRON_TEST === '1') projects[0].local_project_id = 'local-11';
   projects[2].local_project_id = "local-21";
   automation.projects[2].local_project_id = "local-21";
   automation.local_projects.push({ id: "local-21", name: "Personal Lab Local", path: "/repo/personal-lab" });
@@ -237,6 +239,12 @@ const testChatSnapshotValue = (requested = selectedChatSessionId) => ({
 });
 const testChatSnapshot = async (input = {}) => {
   calls.push(["chatSnapshot", input]);
+  if (delayedSession && input.session_id === delayedSession) {
+    const captured = structuredClone(testChatSnapshotValue(delayedSession));
+    delayedSession = '';
+    await new Promise(resolve=>{releaseSnapshot = resolve;});
+    return captured;
+  }
   if (scheduledTasksFixture) return ipcRenderer.invoke('test:scheduled-chat-snapshot', input);
   if (process.env.ARCORBIT_CHAT_SWITCH_STORAGE_FIXTURE === "1") return ipcRenderer.invoke("test:chat-switch-snapshot", input);
   if (chatSnapshotDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, chatSnapshotDelayMs));
@@ -334,7 +342,7 @@ contextBridge.exposeInMainWorld("arckitDesktop", {
     }
     if (process.env.ARCORBIT_CHAT_SWITCH_STORAGE_FIXTURE === "1") return ipcRenderer.invoke("test:chat-switch-draft", input);
     if (process.env.ARCORBIT_CHAT_DRAFT_STORAGE_FIXTURE === "1") return ipcRenderer.invoke("test:chat-draft-save", input);
-    return codexSettingsFixture ? testChatSnapshotValue("") : {};
+    return codexSettingsFixture || autoChatFixture ? testChatSnapshotValue("") : {};
   },
   selectChat: async ({ session_id: sessionId }) => {
     selectedChatSessionId = String(sessionId || "");
@@ -354,6 +362,17 @@ contextBridge.exposeInMainWorld("arckitDesktop", {
   interruptChat: noOp, decideChatApproval: noOp,
   sendChatMessage: async (input = {}) => {
     calls.push(["sendChatMessage", input]);
+    if (input.product_context && autoChatFixture) {
+      if (input.text === "模拟超时" && calls.filter(([op,arg]) => op === "sendChatMessage" && arg.text === input.text).length === 1) throw Error("连接超时");
+      if (input.text === "后台回复") await new Promise(resolve => setTimeout(resolve,350));
+      const id = input.session_id || (input.product_context.product_id === "11" ? "CHAT-FEEDBACK" : "CHAT-QUESTION");
+      if (!input.session_id) chatSessions.push({id,project_id:input.project_id,remote_project_id:input.product_context.product_id,title:"产品临时提问",status:"completed"});
+      chatMessages[id] = [{id:"M-Q",role:"assistant",content:"回答 " + input.text,status:"completed"}];
+      const ref = input.native_context.refs.find(r => r.kind === "feedback");
+      if (ref) chatMessages[id].push({id:"M-F",role:"tool",kind:"tool",status:"completed",content:"反馈已读取",
+        native_result:{action:"feedback.read",status:"completed",product_action:true,project_id:ref.remote_project_id,feedback_id:ref.id}});
+      return testChatSnapshotValue(id);
+    }
     return scheduledTasksFixture ? ipcRenderer.invoke('test:scheduled-chat-send', input) : {};
   },
   automationSnapshot: async (input) => process.env.ARCORBIT_TODAY_ACCEPTANCE_FIXTURE === "1"
@@ -640,6 +659,15 @@ contextBridge.exposeInMainWorld("arckitDesktop", {
     return { started: true };
   },
   getTestChatStreamState: async () => ({ emitted: chatStreamEmitted, active: Boolean(chatStreamTimer) }),
+  holdSessionRead: id=>{delayedSession=id;},
+  hasHeldRead: ()=>Boolean(releaseSnapshot),
+  finishHeldRead: ()=>{releaseSnapshot();releaseSnapshot=undefined;},
+  revokeTestSession: async id => {
+    const index = chatSessions.findIndex(s=>s.id===id);
+    if (index < 0) throw Error('Missing session');
+    chatSessions.splice(index,1);
+    for (const listener of chatListeners) listener({type:'chat.session.deleted',session_id:id});
+  },
   emitTestChatEvent: async (event) => { for (const listener of chatListeners) listener(event); },
   setTestTaskReplacementScenario: async (value) => { taskReplacementScenario = String(value || "success"); },
   failNextTestTaskUpdate: async (message) => { taskUpdateFailure = String(message || "Fixture task update failed"); },

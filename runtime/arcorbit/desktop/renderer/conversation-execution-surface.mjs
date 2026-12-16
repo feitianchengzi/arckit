@@ -1,7 +1,7 @@
 import { conversationExecutionRows } from './conversation-executions.mjs';
 
 export function createConversationExecutionSurface({
-  document, storage, loadChat, getIdentity, getRuntime, getDecisions, openChat, runAction, escapeHtml
+  document, storage, loadChat, getIdentity, getRuntime, getDecisions, onSnapshot, openChat, runAction, escapeHtml
 }) {
   const menu = document.getElementById('globalRuntimeMenu');
   const summary = document.getElementById('globalRuntimeSummary');
@@ -54,6 +54,7 @@ export function createConversationExecutionSurface({
       sessions: chat.sessions, projects: chat.projects, runtime: getRuntime() || {},
       decisions: getDecisions(), preferences,
     }) : [];
+    onSnapshot?.(chat, getRuntime(), getDecisions());
     rowsByKey = new Map(rows.map(row => [row.rowKey, row]));
     const attention = rows.filter(row => row.needsAction).length;
     const unread = rows.filter(row => row.resultKeys.length).length;

@@ -999,3 +999,33 @@ test('Agent proxy overrides scene environments and changed settings wait for a n
     assert.equal(calls[2].options.env.HTTPS_PROXY, undefined);
   } finally { await coordinator.close(); await fixture.cleanup(); }
 });
+
+test("product questions preserve ordinary drafts and never steer an Auto session", async t => {
+  const f = await chatFixture();
+  t.after(f.cleanup);
+  let running = false;
+  const c = createChatCoordinator({...f.options,
+    runManager:{...f.options.runManager,taskConversationRun:()=>running},
+    getAccountScope:async () => 'account',
+    authorizeProductQuestion:async () => {},
+    conversation:{snapshot:async s=>s,send:()=>assert.fail('unexpected steer')},
+    createAdapter:()=>completedAdapter(1,[])
+  });
+  await f.options.runManager.updateDesktopStore(store=>{
+    store.chat.draft = {project_id:'PROJECT-1',text:'regular'};
+    return store;
+  });
+  const input = {client_request_id:'inline-1',project_id:'PROJECT-1',text:'question',
+    product_context:{account:'account',product_id:'11',task_id:'',stage:'work'}};
+  await assert.rejects(c.send({...input,product_context:{...input.product_context,account:'other'}}),/范围/);
+  const result = await c.send(input);
+  const id = result.selected_session_id;
+  await waitForChatTerminal(c,id);
+  const store = await f.options.runManager.readDesktopStore();
+  assert.equal(store.chat.draft.text,'regular');
+  assert.equal(store.chat.selected_session_id,'');
+  assert.equal(store.sessions['PROJECT-1'][0].auto_associate_task,false);
+  assert.equal((await c.send(input)).selected_session_id,id);
+  running = true;
+  await assert.rejects(c.send({...input,session_id:id,client_request_id:'inline-2'}),/Auto/);
+});

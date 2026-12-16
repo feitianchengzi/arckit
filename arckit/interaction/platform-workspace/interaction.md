@@ -1,5 +1,7 @@
 # ArcOrbit Platform Workspace - 交互规范
 
+[体验产品与 Chat 融合场景](../chat-workspace/product-chat.html)。在阅读器中引用反馈，切到 Release，输入问题后切到笔记处理确认。返回阅读器继续发送，展开完整对话后返回原阶段。演示使用本地样例数据。
+
 ## 产品定位
 
 ArcOrbit 在本地项目上开发多个软件产品。产品工作台提供定时任务、六个生命周期阶段和产品长期资料。Chat 承接即时协作，Organization 管理组织治理，Engineering 管理本机内置能力。Workshop 继续保存共享业务事实。
@@ -35,11 +37,11 @@ ArcOrbit 在本地项目上开发多个软件产品。产品工作台提供定�
 
 ## 应用壳
 
-主导航包含产品、Chat、Organization 和 Engineering。产品工作台左栏按组织分组选择产品，中间显示选中页面，右栏从上至下提供定时任务、Idea、Work、Automation、Release、Operations 和 Feedback。打开产品时默认进入定时任务。产品目录和详情从工作台内进入。
+主导航合并产品与 Chat 入口，保留 Organization 和 Engineering。产品工作台左栏按组织分组选择产品，中间显示选中页面，右栏从上至下提供定时任务、Idea、Work、Automation、Release、Operations 和 Feedback。首次进入定时任务，再次选择产品恢复上次阶段。上方产品和下方会话独立标识选中态，拖动分隔线调整高度并记忆比例。未选中的产品也显示运行中、等待确认和已完成的数量，突出等待确认，同一执行与其关联会话只计一次。执行完成不表示验收通过。产品目录和详情从工作台内进入。
 
 Operations 显示当前范围的接入状态。原型使用示意数据时标明其来源和接入边界。
 
-产品工作台的左栏选择应用于定时任务、Idea、Work、Automation、Release、Operations 和 Feedback。Chat「全部」按当前账户列出项目和有权查看的会话。顶部保留同步、运行状态和全局动作。
+产品工作台的左栏选择应用于定时任务、Idea、Work、Automation、Release、Operations 和 Feedback。下方「活跃 / 全部」和搜索跟随当前产品。顶部保留同步、运行状态和全局动作。
 
 左侧主导航不展示 `TASK STATUS` 或七状态条目。七状态筛选属于 Work 面板，“仅看验收问题”属于 Automation 面板。
 
@@ -116,7 +118,7 @@ Today 依据可访问项目与页内项目选择组合当前用户最值得处�
 
 ### Chat、Idea、Release、Operations 与 Engineering
 
-Chat 和 Engineering 从主导航进入。Idea、Release 与 Operations 从产品工作台右栏进入。Idea 使用本机草稿和工作区资料继续整理与接入；Release 使用当前产品的发布和本机工具；Operations 呈现接入状态。
+从下方会话列表打开完整 Chat，从主导航进入 Engineering。Idea、Release 与 Operations 从产品工作台右栏进入。Idea 使用本机草稿和工作区资料继续整理与接入；Release 使用当前产品的发布和本机工具；Operations 呈现接入状态。
 
 这些页面的详细交互策略分别位于 `../chat-workspace/`、`../idea-workspace/`、`../release-workspace/`、`../operations-workspace/` 和 `../engineering-profile/`。Chat 的会话、消息、停止与恢复是真实本地行为；Chat 不转换其他对象。其余页面的写入或转换动作保持计划展示，不产生真实副作用。
 

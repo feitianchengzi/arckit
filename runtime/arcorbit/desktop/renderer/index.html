@@ -139,7 +139,7 @@
 
           <p class="nav-label">产品</p>
           <button class="nav-item" data-page="product" type="button" title="产品" aria-label="产品"><svg class="ui-icon" aria-hidden="true"><use href="#icon-work"></use></svg><strong>产品</strong></button>
-          <button class="nav-item" data-page="chat" type="button" title="Chat" aria-label="Chat"><svg class="ui-icon" aria-hidden="true"><use href="#icon-chat"></use></svg><strong>Chat</strong><em>Codex</em></button>
+          <button class="nav-item" hidden data-page="chat" type="button" title="Chat" aria-label="Chat"><svg class="ui-icon" aria-hidden="true"><use href="#icon-chat"></use></svg><strong>Chat</strong><em>Codex</em></button>
 
 
           <p class="nav-label">组织</p>
@@ -189,6 +189,19 @@
         </header>
 
         <div id="productWorkspace" class="view-host">
+          <section id="productConversation" aria-label="产品对话" hidden>
+            <div class="question-target">
+              <label>发送到 <select aria-label="发送到"></select></label>
+              <button type="button" data-reference></button>
+              <button type="button" data-toggle>收起回复</button>
+              <button type="button" data-expand>完整对话</button>
+            </div>
+            <div data-refs></div>
+            <div data-results></div>
+            <div data-reply tabindex="0" aria-label="最近回复"></div>
+            <div role="status"></div>
+            <form><textarea rows="1" aria-label="向产品提问" placeholder="向当前产品提问…"></textarea><button class="primary-button">发送</button></form>
+          </section>
           <button id="productCatalogToggle" class="chat-panel-reopen" type="button" aria-label="展开组织与产品" title="展开组织与产品" aria-controls="productWorkspaceCatalog" aria-expanded="false" hidden><span class="chat-panel-icon" aria-hidden="true"></span></button>
           <aside id="productWorkspaceCatalog" class="product-workspace-catalog" aria-label="组织与产品" hidden>
             <div id="productCatalogResize" class="chat-sidebar-resize" role="separator" tabindex="0" aria-label="调整组织与产品宽度" aria-controls="productWorkspaceCatalog" aria-orientation="vertical"></div>
@@ -226,7 +239,7 @@
               <aside id="autoChatDetails" class="auto-chat-side" aria-label="执行详情" hidden><h3 id="autoChatHeading">执行详情</h3><label id="chatAutoHistoryPicker" hidden>执行记录<select id="chatAutoHistorySelect"></select></label><p id="autoChatQuestion" role="status" hidden></p><div id="autoChatFacts"></div><div id="chatAutoDecisionSlot"></div><div id="autoChatRecovery"></div><button id="autoChatResume" class="secondary-button" type="button" hidden>恢复此执行</button><details id="autoChatEvidence"><summary>查看运行证据</summary><div id="autoChatEvidenceBody"></div></details></aside>
               <button id="chatSessionsToggle" class="chat-panel-reopen" type="button" aria-label="展开工作列表" title="展开工作列表" aria-controls="chatSessionsPanel" aria-expanded="true"><span class="chat-panel-icon" aria-hidden="true"></span></button>
               <main class="chat-main">
-                <header class="chat-header"><div class="chat-header-copy"><h2 id="chatTitle">新对话</h2></div><div class="chat-header-actions"><div class="chat-header-project"><div id="chatWorkspaceLabel" class="chat-project-fixed" hidden><svg class="chat-project-icon" viewBox="0 0 18 18" fill="none" stroke="currentColor" aria-hidden="true"><path d="M2.5 4.5h5l1.5 2h6.5v7.5h-13z"></path><path d="M2.5 6.5h13"></path></svg><span id="chatWorkspaceFixedLabel" class="chat-project-label">Product Workspace</span></div><button id="chatProjectMenuButton" class="chat-project-menu-button" type="button" aria-label="选择项目" aria-haspopup="listbox" aria-controls="chatProjectMenu" aria-expanded="false"><svg class="chat-project-icon" viewBox="0 0 18 18" fill="none" stroke="currentColor" aria-hidden="true"><path d="M2.5 4.5h5l1.5 2h6.5v7.5h-13z"></path><path d="M2.5 6.5h13"></path></svg><span id="chatProjectMenuLabel" class="chat-project-label">Product Workspace</span><span class="chat-project-chevron" aria-hidden="true">⌄</span></button><div id="chatProjectMenu" class="chat-project-menu-popover" role="listbox" aria-label="新会话所属项目" hidden></div></div><div class="chat-session-menu"><button id="chatSessionMenuButton" class="text-button chat-session-menu-button" type="button" aria-label="会话操作" aria-haspopup="menu" aria-controls="chatSessionMenu" aria-expanded="false">•••</button><div id="chatSessionMenu" class="chat-session-menu-popover" role="menu" hidden><button id="scheduledSourceButton" type="button" role="menuitem" hidden>来源计划</button><button id="renameChatButton" type="button" role="menuitem">重命名</button><button id="deleteChatButton" class="danger" type="button" role="menuitem">删除会话</button></div></div></div></header>
+                <header class="chat-header"><div class="chat-header-copy"><button id="returnToProduct" type="button" hidden>‹ 返回产品</button><h2 id="chatTitle">新对话</h2></div><div class="chat-header-actions"><div class="chat-header-project"><div id="chatWorkspaceLabel" class="chat-project-fixed" hidden><svg class="chat-project-icon" viewBox="0 0 18 18" fill="none" stroke="currentColor" aria-hidden="true"><path d="M2.5 4.5h5l1.5 2h6.5v7.5h-13z"></path><path d="M2.5 6.5h13"></path></svg><span id="chatWorkspaceFixedLabel" class="chat-project-label">Product Workspace</span></div><button id="chatProjectMenuButton" class="chat-project-menu-button" type="button" aria-label="选择项目" aria-haspopup="listbox" aria-controls="chatProjectMenu" aria-expanded="false"><svg class="chat-project-icon" viewBox="0 0 18 18" fill="none" stroke="currentColor" aria-hidden="true"><path d="M2.5 4.5h5l1.5 2h6.5v7.5h-13z"></path><path d="M2.5 6.5h13"></path></svg><span id="chatProjectMenuLabel" class="chat-project-label">Product Workspace</span><span class="chat-project-chevron" aria-hidden="true">⌄</span></button><div id="chatProjectMenu" class="chat-project-menu-popover" role="listbox" aria-label="新会话所属项目" hidden></div></div><div class="chat-session-menu"><button id="chatSessionMenuButton" class="text-button chat-session-menu-button" type="button" aria-label="会话操作" aria-haspopup="menu" aria-controls="chatSessionMenu" aria-expanded="false">•••</button><div id="chatSessionMenu" class="chat-session-menu-popover" role="menu" hidden><button id="scheduledSourceButton" type="button" role="menuitem" hidden>来源计划</button><button id="renameChatButton" type="button" role="menuitem">重命名</button><button id="deleteChatButton" class="danger" type="button" role="menuitem">删除会话</button></div></div></div></header>
                 <div class="chat-message-area">
                   <div id="chatTranscript" class="conversation-surface chat-transcript" aria-live="polite" aria-label="Chat 消息"></div>
                   <button id="chatJumpLatestButton" class="chat-jump-latest hidden" type="button">回到最新 ↓</button>

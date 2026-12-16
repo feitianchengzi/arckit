@@ -45,8 +45,8 @@
 @media(prefers-reduced-motion:reduce) {
   .chat-session-front, .chat-session-swipe-hint span { transition:none; }
 }
-#chatView .chat-session-row .chat-session { flex:1; min-width:0; touch-action:pan-y; }
-#chatView .chat-session-row .chat-project-add { margin-inline-start:2px; }
+:is(#chatView,#productWorkspaceCatalog) .chat-session-row .chat-session { flex:1; min-width:0; touch-action:pan-y; }
+:is(#chatView,#productWorkspaceCatalog) .chat-session-row .chat-project-add { margin-inline-start:2px; }
 #chatAutoControls{display:flex;gap:6px;align-items:center;min-width:0;justify-content:flex-end;flex-wrap:wrap;margin-inline-start:auto;font-size:var(--type-caption)}
 #chatAutoControls span{color:var(--semantic-muted);min-width:0;overflow-wrap:anywhere}
 #chatAutoControls button{flex:none;white-space:nowrap}

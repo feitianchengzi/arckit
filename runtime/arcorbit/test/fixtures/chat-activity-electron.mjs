@@ -101,9 +101,12 @@ try {
   assert.deepEqual(await rows('local-11'), Array.from({length:10}, (_, n)=>'HIST-'+(n+1)));
   await click('[data-chat-project-toggle="local-11"]');
   await click('[data-chat-list-mode="all"]');
-  assert.deepEqual(await js(`[...document.querySelectorAll('[data-chat-project-group]')].map(group=>group.dataset.chatProjectGroup)`), ['outside','local-11','remote:12']);
-  assert.equal(await js(exists('[data-chat-bind-project-id="12"]')), true);
+  assert.deepEqual(await js(`[...document.querySelectorAll('[data-chat-project-group]')].map(group=>group.dataset.chatProjectGroup)`), ['local-11']);
   assert.equal(await js(exists('[data-workspace-product="11"][aria-current="true"]')), true);
+  await click('[data-workspace-product="12"]');
+  assert.equal(await js(exists('[data-chat-bind-project-id="12"]')), true);
+  await click('[data-workspace-product="21"]');
+  await wait(exists(row('CHAT-OUTSIDE')));
   await search('旧版核对');
   await wait(exists(row('CHAT-OUTSIDE')));
   assert.equal(await js(exists(row('CHAT-A'))), false);
@@ -136,7 +139,7 @@ try {
   assert.equal((await calls()).length, 3);
 
   await click('[data-chat-list-mode="active"]');
-  assert.equal(await js(`document.querySelector('[data-chat-project-toggle="local-11"]').getAttribute('aria-expanded')`), 'false');
+  assert.equal(await js(exists('[data-chat-project-toggle="local-11"]')), false);
   await wait(exists(row('CHAT-OUTSIDE')));
   assert.equal(await js(`document.querySelector('#chatTitle').textContent`),'旧版核对历史');
   await js(`document.querySelector('[data-chat-activity-id="CHAT-OUTSIDE"]').focus()`);
@@ -162,7 +165,7 @@ try {
     [list.querySelectorAll('[data-chat-session-id]').length,document.querySelector('#chatTitle').textContent,document.querySelector('#chatSessionSearch').value];
   }`), [0,'新对话','']);
   assert.deepEqual(errors, []);
-  console.log('Electron verified: full project catalog with independent product selection, trackpad and CDP touch threshold, preview, and cancellation, keyboard controls, one switch per gesture, 5/10 row replenishment, collapsed groups, draft continuity, narrow drawer and delayed snapshots after logout.');
+  console.log('Electron verified: full project catalog with product-scoped sessions, trackpad and CDP touch threshold, preview, and cancellation, keyboard controls, one switch per gesture, 5/10 row replenishment, collapsed groups, draft continuity, narrow drawer and delayed snapshots after logout.');
 } catch (error) {
   console.error(error, errors);
   process.exitCode = 1;

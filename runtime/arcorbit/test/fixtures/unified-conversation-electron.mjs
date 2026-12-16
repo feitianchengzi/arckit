@@ -26,19 +26,19 @@ try{
  await run(`arckitDesktop.setTestDelivery('delivered')`);
  await until(`document.querySelector('#chatTranscript').textContent.includes('已送达')`);
  await run(`document.querySelector('#chatStopButton').click()`);
- await until(`!!document.querySelector('[data-resume]')`);
- await run(`document.querySelector('[data-resume]').click()`);
+ await until(`!!document.querySelector('#chatAutoControls [data-auto="auto.resume"]')`);
+ await run(`document.querySelector('#chatAutoControls [data-auto="auto.resume"]').click()`);
  await until(`document.querySelector('#chatStopButton').textContent.includes('接管')`);
- const calls=await run('arckitDesktop.getUnifiedCalls()');assert.equal(calls.filter(x=>x[0]==='send').length,1);assert.equal(calls.filter(x=>x[0]==='auto.resume').length,1);
+ const calls=await run('arckitDesktop.getUnifiedCalls()');assert.equal(calls.filter(x=>x[0]==='send').length,1);assert.deepEqual(calls.filter(x=>x[0]==='handoff').map(x=>x[1].session_id),['TASK-CHAT']);assert.equal(calls.filter(x=>x[0]==='pause').length,1);
  await writeFile(join(output,'unified-desktop.png'),(await w.webContents.capturePage()).toPNG());
  w.setSize(430,800);await delay(200);
  assert.ok(await run('document.documentElement.scrollWidth <= innerWidth+1'));
  await writeFile(join(output,'unified-narrow.png'),(await w.webContents.capturePage()).toPNG());
  await run('arckitDesktop.setAutoFinished()');
- await until(`document.querySelector('#chatStopButton').classList.contains('hidden') && !document.querySelector('[data-resume]')`);
+ await until(`document.querySelector('#chatStopButton').classList.contains('hidden') && !document.querySelector('#chatAutoControls [data-auto="auto.resume"]')`);
  assert.deepEqual(errors,[]);
- // Exercise the maintained interaction prototype independently from the production UI fixture.
- await w.loadFile(resolve(here,'../../../../arckit/interaction/chat-workspace/default.html'),{query:{autoplay:'off'}});await delay(100);
+ // Exercise the legacy same-thread sample independently from the production UI fixture.
+ await w.loadFile(resolve(here,'../../../../arckit/interaction/chat-workspace/legacy-default.html'),{query:{autoplay:'off'}});await delay(100);
  await run(`TaskConversationPrototype.scenario('auto-running');ChatModel.current().draft='补充样本';ChatModel.send();ChatPrototype.render();`);
  assert.ok(await run(`document.body.textContent.includes('等待送达')`));
  await run('ChatPrototype.tick()');assert.ok(await run(`document.body.textContent.includes('已送达')`));
@@ -48,7 +48,7 @@ try{
  await run(`document.querySelector('[data-task-conversation=resume]').click()`);
  assert.equal(await run('ChatModel.current().thread'),thread);
  await writeFile(join(output,'prototype-narrow.png'),(await w.webContents.capturePage()).toPNG());
- const result={checks:['continuous history','supplement queue and receipt','pause and explicit resume','narrow layout','late Auto completion refresh','prototype same-thread interaction'],errors,output};
+ const result={checks:['continuous history','supplement queue and receipt','pause and explicit resume','narrow layout','late Auto completion refresh','legacy sample same-thread interaction'],errors,output};
  await writeFile(join(output,'result.json'),JSON.stringify(result,null,2));console.log(JSON.stringify(result));
 }catch(error){console.error(error);process.exitCode=1;}finally{w.destroy();await rm(userData,{recursive:true,force:true});app.quit();}
 

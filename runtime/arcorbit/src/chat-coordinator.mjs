@@ -27,6 +27,7 @@ export function createChatCoordinator({
   sessionKind = "chat",
   acceptedSessionKinds = [sessionKind],
   authorizeSession = async () => true,
+  authorizeProductQuestion,
   getAccountScope,
   onTurnSettled = async () => {},
   conversation = null,
@@ -261,7 +262,16 @@ export function createChatCoordinator({
     if (requestId.startsWith("scheduled:") !== Boolean(scheduled)) throw new Error("消息来源与请求标识不匹配。");
     const role = scheduled ? "system" : "user";
     let sessionId = String(input.session_id || "");
-    if (!scheduled && !requestedAuto && sessionId && conversation && await conversation.send({ ...input, text, native_context: nativeContext })) {
+    const inline = input.product_context;
+    if (inline) {
+      if (scheduled || requestedAuto || sessionKind !== "chat" || !authorizeProductQuestion ||
+          !accountScope || inline.account !== accountScope || !input.project_id || !inline.product_id ||
+          !["idea","work","command","release","operations","feedback"].includes(inline.stage)) {
+        throw Error("产品对话范围已失效，请重新选择。");
+      }
+      await authorizeProductQuestion(input);
+    }
+    if (!inline && !scheduled && !requestedAuto && sessionId && conversation && await conversation.send({ ...input, text, native_context: nativeContext })) {
       changed('chat.message.accepted', sessionId);
       return getSnapshot({ session_id: sessionId });
     }
@@ -286,6 +296,15 @@ export function createChatCoordinator({
       const projectId = located?.project_id || String(input.project_id || store.chat?.draft?.project_id || "");
       project = store.projects.find((item) => item.id === projectId);
       if (!project) throw new Error("Select an available local Product Workspace before sending.");
+      if (inline && (projectId !== input.project_id ||
+          String(located?.session.task_id || "") !== inline.task_id ||
+          (located?.session.remote_project_id && String(located.session.remote_project_id) !== inline.product_id) ||
+          (located?.session.workbench_account_scope && located.session.workbench_account_scope !== accountScope))) {
+        throw Error("发送目标已变化。");
+      }
+      if (inline && located && runManager.taskConversationRun?.(located.session)) {
+        throw Error("Auto 正在执行，请在完整对话中处理。");
+      }
       if (scheduled && (!located || located.session.workbench_account_scope !== scheduled.accountScope
         || located.project_id !== scheduled.workspaceId || located.session.task_id !== scheduled.taskId
         || located.session.remote_project_id !== scheduled.projectId)) throw new Error("定时派发的账号、工作区或待办关联已变化。");
@@ -299,7 +318,8 @@ export function createChatCoordinator({
           id: sessionId,
           project_id: project.id,
           kind: sessionKind,
-          auto_associate_task: (input.auto_associate_task ?? store.chat?.draft?.auto_associate_task) !== false,
+          ...(inline ? {remote_project_id:inline.product_id, workbench_account_scope:accountScope} : {}),
+          auto_associate_task: !inline && (input.auto_associate_task ?? store.chat?.draft?.auto_associate_task) !== false,
           chat_hidden: false,
           title: boundedTitle(text || (requestedAuto ? "交给 Auto" : "")),
           thread_id: "",
@@ -344,7 +364,7 @@ export function createChatCoordinator({
       }
       if (!creating && ACTIVE_STATUSES.has(located.session.status)) throw new Error("This conversation already has an active turn.");
       if (requestedConfiguration) Object.assign(located.session, requestedConfiguration);
-      if (!startAuto && !scheduled && !located.session.task_id && typeof input.auto_associate_task === "boolean") {
+      if (!inline && !startAuto && !scheduled && !located.session.task_id && typeof input.auto_associate_task === "boolean") {
         located.session.auto_associate_task = input.auto_associate_task;
       }
       const createdAt = now();
@@ -384,14 +404,14 @@ export function createChatCoordinator({
       located.session.chat_execution_request_id = requestId;
       located.session.status = "starting";
       located.session.error = "";
-      if(!input.preserve_draft){located.session.draft = "";located.session.native_context=normalizeChatContext();}
+      if(!inline && !input.preserve_draft){located.session.draft = "";located.session.native_context=normalizeChatContext();}
       located.session.retry_client_request_id = requestId;
       located.session.updated_at = createdAt;
       turnConfiguration = normalizeCodexExecutionSettings(
         located.session,
         normalizeCodexSettings(store.settings?.codex).chat
       );
-      if (!scheduled && sessionKind === "chat") {
+      if (!inline && !scheduled && sessionKind === "chat") {
         store.chat.selected_session_id = sessionId;
         store.chat.draft = { project_id: project.id, text: "", updated_at: createdAt };
       }
@@ -404,7 +424,7 @@ export function createChatCoordinator({
     try {
       const owner = await ownerFor(sessionId, project);
       owner.scheduledRequestId = scheduled ? requestId : "";
-      owner.completion = consumeTurn({ owner, sessionId, project, text, nativeContext, requestId, startAuto, scheduled,
+      owner.completion = consumeTurn({ owner, sessionId, project, text, nativeContext, requestId, startAuto, scheduled, inline,
         activityAccount: text ? accountScope : "",
         configuration: { ...turnConfiguration, yoloMode: !scheduled && yoloMode } });
     } catch (error) {
@@ -443,7 +463,7 @@ export function createChatCoordinator({
     };
   }
 
-  async function consumeTurn({ owner, sessionId, project, text, nativeContext, requestId, startAuto, scheduled, configuration, activityAccount }) {
+  async function consumeTurn({ owner, sessionId, project, text, nativeContext, requestId, startAuto, scheduled, inline, configuration, activityAccount }) {
     try {
       await setupReadinessPreflight(resolve(project.path));
       if (owner.cancelled) return;
@@ -465,7 +485,7 @@ export function createChatCoordinator({
         const decision = await requestApproval(sessionId, { ...request, request_id: `APP-${idFactory()}` });
         return ownsTurn() ? decision : false;
       };
-      const context = await getTurnContext({ project, sessionId, text, nativeContext, requestId, startAuto, scheduled,
+      const context = await getTurnContext({ project, sessionId, text, nativeContext, requestId, startAuto, scheduled, productContext:inline,
         yoloMode: configuration.yoloMode, requestApproval: requestTurnApproval });
       if (owner.cancelled) return;
       const skillFingerprint = context.options?.sceneSkillBinding?.fingerprint || '';
@@ -502,7 +522,7 @@ export function createChatCoordinator({
         onThreadBound: async (binding) => { await context.options?.onThreadBound?.(binding); await bindThread(sessionId, binding); }
       };
       owner.adapterStarted = true;
-      for await (const event of owner.adapter.runTurn({ projectRoot: project.path, prompt: context.prompt || text, options })) {
+      for await (const event of owner.adapter.runTurn({ projectRoot: project.path, prompt: inline ? `当前浏览阶段 ${inline.stage}，仅作背景。\n${context.prompt || text}` : context.prompt || text, options })) {
         const started = event?.type === "codex.turn.started" || event?.type === "codex.turn.start.completed";
         await projectEvent(sessionId, event, scheduled ? requestId : "", started ? activityAccount : "");
         if (started) activityAccount = "";

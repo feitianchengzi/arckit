@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' file:; connect-src 'none'; style-src 'self' file: 'unsafe-inline'">
+<title>ArcOrbit · 产品内对话演示</title>
+<link rel="stylesheet" href="../../visual/_library/generated-tokens.css">
+<link rel="stylesheet" href="unified/app.css">
+<style>
+body {display:grid;grid-template-columns:230px minmax(0,1fr) 210px;height:100vh;overflow:hidden}
+nav,aside,main {min-width:0;min-height:0;display:grid;padding:16px;gap:12px}
+nav,aside {background:var(--semantic-elevated);align-content:start;overflow:auto}
+nav {grid-template-rows:var(--split,42%) 8px minmax(0,1fr)}
+nav section,article {overflow:auto}
+nav button,aside button {display:block;margin:6px 0;width:100%;text-align:left}
+button[aria-current=true] {background:var(--semantic-nav-selected);border-color:var(--semantic-focus)}
+#split {cursor:row-resize;background:var(--semantic-divider);touch-action:none}
+main {grid-template-rows:auto minmax(0,1fr) auto;padding:24px}
+header,footer,form,#target {display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+header {justify-content:space-between}
+article,footer {padding:16px;border:1px solid var(--semantic-divider);border-radius:12px;background:var(--semantic-elevated)}
+footer {overflow:auto;max-height:45vh}
+#target,form,#reply {width:100%}
+textarea,select,input {background:transparent;border:1px solid var(--semantic-divider);border-radius:6px;max-width:100%;padding:6px;min-width:0}
+textarea {flex:1;resize:vertical}
+p {white-space:pre-wrap;overflow-wrap:anywhere}
+small {color:var(--semantic-muted)}
+[hidden]{display:none!important}
+@media(max-width:940px){body{grid-template-columns:156px minmax(0,1fr) 138px}nav,aside,main{padding:8px}button{padding:5px}article,footer{padding:10px}}
+@media(max-width:620px){
+ body{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto}
+ nav,aside{display:flex;align-items:center;overflow:auto}
+ nav section{display:flex;gap:6px;align-items:center;overflow:visible}
+ nav *,aside button{white-space:nowrap}
+ #split,nav section small,aside p{display:none}
+ nav button,aside button{margin:0}
+}
+</style>
+<nav>
+<section><small>星舟工作室 · 产品</small><button id="a">阅读器</button><button id="b">笔记 · 等待确认 1</button></section>
+<div id="split" role="separator" tabindex="0" aria-orientation="horizontal" aria-label="调整产品区高度"></div>
+<section><small>对话</small><button id="newChat">＋ 新对话</button><button id="thread">反馈分析</button><a href="scenarios.html">其他交互场景</a></section>
+</nav>
+<main>
+<header><strong id="heading"></strong><small>本地演示 · 不会提交业务操作</small></header>
+<article id="body"></article>
+<footer>
+<div id="target">发送到 <select id="destination" aria-label="发送到"><option value="new">新对话 · 不建待办</option><option value="thread">反馈分析</option></select><button id="chip" hidden>反馈 #28 ×</button></div>
+<div id="reply"></div>
+<form><textarea id="draft" name="demoDraft" aria-label="提问" placeholder="结合反馈和发布历史，核对待办…" rows="2"></textarea><button class="primary">发送</button></form>
+</footer>
+</main>
+<aside id="rail"></aside>
+<script src="unified/product-chat.js"></script>
+</html>

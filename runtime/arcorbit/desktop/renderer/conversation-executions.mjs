@@ -145,3 +145,47 @@ export function conversationExecutionRows({ sessions = [], projects = [], runtim
   }
   return rows.sort((left, right) => right.enteredAt.localeCompare(left.enteredAt) || left.rowKey.localeCompare(right.rowKey));
 }
+
+// The product counters include executions even when the global menu row was dismissed.
+export function productExecutionCounts({ sessions = [], workspaces = [], runtime = {}, decisions = [] }) {
+  const local = new Map(workspaces.filter(p => p.local_project_id).map(p => [String(p.local_project_id), String(p.id)]));
+  const byProduct = new Map();
+  const rank = { completed: 1, running: 2, waiting: 3 };
+  function record(project, key, state) {
+    if (!project || !key || !state) return;
+    const id = String(project);
+    if (!byProduct.has(id)) byProduct.set(id, new Map());
+    const rows = byProduct.get(id);
+    if ((rank[rows.get(key)] || 0) < rank[state]) rows.set(key, state);
+  }
+  const task = id => id && 'task:' + id;
+  const sessionKey = new Map();
+  for (const session of sessions) {
+    const project = session.remote_project_id || local.get(String(session.project_id));
+    if (!project) continue;
+    const key = (!session.source_session_id && task(session.task_id)) || 'session:' + session.id;
+    sessionKey.set(JSON.stringify([String(project), String(session.id)]), key);
+    const state = chatState(session.chat_turn?.status || session.status);
+    record(project, key, state === 'approval' ? 'waiting' : rank[state] && state);
+  }
+  for (const [items, active] of [[runtime.recent_completions, false], [runtime.active_executions, true]]) {
+    for (const item of items || []) {
+      const project = item.project_id || local.get(String(item.local_project_id));
+      const key = (item.session_id && sessionKey.get(JSON.stringify([String(project), String(item.session_id)])))
+        || (!item.feedback_id && item.execution_kind !== 'acceptance_feedback' && task(item.task_id))
+        || (item.session_id && 'session:' + item.session_id) || item.execution_id || item.run_id;
+      const state = autoState({ item, active, completed: !active }, {});
+      record(project, key, needsAction.has(state) ? 'waiting' : rank[state] && state);
+    }
+  }
+  for (const item of [...decisions, ...(runtime.attention_items || []), ...(runtime.recovery_items || [])]) {
+    record(item.project_id, task(item.task_id), 'waiting');
+  }
+  const counts = new Map();
+  for (const [id, rows] of byProduct) {
+    const count = { waiting: 0, running: 0, completed: 0 };
+    for (const state of rows.values()) count[state]++;
+    counts.set(id, count);
+  }
+  return counts;
+}

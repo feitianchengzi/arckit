@@ -110,7 +110,9 @@ export function createProductWorkspace({ root, getProjects, getOrganizations, se
     root.style.setProperty('--product-right-column', `${rightColumn}px`);
     drawer.classList.toggle('is-full-width', fullDetail);
     const focus = document.activeElement;
-    if (fullDetail && (focus === drawerResize || focus === left.toggle || catalog.contains(focus) || opened.view.contains(focus))) {
+    const composer = root.querySelector('#productConversation');
+    if (composer) composer.inert = fullDetail;
+    if (fullDetail && (composer?.contains(focus) || focus === drawerResize || focus === left.toggle || catalog.contains(focus) || opened.view.contains(focus))) {
       drawerClose.focus({ preventScroll: true });
     }
     drawerResize.hidden = !opened || fullDetail;
@@ -333,7 +335,14 @@ export function createProductWorkspace({ root, getProjects, getOrganizations, se
           const button = document.createElement('button');
           button.type = 'button';
           button.dataset[group.ideas ? 'workspaceIdea' : 'workspaceProduct'] = String(project.id);
-          button.textContent = project.name;
+          if (group.ideas) button.textContent = project.name;
+          else {
+            const name = document.createElement('span');
+            name.textContent = project.name;
+            const badges = document.createElement('span');
+            badges.className = 'product-status-counts';
+            button.append(name, badges);
+          }
           button.title = project.name;
           details.append(project.can_delete_draft && group.ideas ? ideaRow(project, button) : button);
         }
@@ -374,7 +383,29 @@ export function createProductWorkspace({ root, getProjects, getOrganizations, se
     }
   }
 
+  function renderCounts(counts) {
+    for (const button of list.querySelectorAll('[data-workspace-product]')) {
+      const count = counts.get(button.dataset.workspaceProduct);
+      const badges = button.querySelector('.product-status-counts');
+      if (!badges) continue;
+      const signature = JSON.stringify(count || null);
+      if (badges.dataset.signature === signature) continue;
+      badges.dataset.signature = signature;
+      badges.replaceChildren();
+      for (const [key, label, icon] of [['waiting', '待处理', '!'], ['running', '运行中', '●'], ['completed', '已完成', '✓']]) {
+        if (!count?.[key]) continue;
+        const value = document.createElement('span');
+        value.dataset.state = key;
+        value.textContent = icon + ' ' + count[key];
+        value.title = label + ' ' + count[key];
+        value.setAttribute('aria-label', value.title);
+        badges.append(value);
+      }
+    }
+  }
+
   return {
+    renderCounts,
     closeDetails,
     openDetails,
     isDetailOpen: kind => opened?.kind === kind,
@@ -383,6 +414,7 @@ export function createProductWorkspace({ root, getProjects, getOrganizations, se
       scopeKey = nextScopeKey;
       active = isProductWorkspacePage(page);
       root.classList.toggle('product-workspace-active', active);
+      if (page === 'chat') renderList(getProjects(), currentId, getLocalIdeas().ideas, '');
       if (!active) {
         for (const panel of Object.values(panels)) {
           panel.overlay = false;

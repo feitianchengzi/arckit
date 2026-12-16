@@ -293,6 +293,20 @@ export async function copyConversationCode(button, { clipboard = globalThis.navi
   setTimer?.(() => { button.textContent = "复制"; }, 1200);
 }
 
+export function productReceipt(result, identity = '') {
+  const label = {'task.read':'读取待办','task.update':'修改待办','task.review':'核对待办','task.create':'创建待办',
+    'task.bind':'关联待办','publication.start':'发布','idea.execute':'Idea 接入','publication.read':'发布记录','idea.propose':'Idea 修改建议','feedback.read':'查看反馈','feedback.convert':'反馈转待办','feedback.reply':'回复反馈',executions:'查看执行'}[result.action] || '操作';
+  const link = (kind,id,text) => id ? `<button type="button" class="secondary-button" data-product-source="${kind}" data-source-project="${escapeHtml(result.project_id)}" data-source-id="${escapeHtml(id)}">${text} #${escapeHtml(id)}</button>` : '';
+  const state = result.status === 'recorded' ? '已记录运行，打开查看状态' :
+    result.status === 'failed' ? '失败 · ' + result.error :
+    result.status === 'completed' ? '已完成' : result.status === 'running' ? '执行中' : '待确认';
+  const retry = result.status === 'failed' && result.feedback_id ?
+    `<button type="button" class="secondary-button" data-recover-feedback="${escapeHtml(result.feedback_id)}" data-source-project="${escapeHtml(result.project_id)}" data-recover-action="${escapeHtml(result.action)}">核对后重试</button>` : '';
+  return `<div class="chat-native-result" ${identity}><span>${escapeHtml(label)} · ${escapeHtml(state)}</span>
+    ${link('feedback',result.feedback_id,'反馈')}${link('task',result.task_id,'待办')}${link('execution',result.execution_id,'执行')}
+    ${link('release',result.run_id,'发布')}${escapeHtml(result.run_status || '')}${link('idea',result.idea_id,'Idea')}${retry}</div>`;
+}
+
 export function renderConversationSurfaceMessage(message, { formatTime = (value) => String(value || ""), approvalEnabled = true, messageId = String(message?.id || "") } = {}) {
   const type = transcriptMessageType(message);
   const identity = `data-conversation-message-id="${escapeHtml(messageId)}" data-conversation-message-type="${escapeHtml(type)}"`;
@@ -304,6 +318,7 @@ export function renderConversationSurfaceMessage(message, { formatTime = (value)
   if (type === "reasoning") {
     return `<details class="chat-reasoning" ${identity}><summary>思考过程 · ${escapeHtml(time)}</summary><div>${escapeHtml(message.content)}</div></details>`;
   }
+  if (type === 'tool' && message.native_result?.product_action) return productReceipt(message.native_result,identity);
   if (type === 'tool' && message.native_result?.action === 'scheduled_plan.create') {
     const plan = message.native_result.plan;
     const timing = plan.next_at == null ? '无后续运行' : new Intl.DateTimeFormat('zh-CN', {

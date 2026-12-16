@@ -249,6 +249,28 @@ app.whenReady().then(async () => {
       }
       await shot(route + "-narrow");
     }
+    w.setSize(1280,830);
+    await w.loadFile(path.join(__dirname,'product-chat.html'));
+    await click('#body button');
+    await click('#rail button:nth-of-type(4)');
+    await fill('demoDraft','核对反馈和发布记录');
+    await click('#b');
+    await check("document.querySelector('#draft').value===''",'independent product drafts');
+    await click('#body button');
+    await click('#a');
+    await check("document.querySelector('#draft').value==='核对反馈和发布记录' && !document.querySelector('#chip').hidden",'recover reference and input');
+    await click('form button');
+    await check("document.querySelector('#reply').textContent.includes('#15')",'feedback answer');
+    await shot('product-reply');
+    await click('#reply button:last-child');
+    await click('#rail button');
+    await check("document.querySelector('#heading').textContent.includes('Release')",'restore stage');
+    for (const width of [1024,760,390]) {
+      w.setSize(width,820);
+      await wait();
+      await check("document.documentElement.scrollWidth<=innerWidth && document.querySelector('#draft').offsetWidth>0",'product chat '+width);
+    }
+    await shot('product-narrow');
     if (errors.length) throw Error(errors.join("\n"));
     fs.writeFileSync(
       path.join(out, "report.json"),

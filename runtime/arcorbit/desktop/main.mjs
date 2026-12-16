@@ -239,6 +239,7 @@ app.whenReady().then(async () => {
     acceptedSessionKinds:['chat','automation-task'],
     authorizeSession:(session,context)=>chatNative?.authorizeSession(session,context) ?? true,
     getAccountScope: () => workbenchAccountScope(),
+    authorizeProductQuestion: input => chatNative.authorizeProductQuestion(input),
     getTurnContext: input => chatNative.turnContext(input),
     onTurnSettled:async ({sessionId,requestId,cancelled})=>{await chatNative?.settled(sessionId);await projectWorkbench?.settleChat({sessionId,requestId,cancelled});},
     getCodexExecutable: () => codexExecutableResolver.getResolved(),
@@ -374,7 +375,29 @@ app.whenReady().then(async () => {
     inboxCursor = 0;
     await consultationRealtimeAdapter.updateProjects(scope ? [scope] : []);
   };
-  chatNative=createChatNative({release:(...args)=>releaseCoordinator.projectTool(...args),consultations:chatConsultations,listProjectMembers:id=>workshopService.platform.listProjectMembers(id),runManager,workSync:workSyncCoordinator,workbench:projectWorkbench,automation:automationCoordinator,chat:chatCoordinator,getAccountScope:workbenchAccountScope,resolveSceneSkills:root=>sceneSkillManager.resolveScene('chat',root),
+  chatNative=createChatNative({
+    productPlatform:{
+      async runEvidence(id,workspace,task) {
+        const run = await runManager.getRun(id);
+        if (!run || !task || run.project_id !== workspace || String(run.task_id) !== String(task)) throw Error('执行记录归属已变化。');
+        const result = await runManager.readRunResult(id);
+        return {id,status:run.status,summary:result?.summary,evidence:result?.evidence,commit_hash:result?.commit_hash};
+      },
+      feedback:id=>platformCoordinator.projectFeedback(id),
+      convert:input=>platformCoordinator.convertFeedbackV2ToTask(input),
+      reply:input=>platformCoordinator.sendFeedbackV2Reply(input),
+      messages:input=>platformCoordinator.getFeedbackV2Messages(input),
+      idea:(id,tool,args)=>productCoordinator.tool(id,{tool,arguments:args}),
+      async materials(project) {
+        const snapshot = await productCoordinator.snapshot();
+        const item = snapshot.records.find(p=>String(p.remote_project_id)===project);
+        if (!item) throw Error('当前产品没有可访问的 Idea 资料。');
+        const detail = await productCoordinator.detail(item.id);
+        if (String(detail.remote_project_id)!==project) throw Error('资料所属产品已变化。');
+        return {id:item.id,record:detail.record,plan:detail.plan,approved_digest:detail.approved_digest};
+      }
+    },
+    release:(...args)=>releaseCoordinator.projectTool(...args),consultations:chatConsultations,listProjectMembers:id=>workshopService.platform.listProjectMembers(id),runManager,workSync:workSyncCoordinator,workbench:projectWorkbench,automation:automationCoordinator,chat:chatCoordinator,getAccountScope:workbenchAccountScope,resolveSceneSkills:root=>sceneSkillManager.resolveScene('chat',root),
     scheduledPlans:{
       projects: scope => scheduledTaskManagement.projects(scope),
       createFromChat: (input, context) => scheduledTaskManagement.createFromChat(input, context)

@@ -1,7 +1,10 @@
+import {createProductConversation} from './product-conversation.mjs';
+import { createWorkspaceSidebar } from './workspace-sidebar.mjs';
 import {executionItems,belongsToAutoChat} from './auto-chat-context.mjs';
 import { createChatWorkSurface } from './chat-work-surface.mjs';
 import { createAutomationDecisionReviews } from './automation-decision-reviews.mjs';
 import { createChatConsultationSurface } from './chat-consultation-surface.mjs';
+import { productExecutionCounts } from './conversation-executions.mjs';
 import { chatSessionStatuses, createChatSessionDecisionStatus } from './chat-session-status.mjs';
 import { createConversationExecutionSurface } from './conversation-execution-surface.mjs';
 import { createNetworkSettingsForm } from './network-settings-form.mjs';
@@ -316,16 +319,38 @@ const chatScopeController = createChatScopeController({
   keepAuthorizedSessions: true,
   isCurrentSnapshot: chatSnapshotMatchesAccount
 });
-async function selectProductWorkspace(projectId, { skipProduct = false } = {}) {
+const productViews = new Map();
+function productViewKey() {
+  const project = sidebarWorkspace();
+  return JSON.stringify([chatAccountScope(),state.selectedProjectId,project?.local_project_id || '']);
+}
+function switchProductView(id) {
+  const fields = ['platformWorkFilter','platformWorkFilters','selectedState','workQueryOffset',
+    'selectedPlatformTaskId','feedbackFilter','feedbackState','feedbackSort','selectedFeedbackId'];
+  productViews.set(productViewKey(),{
+    fields:structuredClone(Object.fromEntries(fields.map(k => [k,state[k]]))),
+    work:els.platformWorkTable.scrollTop, feedback:els.ordinaryFeedbackTable.scrollTop
+  });
+  state.selectedProjectId = id;
+  const view = productViews.get(productViewKey());
+  Object.assign(state,view?.fields || {
+    platformWorkFilter:'',platformWorkFilters:defaultWorkFilters(),selectedState:'pending',workQueryOffset:0,
+    selectedPlatformTaskId:'',feedbackFilter:'',feedbackState:'all',feedbackSort:'newest',selectedFeedbackId:''
+  });
+  markPlatformTaskSelectionIntent();
+  clearTimeout(workFilterTimer);
+  state.workQuery = {key:'',projection:null,loading:false,error:''};
+  state.restoreWorkScroll = view?.work || 0;
+  state.restoreFeedbackScroll = view?.feedback || 0;
+}
+async function selectProductWorkspace(projectId, { skipProduct = false, navigating = false } = {}) {
   scheduledReferencedProject = null;
   projectId = String(projectId || 'all');
   if (state.selectedProjectId === projectId) return;
   productWorkspace.closeDetails(false);
-  state.selectedProjectId = projectId;
+  switchProductView(projectId);
   state.selectedTaskId = '';
-  setPlatformTaskSelectionIntent('');
-  state.selectedFeedbackId = '';
-  state.workQueryOffset = 0;
+  if (navigating) return;
   if (state.page === 'work') await refreshWorkQuery();
   else render();
   if (!skipProduct && ['product-detail', 'idea', 'idea-add'].includes(state.page)) await productSurface.scopeChanged();
@@ -360,6 +385,17 @@ const productSurface = createProductSurface({
   }
 });
 let scheduledReferencedProject = null;
+const placeSidebar = createWorkspaceSidebar(document);
+function stageKey(id) {
+  return JSON.stringify(['arcorbit.stage', chatAccountScope(), String(id)]);
+}
+function restoredStage(id, fallback = 'scheduled') {
+  try {
+    const page = localStorage.getItem(stageKey(id));
+    if (page && productStage(page) === page) return page;
+  } catch {}
+  return fallback;
+}
 const productWorkspace = createProductWorkspace({
   root: document.getElementById('productWorkspace'),
   getProjects: () => state.platform.projects,
@@ -367,10 +403,10 @@ const productWorkspace = createProductWorkspace({
   selectProject: id => runAction(async () => {
     if (scheduledReferencedProject?.id === id) return;
     scheduledReferencedProject = null;
-    const inIdea = productStage(state.page) === 'idea';
-    await selectProductWorkspace(id);
-    if (inIdea && state.page === 'idea-add') await showPage('idea');
-    else render();
+    const target = restoredStage(id);
+    if (state.page === target && state.selectedProjectId === String(id)) return;
+    await selectProductWorkspace(id, { navigating: true });
+    if (state.selectedProjectId === String(id)) await showPage(target);
   }),
   getLocalIdeas: productSurface.localIdeas,
   openLocalIdea: productSurface.openLocalIdea,
@@ -445,6 +481,62 @@ scheduledSourceButton.onclick = () => runAction(async () => {
   if (!source || sessionId !== selectedChatSession()?.id) throw new Error('来源计划不可用。');
   await showScheduledPlan(source.plan_id);
 });
+document.getElementById('productWorkspace').addEventListener('click', event => {
+  const retry = event.target.closest('[data-recover-feedback]');
+  if (retry) {
+    const {sourceProject:project,recoverFeedback:id,recoverAction:action} = retry.dataset;
+    const inline = retry.closest('#productConversation');
+    if (!includesProject(chatAccountProjectScope(),project) ||
+        (inline ? String(state.selectedProjectId) : selectedChatSession()?.remote_project_id) !== project) {
+      return showToast('来源范围已变化，请重新打开反馈。');
+    }
+    const text = '请先核对反馈 #' + id + (action === 'feedback.convert' ?
+      ' 是否已转待办。已关联时返回原待办，未关联才按上次内容重新转待办。' :
+      ' 的沟通记录，确认上次回复是否送达。先不重发。');
+    const input = inline ? inline.querySelector('textarea') : els.chatInput;
+    if (input.disabled || input.readOnly || input.value.trim()) return showToast('请先处理当前输入，原草稿已保留。');
+    input.value = text;
+    input.dispatchEvent(new Event('input',{bubbles:true}));
+    input.focus();
+    return;
+  }
+  const source = event.target.closest('[data-product-source]');
+  if (!source) return;
+  const {sourceProject:project,sourceId:id,productSource:kind} = source.dataset;
+  void runAction(async () => {
+    if (!includesProject(chatAccountProjectScope(),project)) throw Error('来源产品已不可访问。');
+    if (kind === 'task') return openWorkTaskReference(workTaskReference({project_id:project,id}));
+    await selectProductWorkspace(project,{navigating:true});
+    const account = chatAccountScope();
+    if (String(state.selectedProjectId) !== project) return;
+    if (kind === 'idea') return showPage('idea');
+    if (kind === 'release') {
+      await showPage('release');
+      return releaseSurface.openRun(project,id);
+    }
+    await showPage(kind === 'feedback' ? 'feedback' : 'command');
+    const page = state.page;
+    await refreshSnapshot();
+    if (account !== chatAccountScope() || state.selectedProjectId !== project || state.page !== page) return;
+    if (kind === 'feedback') {
+      const item = findFeedback(id);
+      if (String(item.project_id) !== project) throw Error('反馈来源已变化。');
+      state.feedbackFilter = '';
+      state.feedbackState = 'all';
+      state.selectedFeedbackId = id;
+      renderPlatformFeedback();
+      openProductFeedbackDetail(id);
+      return;
+    }
+    const match = item => String(item.project_id) === project && String(item.execution_id || item.history_id || item.id) === id;
+    const history = state.snapshot.execution_history?.find(match);
+    if (history) return openWorkbench('review',history.run_id,{historyId:history.history_id,task:state.snapshot.tasks.find(t=>String(t.id)===String(history.task_id))});
+    const active = state.snapshot.active_executions?.find(match);
+    if (!active) throw Error('执行记录不可用。');
+    state.snapshot = await api.selectAutomationExecution(active.execution_id);
+    renderCommandCenter();
+  });
+});
 els.chatTranscript.addEventListener('click', event => {
   const button = event.target.closest('[data-scheduled-plan]');
   if (button) void runAction(() => showScheduledPlan(button.dataset.scheduledPlan));
@@ -518,6 +610,12 @@ const conversationExecutions = createConversationExecutionSurface({
   getIdentity: conversationExecutionIdentity,
   getRuntime: () => conversationRuntimeAccount && conversationRuntimeAccount === chatAccountScope() ? state.snapshot : null,
   getDecisions: chatSessionDecisions.records,
+  onSnapshot: (chat, runtime, decisions) => {
+    productWorkspace.renderCounts(productExecutionCounts({
+      sessions: chat && chatSnapshotMatchesAccount(chat) ? chat.sessions : [], runtime: runtime || {}, decisions,
+      workspaces: state.platform.projects,
+    }));
+  },
   openChat: async (sessionId, projectId) => {
     const opening = ++taskChatOpenVersion;
     const scopeKey = chatAccountProjectScope().key;
@@ -635,6 +733,46 @@ function chatState() {
     native_context:{capability:null,refs:[]}, error:'', retry_client_request_id:'', sending:false };
 }
 
+const productConversation = createProductConversation({
+  refreshList: () => void refreshChat({quiet:true}).catch(error => showToast(error.message)),
+  api,
+  scope() {
+    const project = sidebarWorkspace();
+    const product = String(project?.id || '');
+    const workspace = project?.local_project_id || state.platform.product_workspaces?.find(w => String(w.id) === product)?.local_project_id || '';
+    const stage = productStage(state.page);
+    const feedback = stage === 'feedback' && state.platform.feedback_v1?.find(f =>
+      String(f.id) === String(state.selectedFeedbackId) && String(f.project_id) === product);
+    const task = stage === 'work' && [...(state.workQuery.projection?.tasks || []), ...state.platform.tasks]
+      .find(t => String(t.id) === String(state.selectedPlatformTaskId) && String(t.project_id) === product);
+    return {product, workspace, account:chatAccountScope(), stage:stage === 'scheduled' ? '' : stage,
+      sessions:chatState().snapshot.sessions, chatId:chatState().owner.session_id, inChat:state.page === 'chat',
+      reference:feedback && workspace ? {kind:'feedback',id:String(feedback.id),project_id:workspace,
+        remote_project_id:product,updated_at:feedback.updated_at,label:'反馈 #' + feedback.id} : task && workspace ? {kind:'task',id:String(task.id),project_id:workspace,label:'待办 #' + task.id} : null};
+  },
+  async expand(s) {
+    const opening = ++taskChatOpenVersion;
+    s.detail = productWorkspace.isDetailOpen('work') && state.selectedPlatformTaskId;
+    s.feedback = productWorkspace.isDetailOpen('feedback') && state.selectedFeedbackId;
+    s.scroll = [...document.querySelectorAll('#productWorkspace .app-view.is-active *')]
+      .filter(el => el.scrollTop || el.scrollLeft).map(el => [el,el.scrollLeft,el.scrollTop]);
+    await globalThis.arcorbitChatFiles.chats.openSession(s.id);
+    if (opening !== taskChatOpenVersion || s.account !== chatAccountScope() ||
+        s.product !== String(state.selectedProjectId) || s.bucket.id !== s.id || selectedChatSession()?.id !== s.id) return;
+    globalThis.arcorbitChatFiles.showChat({followOwner:true});
+    showPage('chat');
+  },
+  async restore(s) {
+    await showPage(s.stage);
+    if (s.account !== chatAccountScope() || s.product !== String(state.selectedProjectId) || s.stage !== productStage(state.page)) return;
+    if (s.feedback && state.selectedFeedbackId === s.feedback) openProductFeedbackDetail(s.feedback);
+    if (s.detail && state.selectedPlatformTaskId === s.detail) openProductWorkDetail(s.detail);
+    requestAnimationFrame(() => {
+      if (s.account === chatAccountScope() && s.product === String(state.selectedProjectId) && s.stage === productStage(state.page))
+        for (const [el,x,y] of s.scroll) if (el.isConnected) el.scrollTo(x,y);
+    });
+  }
+});
 boot();
 
 async function boot() {
@@ -742,6 +880,8 @@ async function boot() {
     scheduleRefresh();
   });
   api.onChatEvent((event) => {
+    productConversation.changed(event || {});
+    if (event?.type === 'chat.native.updated' && ['feedback','work','command'].includes(state.page)) scheduleRefresh();
     if (event?.type === "chat.draft.changed") return;
     if (event?.type === "chat.session.execution_changed") {
       conversationExecutions.scheduleRefresh();
@@ -1051,15 +1191,7 @@ function wireEvents() {
     }
   });
   els.newChatButton.addEventListener("click", () => runAction(async () => {
-    const projectId = defaultChatDraftProject()?.id || "";
-    setChatSessionMenuOpen(false);
-    chatScopeController.capture();
-    await globalThis.arcorbitChatFiles.chats.newPage(projectId, state.settings.codex.chat);
-    globalThis.arcorbitChatFiles.showChat();
-    chatScopeController.capture();
-    setChatSessionsOpen(false);
-    renderChat();
-    els.chatInput.focus();
+    await createSidebarChat(sidebarDraftProject()?.id);
   }));
   els.renameChatButton.addEventListener("click", () => runAction(async () => {
     const session = selectedChatSession();
@@ -1090,7 +1222,7 @@ function wireEvents() {
     input: els.chatInput, sendButton: els.chatSendButton, stopButton: els.chatStopButton, hint: els.chatComposerHint,
     onInput: text => { chatStateCoordinator.setDraft(text); globalThis.arcorbitChatFiles?.chats.capture(); renderChatComposer({ inputOnly: true }); },
     onSend: sendChat,
-    onStop: async () => { if (selectedChatSession()) await chatStateCoordinator.interruptCurrentSession(); renderChat(); },
+    onStop: async () => { if (selectedChatSession()) await chatStateCoordinator.interruptCurrentSession(); chatWorkSurface?.refresh(); renderChat(); },
     performAction: runAction
   });
   for (const input of [els.chatCodexModel, els.chatCodexEffort]) {
@@ -1679,7 +1811,7 @@ async function refreshSnapshot({ quiet = false, surface = "all", afterMutation =
       state.organizationSection = state.organizationScopeId === "personal" ? "projects" : "overview";
     }
     state.authentication = authentication;
-    if (identityChanged && state.page === 'chat') void refreshChat({ quiet:true, resetOwner:true }).catch(() => {});
+    if (identityChanged && (state.page === 'chat' || isProductWorkspacePage(state.page))) void refreshChat({ quiet:true, resetOwner:true }).catch(() => {});
     if (!workSurface) {
       const account = chatAccountScope();
       conversationRuntimeAccount = account && String(snapshot.user?.id) === String(platform.user?.id) ? account : '';
@@ -1729,7 +1861,13 @@ async function refreshWorkQuery({ quiet = false } = {}) {
     if (healthVersion === (state.workSyncHealthVersion || 0)) {
       state.snapshot = { ...state.snapshot, synced_at: projection.synced_at, realtime: projection.realtime, errors: projection.errors || [] };
     }
-    if (state.page === "work") renderWorkSurface();
+    if (state.page === "work") {
+      renderWorkSurface();
+      if (state.restoreWorkScroll != null) {
+        els.platformWorkTable.scrollTop = state.restoreWorkScroll;
+        state.restoreWorkScroll = null;
+      }
+    }
     return projection;
   } catch (error) {
     if (workQueryState.isCurrent(request)) {
@@ -2005,7 +2143,6 @@ function toggleChatActivity(id) {
 }
 
 function renderChatSessionStatuses() {
-  if (state.page !== 'chat') return;
   const sessions = chatState().snapshot.sessions;
   const runtime = chatAccountScope() && String(state.snapshot.user?.id) === String(state.platform.user?.id)
     ? state.snapshot : null;
@@ -2032,6 +2169,30 @@ function chatListProjectKey(id) {
   return JSON.stringify([chatAccountScope(), chatListMode, chatListMode === 'all' && Boolean(chatListSearch.trim()), id]);
 }
 
+function sidebarWorkspace() {
+  const id = String(state.selectedProjectId || 'all');
+  if (id === 'all') return null;
+  return state.platform.projects.find(p => String(p.id) === id) || { id };
+}
+async function createSidebarChat(projectId) {
+  if (!projectId || !chatWorkspaceProjects().some(p => p.id === projectId)) return;
+  const opening = ++taskChatOpenVersion;
+  const account = chatAccountScope();
+  setChatSessionMenuOpen(false);
+  chatScopeController.capture();
+  await globalThis.arcorbitChatFiles.chats.newPage(projectId, state.settings.codex.chat);
+  if (opening !== taskChatOpenVersion || account !== chatAccountScope() || chatState().owner.project_id !== projectId) return;
+  globalThis.arcorbitChatFiles.showChat();
+  chatScopeController.capture();
+  if (isProductWorkspacePage(state.page)) showPage('chat');
+  setChatSessionsOpen(false);
+  renderChat();
+  els.chatInput.focus();
+}
+function sidebarDraftProject() {
+  const workspace = sidebarWorkspace();
+  return workspace ? chatWorkspaceProjects().find(p => p.id === workspace.local_project_id) : defaultChatDraftProject();
+}
 function renderChatSessionGroups(chat) {
   const available = new Set(chatWorkspaceProjects().map(project => project.id));
   const sessionProjects = new Set(chat.snapshot.sessions.map(session => session.project_id));
@@ -2040,7 +2201,12 @@ function renderChatSessionGroups(chat) {
     .filter(project => !available.has(String(project.local_project_id || project.id)))
     .map(project => [`remote:${project.id}`, project]));
   for (const [id, project] of unboundProjects) projects.push({ id, name: project.name });
-  const groups = chatSessionListGroups({ sessions: chat.snapshot.sessions, projects, mode: chatListMode, search: chatListSearch });
+  const workspace = sidebarWorkspace();
+  const allowed = id => !workspace || id === workspace.local_project_id || id === 'remote:' + workspace.id;
+  const groups = chatSessionListGroups({
+    sessions: chat.snapshot.sessions.filter(s => allowed(s.project_id)),
+    projects: projects.filter(p => allowed(p.id)), mode: chatListMode, search: chatListSearch
+  });
   return groups.map(group => {
     const key = chatListProjectKey(group.project_id);
     const visibility = chatSessionVisibility(group, {
@@ -2060,7 +2226,70 @@ function renderChatSessionGroups(chat) {
   }).join("");
 }
 
+function renderWorkspaceSessions(chat) {
+  els.newChatButton.disabled = !sidebarDraftProject();
+  const sessionList = renderChatSessionGroups(chat) || `<div class="chat-empty-list">${chatListMode === 'active' ? '暂无活跃会话' : chatListSearch.trim() ? '没有匹配的会话' : '还没有对话'}</div>`;
+  if (sessionList !== renderedChatSessionList) {
+    const listScroll = els.chatSessionList.scrollTop;
+    const focused = els.chatSessionList.contains(document.activeElement) ? document.activeElement : null;
+    const focusedProject = focused?.closest('[data-chat-project-group]')?.dataset.chatProjectGroup;
+    const focusedAction = focused && ['chatSessionId','chatActivityId','chatGitProject','chatHistoryProjectId','chatProjectToggle','chatNewProjectId','chatBindProjectId'].find(key => focused.dataset[key]);
+    const focusedId = focusedAction && focused.dataset[focusedAction];
+    const previousGroup = focused?.closest('[data-chat-project-group]');
+    const rowIndex = [...(previousGroup?.querySelectorAll('.chat-session-row') || [])].indexOf(focused?.closest('.chat-session-row'));
+    cancelChatSessionSwipe();
+    els.chatSessionList.innerHTML = sessionList;
+    els.chatSessionList.scrollTop = listScroll;
+    if (focusedId) {
+      const buttons = [...els.chatSessionList.querySelectorAll('button')];
+      const projectButton = buttons.find(button => button.dataset.chatProjectToggle === focusedProject);
+      const nextRows = projectButton?.closest('[data-chat-project-group]')?.querySelectorAll('.chat-session-row');
+      const sibling = rowIndex < 0 || !nextRows?.length ? null : nextRows[Math.min(rowIndex, nextRows.length - 1)];
+      const fallback = sibling?.querySelector(focusedAction === 'chatActivityId' ? '[data-chat-activity-id]' : '[data-chat-session-id]');
+      (buttons.find(button => button.dataset[focusedAction] === focusedId) || fallback || projectButton
+        || document.querySelector('[data-chat-list-mode][aria-pressed="true"]'))?.focus({ preventScroll: true });
+    }
+    renderedChatSessionList = sessionList;
+    els.chatSessionList.querySelectorAll("[data-chat-session-id]").forEach((button) => button.addEventListener("click", () => runAction(async () => {
+      setChatSessionMenuOpen(false);
+      chatScopeController.capture();
+      const opening = ++taskChatOpenVersion;
+      const account = chatAccountScope();
+      await globalThis.arcorbitChatFiles.chats.openSession(button.dataset.chatSessionId);
+      if (opening !== taskChatOpenVersion || account !== chatAccountScope()
+          || selectedChatSession()?.id !== button.dataset.chatSessionId) return;
+      globalThis.arcorbitChatFiles.showChat({ followOwner: true });
+      chatScopeController.capture();
+      if (isProductWorkspacePage(state.page)) showPage('chat');
+      setChatSessionsOpen(false);
+      els.chatInput.focus();
+      renderChat();
+      if (selectedChatSession()?.id === button.dataset.chatSessionId) conversationExecutions.markViewed(button.dataset.chatSessionId);
+    })));
+    els.chatSessionList.querySelectorAll("[data-chat-new-project-id]").forEach(button => button.addEventListener("click", () => runAction(async () => {
+      await createSidebarChat(button.dataset.chatNewProjectId);
+    })));
+    els.chatSessionList.querySelectorAll("[data-chat-bind-project-id]").forEach(button =>
+      button.addEventListener("click", () => runAction(() => openChatWorkspaceSetup(button.dataset.chatBindProjectId))));
+    els.chatSessionList.querySelectorAll("[data-chat-git-project]").forEach(button=>button.addEventListener("click",()=>runAction(async()=>{const id=button.dataset.chatGitProject;if(id!==selectedChatProject()?.id){await globalThis.arcorbitChatFiles.chats.newPage(id,state.settings.codex.chat);renderChat();}if (isProductWorkspacePage(state.page)) showPage("chat");chatGitSurface.open(id);})));
+    els.chatSessionList.querySelectorAll("[data-chat-project-toggle]").forEach(button => button.addEventListener("click", () => {
+      const id = chatListProjectKey(button.dataset.chatProjectToggle);
+      if (collapsedChatProjectIds.has(id)) collapsedChatProjectIds.delete(id);
+      else { collapsedChatProjectIds.add(id); chatProjectLimits.delete(id); }
+      renderChat();
+    }));
+    els.chatSessionList.querySelectorAll("[data-chat-history-project-id]").forEach((button) => button.addEventListener("click", () => {
+      const projectId = chatListProjectKey(button.dataset.chatHistoryProjectId);
+      chatProjectLimits.set(projectId, (chatProjectLimits.get(projectId) || CHAT_SESSION_PREVIEW_LIMIT) + CHAT_SESSION_PREVIEW_LIMIT);
+      renderedChatSessionList = "";
+      renderChat();
+    }));
+  }
+  renderChatSessionStatuses();
+}
+
 function renderChat() {
+  productConversation.render();
   void chatSessionDecisions.sync();
   consultationSurface?.render();
   if(autoChatTarget)renderAutoChat();
@@ -2100,68 +2329,7 @@ function renderChat() {
   els.chatProjectMenuButton.setAttribute('aria-label', `选择项目：${projectLabel}`);
   els.chatProjectMenuButton.hidden = Boolean(session);
   els.chatProjectMenuButton.disabled = chatWorkspaceProjects().length === 0;
-  els.newChatButton.disabled = chatWorkspaceProjects().length === 0;
-  const sessionList = renderChatSessionGroups(chat) || `<div class="chat-empty-list">${chatListMode === 'active' ? '暂无活跃会话' : chatListSearch.trim() ? '没有匹配的会话' : '还没有对话'}</div>`;
-  if (sessionList !== renderedChatSessionList) {
-    const listScroll = els.chatSessionList.scrollTop;
-    const focused = els.chatSessionList.contains(document.activeElement) ? document.activeElement : null;
-    const focusedProject = focused?.closest('[data-chat-project-group]')?.dataset.chatProjectGroup;
-    const focusedAction = focused && ['chatSessionId','chatActivityId','chatGitProject','chatHistoryProjectId','chatProjectToggle','chatNewProjectId','chatBindProjectId'].find(key => focused.dataset[key]);
-    const focusedId = focusedAction && focused.dataset[focusedAction];
-    const previousGroup = focused?.closest('[data-chat-project-group]');
-    const rowIndex = [...(previousGroup?.querySelectorAll('.chat-session-row') || [])].indexOf(focused?.closest('.chat-session-row'));
-    cancelChatSessionSwipe();
-    els.chatSessionList.innerHTML = sessionList;
-    els.chatSessionList.scrollTop = listScroll;
-    if (focusedId) {
-      const buttons = [...els.chatSessionList.querySelectorAll('button')];
-      const projectButton = buttons.find(button => button.dataset.chatProjectToggle === focusedProject);
-      const nextRows = projectButton?.closest('[data-chat-project-group]')?.querySelectorAll('.chat-session-row');
-      const sibling = rowIndex < 0 || !nextRows?.length ? null : nextRows[Math.min(rowIndex, nextRows.length - 1)];
-      const fallback = sibling?.querySelector(focusedAction === 'chatActivityId' ? '[data-chat-activity-id]' : '[data-chat-session-id]');
-      (buttons.find(button => button.dataset[focusedAction] === focusedId) || fallback || projectButton
-        || document.querySelector('[data-chat-list-mode][aria-pressed="true"]'))?.focus({ preventScroll: true });
-    }
-    renderedChatSessionList = sessionList;
-    els.chatSessionList.querySelectorAll("[data-chat-session-id]").forEach((button) => button.addEventListener("click", () => runAction(async () => {
-      setChatSessionMenuOpen(false);
-      chatScopeController.capture();
-      await globalThis.arcorbitChatFiles.chats.openSession(button.dataset.chatSessionId);
-      globalThis.arcorbitChatFiles.showChat({ followOwner: true });
-      chatScopeController.capture();
-      setChatSessionsOpen(false);
-      els.chatInput.focus();
-      renderChat();
-      if (selectedChatSession()?.id === button.dataset.chatSessionId) conversationExecutions.markViewed(button.dataset.chatSessionId);
-    })));
-    els.chatSessionList.querySelectorAll("[data-chat-new-project-id]").forEach(button => button.addEventListener("click", () => runAction(async () => {
-      const projectId = button.dataset.chatNewProjectId;
-      if (!chatWorkspaceProjects().some(project => project.id === projectId)) return;
-      chatScopeController.capture();
-      await globalThis.arcorbitChatFiles.chats.newPage(projectId, state.settings.codex.chat);
-      globalThis.arcorbitChatFiles.showChat();
-      chatScopeController.capture();
-      setChatSessionsOpen(false);
-      renderChat();
-      els.chatInput.focus();
-    })));
-    els.chatSessionList.querySelectorAll("[data-chat-bind-project-id]").forEach(button =>
-      button.addEventListener("click", () => runAction(() => openChatWorkspaceSetup(button.dataset.chatBindProjectId))));
-    els.chatSessionList.querySelectorAll("[data-chat-git-project]").forEach(button=>button.addEventListener("click",()=>runAction(async()=>{const id=button.dataset.chatGitProject;if(id!==selectedChatProject()?.id){await globalThis.arcorbitChatFiles.chats.newPage(id,state.settings.codex.chat);renderChat();}chatGitSurface.open(id);})));
-    els.chatSessionList.querySelectorAll("[data-chat-project-toggle]").forEach(button => button.addEventListener("click", () => {
-      const id = chatListProjectKey(button.dataset.chatProjectToggle);
-      if (collapsedChatProjectIds.has(id)) collapsedChatProjectIds.delete(id);
-      else { collapsedChatProjectIds.add(id); chatProjectLimits.delete(id); }
-      renderChat();
-    }));
-    els.chatSessionList.querySelectorAll("[data-chat-history-project-id]").forEach((button) => button.addEventListener("click", () => {
-      const projectId = chatListProjectKey(button.dataset.chatHistoryProjectId);
-      chatProjectLimits.set(projectId, (chatProjectLimits.get(projectId) || CHAT_SESSION_PREVIEW_LIMIT) + CHAT_SESSION_PREVIEW_LIMIT);
-      renderedChatSessionList = "";
-      renderChat();
-    }));
-  }
-  renderChatSessionStatuses();
+  renderWorkspaceSessions(chat);
   // Update status groups in place so a background refresh cannot replace a pressed entry.
   renderChatGitState();
   els.chatTitle.textContent = session?.title || "新对话";
@@ -2438,10 +2606,12 @@ function renderPageVisibility() {
   if (!['idea', 'idea-add', 'product-detail'].includes(state.page)) productSurface.hide();
   if(state.page==='chat')chatConversationSurface.setSuspended(Boolean(globalThis.arcorbitChatFiles?.fileActive()));
   const workspaceActive = isProductWorkspacePage(state.page);
+  placeSidebar(state.page === 'chat');
   renderProductWorkspace();
+  if (workspaceActive) { void chatSessionDecisions.sync(); renderWorkspaceSessions(chatState()); }
   if (workspaceActive) void productSurface.loadSidebar().catch(() => {});
   document.querySelectorAll("#legacyPagesMenu [data-page]").forEach((button) => {
-    button.classList.toggle("is-active", button.dataset.page === (workspaceActive ? "product" : state.page));
+    button.classList.toggle("is-active", button.dataset.page === (workspaceActive || state.page === "chat" ? "product" : state.page));
   });
   document.querySelectorAll("#productWorkspaceStages [data-page]").forEach((button) => {
     button.classList.toggle("is-active", button.dataset.page === productStage(state.page));
@@ -2449,6 +2619,11 @@ function renderPageVisibility() {
 }
 
 function renderProductWorkspace() {
+  productConversation.render();
+  const stage = productStage(state.page);
+  if (stage && !scheduledReferencedProject && chatAccountScope()) {
+    try { localStorage.setItem(stageKey(state.selectedProjectId), stage); } catch {}
+  }
   productWorkspace.render(state.page, scheduledReferencedProject?.id || state.selectedProjectId, scheduledReferencedProject, productPageScope().key);
 }
 
@@ -2786,7 +2961,7 @@ function renderPlatformWork() {
   els.workStateFilters.querySelectorAll("[data-work-state]").forEach((button) => button.addEventListener("click", () => openWorkState(button.dataset.workState)));
   const stateTasks = scopedTasks.filter((task) => task.state === state.selectedState);
   const tasks = scopedTasks.some((task) => Number.isInteger(task.tree_depth)) ? scopedTasks : rankTasks(stateTasks);
-  if (!tasks.some((task) => String(task.id) === String(state.selectedPlatformTaskId))) state.selectedPlatformTaskId = String(tasks[0]?.id || "");
+  if (!state.workQuery.loading && !tasks.some((task) => String(task.id) === String(state.selectedPlatformTaskId))) state.selectedPlatformTaskId = String(tasks[0]?.id || "");
   const selectedTask = tasks.find((task) => String(task.id) === String(state.selectedPlatformTaskId)) || null;
   const table = tasks.length ? `<table class="data-table platform-work-table"><colgroup><col style="width:90px"><col><col style="width:130px"><col style="width:92px"><col style="width:72px"><col style="width:100px"></colgroup><thead><tr><th>待办</th><th>内容</th><th>产品</th><th>状态</th><th>优先级</th><th>执行人</th></tr></thead><tbody>${tasks.map((task) => { const depth = Math.max(0, Number(task.tree_depth || 0)); const lineageOnly = task.state !== state.selectedState || task.tree_matched === false; const rowContext = [lineageOnly ? "用于补全层级" : "", task.tags ? `标签：${Array.isArray(task.tags) ? task.tags.join(" · ") : task.tags}` : ""].filter(Boolean).join(" · "); return `<tr class="${String(task.id) === state.selectedPlatformTaskId ? "selected" : ""} ${lineageOnly ? "tree-lineage" : ""}" data-platform-task-select="${escapeHtml(task.id)}"><td class="queue-number">${escapeHtml(task.id)}</td><td class="task-title-cell" style="--task-tree-depth:${depth}" title="${escapeHtml(rowContext)}"><span class="task-tree-title">${depth ? "↳ " : ""}${escapeHtml(displayTaskTitle(task))}</span></td><td>${escapeHtml(task.project_name)}</td><td><span class="status-pill ${escapeHtml(task.state)}">${escapeHtml(STATE_LABELS[task.state] || task.state)}</span></td><td>${escapeHtml(formatPriority(task.priority))}</td><td>${escapeHtml(taskExecutorName(task))}</td></tr>`; }).join("")}</tbody></table>` : `<div class="empty-state">${state.workQuery.loading ? "正在载入与当前查询匹配的待办…" : state.workQuery.error ? `加载失败：${escapeHtml(state.workQuery.error)}` : "当前范围或筛选条件下没有待办。"}</div>`;
   const windowInfo = projection.window || { offset: 0, returned: tasks.length, total: tasks.length, has_more: false };
@@ -3022,6 +3197,7 @@ function openProductWorkDetail(taskId) {
 }
 
 function renderPlatformWorkInspector(task) {
+  productConversation.render();
   if (productWorkspace.isDetailOpen('work')) renderTaskDetail(task, els.platformWorkInspector);
 }
 
@@ -3376,6 +3552,7 @@ function renderPlatformFeedback() {
   });
   const ordinary = [...filtered].sort(compareFeedbackItems);
   if (!ordinary.some((item) => String(item.id) === String(state.selectedFeedbackId))) state.selectedFeedbackId = String(ordinary[0]?.id || "");
+  productConversation.render();
   const selected = ordinary.find((item) => String(item.id) === String(state.selectedFeedbackId)) || null;
   const managementUnread = (state.platform.product_workspaces || []).filter(platformItemMatchesSelectedProject).reduce((total, workspace) => total + Number(workspace.feedback_management?.unread_count || 0), 0);
   els.feedbackListSummary.textContent = `${filtered.length === scoped.length ? `${scoped.length} 条` : `${filtered.length} / ${scoped.length} 条`}${managementUnread ? ` · ${managementUnread} 未读` : ""}`;
@@ -3393,10 +3570,15 @@ function renderPlatformFeedback() {
     els.ordinaryFeedbackTable.scrollTop = scrollTop;
     if (focused) [...els.ordinaryFeedbackTable.querySelectorAll("[data-feedback-select]")].find(button => button.dataset.feedbackSelect === focused)?.focus({ preventScroll: true });
   }
+  if (state.page === 'feedback' && state.restoreFeedbackScroll != null) {
+    els.ordinaryFeedbackTable.scrollTop = state.restoreFeedbackScroll;
+    state.restoreFeedbackScroll = null;
+  }
   if (productWorkspace.isDetailOpen('feedback')) renderFeedbackInspector(selected);
 }
 
 function renderFeedbackInspector(feedback) {
+  productConversation.render();
   const currentScroll = els.feedbackInspector.querySelector(".feedback-inspector-scroll");
   const sameFeedback = feedback && currentScroll?.dataset.feedbackId === String(feedback.id) && currentScroll?.dataset.feedbackProject === String(feedback.project_id);
   const previousScrollTop = sameFeedback ? currentScroll.scrollTop : 0;
@@ -5825,12 +6007,23 @@ async function openAutoChat(item) {
   }
   const opening=++taskChatOpenVersion;
   await chatStateCoordinator.flushDraft();
-  const result=await api.chatNativeOpen({project_id:autoWorkspace(item),task_id:String(item.task_id)});
+  if (opening !== taskChatOpenVersion) return;
+  const known = chatState().snapshot.sessions.find(s => s.id === item.session_id &&
+    s.project_id === autoWorkspace(item) && String(s.task_id) === String(item.task_id) &&
+    (!s.remote_project_id || String(s.remote_project_id) === String(item.project_id)));
+  const result = known ? { session_id: known.id } : await api.chatNativeOpen({
+    project_id: autoWorkspace(item), task_id: String(item.task_id),
+    ...(item.session_id ? { existing_only: true, remote_project_id: String(item.project_id) } : {})
+  });
+  if (item.session_id && result.session_id !== item.session_id) throw Error('执行会话已变化，请刷新后重试。');
   if(opening!==taskChatOpenVersion)return;
   await chatStateCoordinator.selectSession(result.session_id);
   if(opening!==taskChatOpenVersion)return;
   chatTaskPanelMode='detail';
   globalThis.arcorbitChatFiles?.showChat();
+  const selected = selectedChatSession();
+  if (selected?.id !== result.session_id || selected.project_id !== autoWorkspace(item)
+      || String(selected.task_id) !== String(item.task_id)) throw Error('执行会话与当前工作区不匹配。');
   const target={...item,session_id:result.session_id,run:item.active_run || null};
   autoChatListProject = String(item.project_id || item.source_project_id || state.selectedProjectId);
   showPage('chat',target);
@@ -6173,7 +6366,7 @@ function showPage(page, autoTarget=null) {
     ++scheduledNavigationEpoch;
     scheduledReferencedProject = null;
   }
-  if (page === 'product') page = 'scheduled';
+  if (page === 'product') page = restoredStage(state.selectedProjectId);
   taskChatOpenVersion++;
   autoChatTarget=autoTarget;
   if(autoTarget){
@@ -6218,9 +6411,7 @@ function showPage(page, autoTarget=null) {
     renderPageVisibility();
     renderNavigation();
     renderCommandBar();
-    state.workQueryOffset = 0;
-    refreshWorkQuery().catch((error) => showToast(error.message));
-    return;
+    return refreshWorkQuery().catch((error) => showToast(error.message));
   }
   if (page === "tasks") {
     refreshSnapshot().catch((error) => showToast(error.message));

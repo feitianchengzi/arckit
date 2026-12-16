@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { conversationExecutionRows } from '../desktop/renderer/conversation-executions.mjs';
+import { conversationExecutionRows, productExecutionCounts } from '../desktop/renderer/conversation-executions.mjs';
 
 const projects = [{ id: 'p1', name: '项目一' }, { id: 'p2', name: '项目二' }];
 const session = (id, project, chatTurn, extra = {}) => ({
@@ -78,4 +78,28 @@ test('active Auto fallback requires the same project and workspace, and never bo
   sessions.pop();
   runtime.active_executions[0].execution_kind = 'acceptance_feedback';
   assert.deepEqual(rows(), []);
+});
+
+test('product counters merge Auto and its session, retain other projects and reset on account change', () => {
+  const workspaces = [{ id: 'a', local_project_id: 'p1' }, { id: 'b', local_project_id: 'p2' }];
+  const sessions = [
+    session('one', 'p1', { status: 'running' }, { task_id: '7' }),
+    session('two', 'p1', { status: 'completed' }),
+    session('three', 'p2', { status: 'waiting_approval' }, { task_id: '7' })
+  ];
+  const runtime = {
+    active_executions: [
+      { project_id: 'a', task_id: '7', session_id: 'one', phase: 'running' },
+      { project_id: 'b', task_id: '7', phase: 'running' },
+      { project_id: 'b', task_id: '8', phase: 'awaiting_human' }
+    ],
+    recent_completions: [{ project_id: 'a', task_id: '7', task_state: 'accepted' }]
+  };
+  const counts = productExecutionCounts({ sessions, runtime, workspaces });
+  assert.deepEqual(counts.get('a'), { waiting: 0, running: 1, completed: 1 });
+  assert.deepEqual(counts.get('b'), { waiting: 2, running: 0, completed: 0 });
+  const decisions = [{ project_id: 'a', task_id: '7' }];
+  assert.deepEqual(productExecutionCounts({ sessions, runtime, workspaces, decisions }).get('a'),
+    { waiting: 1, running: 0, completed: 1 });
+  assert.equal(productExecutionCounts({ workspaces }).size, 0);
 });

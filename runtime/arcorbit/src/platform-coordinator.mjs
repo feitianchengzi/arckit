@@ -771,6 +771,11 @@ export function createPlatformCoordinator({ runManager, platformSource, workSync
 
   return {
     getSnapshot,
+    async projectFeedback(projectId) {
+      const result = await loadFeedback(projectId,{});
+      if (!result.value) throw Error(result.error?.message || '反馈读取失败。');
+      return result.value;
+    },
     queryWork,
     setWorkspacePreference,
     setWorkInspectorWidth,
