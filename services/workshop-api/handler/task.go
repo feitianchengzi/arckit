@@ -337,13 +337,15 @@ func canModifyTask(db *gorm.DB, userID uint, task models.Task) (bool, error) {
 	return true, nil
 }
 
-// UpdateTaskRequest 更新任务请求结构
 type taskStatePrecondition struct {
+	Mode      string `json:"mode" binding:"omitempty,oneof=brief"`
+	Priority  *int   `json:"priority"`
 	ProjectID uint   `json:"project_id" binding:"required"`
 	State     string `json:"state" binding:"required"`
 	Content   string `json:"content" binding:"required"`
 }
 
+// UpdateTaskRequest 更新任务请求结构
 type UpdateTaskRequest struct {
 	Expected      *taskStatePrecondition `json:"expected,omitempty"`
 	Content       *string                `json:"content,omitempty"`     // 任务内容（可选）
@@ -477,10 +479,19 @@ func UpdateTask(c *gin.Context) {
 		c.JSON(http.StatusForbidden, response.NewErrorResponse(response.CodeTaskNoPermission, "您没有权限修改此任务", nil))
 		return
 	}
+	conflictMessage := "待办项目、状态、正文或当前执行人已变化"
 	if expected := req.Expected; expected != nil {
+		brief := expected.Mode == "brief"
+		if brief && (req.State != nil || req.executorIDSet || req.fatherIDSet || req.Tags != nil) {
+			c.JSON(http.StatusBadRequest, response.NewErrorResponse(response.CodeBadRequest, "brief 仅支持更新正文和优先级", nil))
+			return
+		}
+		if brief {
+			conflictMessage = "待办项目、状态、正文、优先级或执行人已变化"
+		}
 		if task.ProjectID != expected.ProjectID || task.State != expected.State || task.Content != expected.Content ||
-			task.ExecutorID == nil || *task.ExecutorID != userID {
-			c.JSON(http.StatusConflict, response.NewErrorResponse(response.CodeTaskUpdateFailed, "待办项目、状态、正文或当前执行人已变化", nil))
+			(!brief && (task.ExecutorID == nil || *task.ExecutorID != userID)) {
+			c.JSON(http.StatusConflict, response.NewErrorResponse(response.CodeTaskUpdateFailed, conflictMessage, nil))
 			return
 		}
 	}
@@ -591,12 +602,16 @@ func UpdateTask(c *gin.Context) {
 
 	var feedbackEvents []feedbackWorkflowEvent
 	if len(updates) > 0 {
-		preconditionFailed := errors.New("待办项目、状态、正文或当前执行人已变化")
+		preconditionFailed := errors.New(conflictMessage)
 		if err := db.Transaction(func(tx *gorm.DB) error {
 			query := tx.Model(&task)
 			if expected := req.Expected; expected != nil {
-				query = query.Where("project_id = ? AND state = ? AND content = ? AND executor_id = ?",
-					expected.ProjectID, expected.State, expected.Content, userID)
+				// Preserve the executor checked by canModifyTask, including unassigned tasks.
+				query = query.Where("project_id = ? AND state = ? AND content = ? AND executor_id IS NOT DISTINCT FROM ?",
+					expected.ProjectID, expected.State, expected.Content, task.ExecutorID)
+				if expected.Mode == "brief" && req.prioritySet {
+					query = query.Where("priority IS NOT DISTINCT FROM ?", expected.Priority)
+				}
 			}
 			write := query.Updates(updates)
 			if write.Error != nil {
