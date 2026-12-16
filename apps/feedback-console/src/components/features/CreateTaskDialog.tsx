@@ -2,6 +2,7 @@
  * CreateTaskDialog - 创建待办对话框组件
  */
 
+import { getApiErrorMessage } from '@/lib/api/interceptors/response'
 import { useState, useEffect } from 'react'
 import { Dialog, Button, Avatar } from '@/components/ui'
 import { TagSelector, PrioritySelector } from '@/components/features'
@@ -180,8 +181,8 @@ export function CreateTaskDialog({
       
       // 关闭对话框
       onClose()
-    } catch (err: any) {
-      setError(err.response?.data?.message || '创建失败，请重试')
+    } catch (err) {
+      setError(getApiErrorMessage(err, '创建失败，请重试'))
     }
   }
   

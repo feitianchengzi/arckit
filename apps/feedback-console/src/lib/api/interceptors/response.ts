@@ -398,6 +398,17 @@ export function isErrorResponse(response: AxiosResponse): boolean {
   return data && data.code !== 'OK' && 'error' in data
 }
 
+/** 保留业务拒绝原因，避免把登录凭证问题误报为项目权限不足。 */
+export function getApiErrorMessage(error: unknown, fallback: string): string {
+  type ErrorBody = { code?: string; message?: string; error?: { message?: string } }
+  const data: ErrorBody | undefined = error instanceof ApiError
+    ? error
+    : (error as { response?: { data?: ErrorBody } })?.response?.data
+  if (data?.code === 'MISSING_JWT_TOKEN') return '缺少登录凭证，请重新登录后再试'
+  const message = data?.error?.message || data?.message
+  return typeof message === 'string' && message.trim() ? message : fallback
+}
+
 /**
  * 从错误中提取 ApiError
  * 
