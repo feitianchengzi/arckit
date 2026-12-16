@@ -5,6 +5,7 @@ const staleLoaderPath = "/fixture/.codex/skills/arcforge-on-demand";
 const calls = [];
 let removalPlanAttempts = 0;
 let setupListener = null;
+let firstPlatformRead = true;
 
 const codexReady = {
   schema_version: "arcorbit-codex-setup/v1",
@@ -142,7 +143,10 @@ contextBridge.exposeInMainWorld("arckitDesktop", {
   toggleMaximizeWindow: noOp,
   closeWindow: noOp,
   onWindowState: () => () => {},
-  getSetupReadiness: async () => drifted,
+  getSetupReadiness: async () => {
+    setupListener?.({ ...drifted, status: "codex-action-required", codex_setup: codexSelection });
+    return { status: "checking", codex_setup: { status: "checking" } };
+  },
   checkSetupReadiness: async () => drifted,
   planSetupRemoval: async (paths) => {
     calls.push(["plan", paths]);
@@ -176,7 +180,14 @@ contextBridge.exposeInMainWorld("arckitDesktop", {
   createChat: noOp, selectChat: noOp, deleteChat: noOp, renameChat: noOp,
   interruptChat: noOp, decideChatApproval: noOp, sendChatMessage: noOp,
   automationSnapshot: async () => automation,
-  platformSnapshot: async () => platform,
+  platformSnapshot: async () => {
+    if (firstPlatformRead) {
+      firstPlatformRead = false;
+      calls.push(["startup-codex", document.querySelector("#codexSetupStatus").textContent]);
+      setupListener?.(drifted);
+    }
+    return platform;
+  },
   platformWorkQuery: async () => ({ schema_version: "arcorbit-work-query/v1", query_key: "", generated_at: "", source_status: "healthy", active_workset: null, projects: [], product_workspaces: [], tasks: [], task_trees: [], tags: [], window: { offset: 0, limit: 80, returned: 0, total: 0, has_more: false }, errors: [] }),
   getTestCalls: async () => calls,
   emitSetupScenario: async (scenario) => {

@@ -2,6 +2,24 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createWorkshopPlatformAdapter, normalizeFeedbackV1, normalizeFeedbackV2, normalizeMember } from "../src/workshop-platform-adapter.mjs";
 
+test("brief edits include the original project and preserve scheduled write guards", async () => {
+  const adapter = createWorkshopPlatformAdapter({
+    request: async (path, options) => options,
+    listProjects: async () => [],
+    normalizeTask: value => value
+  });
+  const expected = { project_id: "11", state: "pending_review", content: " before " };
+  const edit = await adapter.updateTask("21", { content: "after", expected: { ...expected, priority: 0 } });
+  assert.deepEqual(edit.body, {
+    content: "after",
+    expected: { ...expected, project_id: 11, mode: "brief", priority: 0 }
+  });
+  assert.throws(() => adapter.updateTask("21", { priority: 1, expected: { ...expected, project_id: undefined } }), /Project/);
+  assert.throws(() => adapter.updateTask("21", { state: "completed" }, { expected }), /账号/);
+  const scheduled = await adapter.updateTask("21", { state: "completed" }, { expected, accountScope: "workshop:7" });
+  assert.deepEqual(scheduled.body.expected, { ...expected, project_id: 11 });
+});
+
 test("scheduled task creation requires account binding and never falls back to the ordinary route", async () => {
   const calls = [];
   const adapter = createWorkshopPlatformAdapter({

@@ -4,7 +4,7 @@
 
 ArcOrbit 平台组合层把 Workshop 的组织、项目、成员、待办和普通用户反馈，与 ArcOrbit 已有的本地项目、Automation、Workbench、人工介入、恢复和验收反馈组合在同一个 Electron Desktop 中。
 
-平台组合层不替代 Workshop 服务，不复制远端领域实体，也不进入 Runtime Kernel 的语义决策。它提供远端领域读取与显式命令、本地 Product Workspace 组合、多产品 workset 投影和平台级导航。
+平台组合层不替代 Workshop 服务，不复制远端领域实体，也不进入 Runtime Kernel 的语义决策。它提供远端领域读取与显式命令、本地 Product Workspace 组合、当前账号项目目录投影和平台级导航。
 
 Product Workspace 是一个本地组合对象：
 
@@ -91,8 +91,7 @@ Platform Coordinator 负责组合远端领域投影和本地平台状态。它�
 它提供：
 
 - 平台 snapshot 的并发读取、完整分页、去重和错误分区。
-- 不受 Workset 影响的组织 scope、个人项目、组织角色和成员×项目关系投影。
-- workset 创建、重命名、项目选择和删除。
+- 按角色授权的组织 scope、个人项目、组织角色和成员×项目关系投影。
 - Product Workspace 本地绑定与 presentation 状态。
 - 组织、成员、项目、待办和反馈的显式命令校验。
 - 与 Automation Coordinator snapshot 的只读合并。
@@ -116,8 +115,6 @@ Desktop Store 的顶层 `platform` 同时保存平台配置、Work 界面偏好�
 
 ```text
 platform
-  active_workset_id: string
-  worksets: Workset[]
   workspace_preferences: map<remote_project_id, WorkspacePreference>
   ui_preferences:
     work_inspector_width_px: integer
@@ -125,27 +122,15 @@ platform
   task_sync: WorkTaskSyncState
 ```
 
-### Workset
+### 项目目录
 
-Workset 字段为：
-
-- `id`：本地稳定 UUID。
-- `name`：用户可见名称。
-- `project_ids`：有序且去重的 Workshop Project id 列表。
-- `created_at`：ISO 时间。
-- `updated_at`：ISO 时间。
-
-默认 workset 的名称为“当前产品集”。首次迁移时，它包含已有 `automation.project_bindings` 的远端 project id；没有绑定时为空。Workset 为空表示用户尚未选择展示产品，不表示展示全部产品。
-
-同一个 Project 可以出现在多个 workset 中。删除 workset 不删除远端 Project、本地 repository、Automation binding、participation、run、session、thread 或反馈记录。
-
-`active_workset_id` 只决定当前平台投影。它不改变 Automation 全局候选范围。Automation 继续读取所有 participation 为 true 的绑定项目，避免“切换视图”意外改变后台执行授权。
+项目目录来自当前 Workshop 登录用户的可见项目。产品工作台保留单一页内观察选择，Chat 使用完整目录与独立的会话权限。Desktop Store 忽略旧的 Workset 设置并继续恢复本地目录绑定、Automation 授权、会话与执行记录。
 
 ### WorkspacePreference
 
 WorkspacePreference 以远端 Project id 为键，字段为：
 
-- `pinned`：在 workset 中优先展示。
+- `pinned`：在项目列表中优先展示。
 - `color`：可选的本地识别色 token 名，不保存自由 CSS。
 - `last_opened_at`：最后打开时间。
 
@@ -153,21 +138,21 @@ WorkspacePreference 以远端 Project id 为键，字段为：
 
 ### PlatformUiPreferences
 
-`ui_preferences` 只保存跨项目、跨 Workset 的 ArcOrbit 平台界面偏好，不保存 Workshop 领域字段，也不与按远端 Project id 分区的 `workspace_preferences` 混用。`work_inspector_width_px` 是 Work 任务树与右侧 Inspector 的用户选择宽度：缺失或非有限数值时使用 440，持久值归一化为 360–640 范围内的整数。
+`ui_preferences` 只保存跨项目的 ArcOrbit 平台界面偏好，不保存 Workshop 领域字段，也不与按远端 Project id 分区的 `workspace_preferences` 混用。`work_inspector_width_px` 是 Work 任务树与右侧 Inspector 的用户选择宽度：缺失或非有限数值时使用 440，持久值归一化为 360–640 范围内的整数。
 
-Renderer 从 `platformSnapshot` 取得该值，并在第一次渲染 Work 双栏前应用，避免先以旧固定宽度绘制再跳动。分隔条拖拽期间只更新 CSS 布局值；`pointerup`、键盘调整完成或双击复位时才通过类型化 main-process action 持久化。任务、项目、Workset 或登录身份切换不重置该偏好；应用重启由 Desktop Store 恢复。
+Renderer 从 `platformSnapshot` 取得该值，并在第一次渲染 Work 双栏前应用，避免先以旧固定宽度绘制再跳动。分隔条拖拽期间只更新 CSS 布局值；`pointerup`、键盘调整完成或双击复位时才通过类型化 main-process action 持久化。任务、项目或登录身份切换不重置该偏好；应用重启由 Desktop Store 恢复。
 
 保存值与本次布局有效值明确分离。Renderer 根据当前 Work 内容宽度为左侧任务树保留至少 420px，并为分隔条保留 12px；窗口暂时不足时把 Inspector 有效宽度收敛到剩余空间，但不写回 Desktop Store。窗口恢复后重新使用保存值。宽度变化只改变 grid track，不重新构造 Inspector DOM，因而不得丢失任务选择、列表/详情滚动位置、评论草稿、验收草稿或已加载附件状态。
 
 ### WorkTaskSyncState
 
-`task_sync` 是 Work Sync 的持久本地投影，不是 Renderer 查询缓存。它按登录 session epoch 和 project id 保存七状态 Task、父子关系、版本、标签引用、confirmed cursor、同步代际与最近确认时间。active Workset 项目始终进入观察需求；Automation participation 项目和当前活动任务项目进入后台执行需求。三者的并集由 Work Sync 订阅和对账，Automation 只提供本地需求身份，不接触 transport。
+`task_sync` 是 Work Sync 的持久本地投影，不是 Renderer 查询缓存。它按登录 session epoch 和 project id 保存七状态 Task、父子关系、版本、标签引用、confirmed cursor、同步代际与最近确认时间。Work Sync 对当前账号的可访问目录订阅和对账。Automation 根据其参与授权和任务就绪状态消费任务投影。
 
-UI 可以保留 stale 投影用于只读恢复，但 Automation 只消费 Work Sync 在当前登录代际完成初始对账后发布的任务状态。账户切换、退出、权限撤销和项目删除会清除对应 Automation 可见投影；本地 workset、repository binding、Run 与 thread 按各自生命周期保留。
+UI 可以保留 stale 投影用于只读恢复，但 Automation 只消费 Work Sync 在当前登录代际完成初始对账后发布的任务状态。账户切换、退出、权限撤销和项目删除会清除对应 Automation 可见投影；本地 repository binding、Run 与 thread 按各自生命周期保留。
 
 ### FeedbackV2Configuration
 
-Feedback V2 在每个当前 Workset Project 上通过 Workshop 登录身份和固定 V2 user feedback 领域请求探测。Workshop Feedback SDK 的用户会话组件与 Console 的开发者会话组件共同证明消息、附件和通知是同一双向沟通域；ArcOrbit 承担开发者侧，不交换 SDK 用户 session，也不持有用户侧 API Key。V2 列表读取成功使项目进入 `available`；真实路由、认证、权限或响应错误使该项目进入 `degraded` 并回退 V1 列表，不使用安装包环境 project allowlist 决定产品能力是否出现。
+Feedback V2 在每个当前账号可见项目 上通过 Workshop 登录身份和固定 V2 user feedback 领域请求探测。Workshop Feedback SDK 的用户会话组件与 Console 的开发者会话组件共同证明消息、附件和通知是同一双向沟通域；ArcOrbit 承担开发者侧，不交换 SDK 用户 session，也不持有用户侧 API Key。V2 列表读取成功使项目进入 `available`；真实路由、认证、权限或响应错误使该项目进入 `degraded` 并回退 V1 列表，不使用安装包环境 project allowlist 决定产品能力是否出现。
 
 字段为：
 
@@ -185,7 +170,6 @@ notification snapshot 与 `/feedbacks/{id}/messages` 是两个独立新鲜度域
 
 `getPlatformSnapshot(input)` 接受：
 
-- `workset_id`：缺省使用 `active_workset_id`。
 - `sections`：`overview | organizations | members | tasks | feedback` 的显式集合。
 - `task_filters`：多值状态、执行人、创建人、标签、优先级、创建日期、增量更新时间、关键字和父任务；Work 的层级模式返回命中总数以及父链/子树补全结果。
 - `feedback_filters`：V1 优先级、忽略状态和关键字。
@@ -194,8 +178,8 @@ notification snapshot 与 `/feedbacks/{id}/messages` 是两个独立新鲜度域
 
 - `generated_at` 和 `source_status`。
 - 当前用户的公开身份投影。
-- `worksets`、`active_workset` 和可访问项目目录。
-- 当前 workset 内的 `product_workspaces`。
+- 当前账号的可访问项目目录。
+- 该目录对应的 `product_workspaces`。
 - 请求 sections 对应的组织、组织 scope、个人项目、项目成员和普通反馈；待办 section 从 Work Sync 的本地 Task Projection Store 派生，不由该读取临时访问 Workshop。
 - 既有 Automation health、队列、活动 execution、attention、recovery 和验收反馈计数。
 - `capabilities`，明确每项功能是 `available`、`read_only`、`unavailable` 还是 `degraded`。
@@ -227,10 +211,6 @@ Preload 新增以下产品动作：
 
 - `platformSnapshot(input)`
 - `refreshPlatform(input)`
-- `createWorkset(input)`
-- `updateWorkset(input)`
-- `deleteWorkset(worksetId)`
-- `setActiveWorkset(worksetId)`
 - `setWorkspacePreference(projectId, input)`
 - `setWorkInspectorWidth(widthPx)`：只接受有限数值；main 进程归一化为 360–640 的整数并写入 `platform.ui_preferences.work_inspector_width_px`。它不是任意 Store key 写入口，也不触发 Workshop、Work Sync 或 Automation mutation。
 - `executePlatformAction(command, input)`：只接受 Coordinator 内的固定业务命令 allowlist。
@@ -272,7 +252,7 @@ Workshop 服务是最终授权方。ArcOrbit Renderer 根据已读取角色隐�
 
 Desktop 通过固定 `project.member.add` 管理命令和 Platform Adapter 调用；主进程校验项目 ID、组织成员 ID 的合法形状、当前账户和已知项目角色，不接受调用者提供的角色、URL、任意请求体或认证信息。组织归属来自已验证的组织范围查询上下文；不要求新增 Project 响应字段。候选完整分页，按组织成员关系 ID 选择，用 user_id 与项目成员匹配“已加入”。
 
-成功响应验证目标 project_id 与所选成员 user_id 一致后重新同步治理投影，不能用客户端拼装关系伪装成功。新建与 project_member.created 事件同事务写入，唯一项目/用户约束处理并发重复，幂等成功不重复生成创建事件。添加操作不更新 Workset、Workspace Control 或 Automation participation。
+成功响应验证目标 project_id 与所选成员 user_id 一致后重新同步治理投影，不能用客户端拼装关系伪装成功。新建与 project_member.created 事件同事务写入，唯一项目/用户约束处理并发重复，幂等成功不重复生成创建事件。添加操作不更新 Workspace Control 或 Automation participation。
 
 mutation 成功与后续 refresh 分开反馈；refresh 失败只重读。连接中断导致结果不明时先读取项目成员核对；重试保持同一项目和组织成员 ID，并再次执行客户端账户、项目角色和组织关系核对。客户端以账户、项目和弹层请求身份隔离异步结果，旧响应不能覆盖新的选择或账户投影。
 
@@ -338,36 +318,36 @@ Desktop Store v13 把待办同步所有权归入 `platform.task_sync`，并保�
 1. 保留 `projects`、`runs`、`sessions`、`messages`、`settings` 和 `automation` 原值。
 2. 已有 `automation.snapshot.tasks` 按 project id 迁入 `platform.task_sync.projects`，但在当前身份初始对账前只允许 UI stale 恢复，不发布为 Automation 候选。
 3. 已有 `automation.realtime.projects` 的连接模式、cursor 和时间投影迁入对应 `platform.task_sync.projects`；Automation 只保留执行控制、participation、binding、active task、feedback、attention 和 recovery。
-4. 缺失 platform 时创建默认 workset；其 `project_ids` 取 `automation.project_bindings` 的键并稳定排序，同时初始化空 `workspace_preferences`、`feedback_v2.status=unavailable` 和 `task_sync`。
+4. 缺失 platform 时初始化空 `workspace_preferences`、`feedback_v2.status=unavailable` 和 `task_sync`。
 5. 重复迁移不复制任务、不回退 cursor、不改变 participation，也不发起远端请求。
 
 迁移不改变 participation，不启动同步，不调用远端服务，也不删除未知项目 binding。归一化测试覆盖 v9-v12、空 store、重复 project id、缺失 platform、旧 Automation snapshot/realtime 和已存在 v13 的重复读取。
 
-增加 `platform.ui_preferences` 时，Desktop Store 实现从当前 v14 提升到 v15：旧记录仅补入规范化的 `work_inspector_width_px=440`，已存在的有限值取整并夹在 360–640，非法值回退 440。迁移不访问远端、不改变 task projection、workset、workspace preference、登录或 Automation 状态，重复读取保持相同结果。
+增加 `platform.ui_preferences` 时，Desktop Store 实现从当前 v14 提升到 v15：旧记录仅补入规范化的 `work_inspector_width_px=440`，已存在的有限值取整并夹在 360–640，非法值回退 440。迁移不访问远端、不改变 task projection、workspace preference、登录或 Automation 状态，重复读取保持相同结果。
 
 ## 平台 Shell 投影
 
 Renderer 的顶层导航按职责分组：
 
-- Today：当前 workset 的跨产品待处理、风险、活动 execution 和需要人工处理项。
-- Work：当前 workset 的跨产品七状态待办视图。
+- Today：当前账号可访问项目的跨产品待处理、风险、活动 execution 和需要人工处理项。
+- Work：当前账号可访问项目的跨产品七状态待办视图。
 - Automation：既有队列、活动 execution、Workbench、人工介入和恢复。
 - Feedback：普通用户反馈与验收反馈的明确双栏或双标签视图。
-- Organization：不受 workset 裁剪的组织 → 成员 → 项目治理中心，并包含个人项目 scope。
+- Organization：按角色授权的组织 → 成员 → 项目治理中心，并包含个人项目 scope。
 
 Feedback 工作台的左右栏拥有独立滚动所有权：列表网格只按内容生成单行 track，不把剩余高度分配给少量结果；详情卡片包含固定高度的内部滚动容器，异步消息与图片更新保留当前详情阅读位置。沟通记录标题提供独立刷新动作；页面、详情和沟通记录三处手动刷新使用同一组合动作。Renderer 根据规范化 attachment type、MIME type 或受支持扩展名识别图片，并通过类型化图片 IPC 提交 project、feedback、attachment 与 object key 等领域身份，不提交任意下载 URL。
 
 main process 的图片资源加载器按 `work-task | feedback-file | feedback-v2` 来源分派。Work 图片继续由 TaskAttachment 归属校验取得资源地址；Feedback 原文附件先由 Platform Coordinator 重新读取当前项目反馈并校验反馈归属，V2 消息附件继续通过固定 Feedback V2 领域动作取得地址。所有地址和重定向均再次验证为受信资源或无凭据 HTTPS，响应限制为 PNG、JPEG、GIF、WebP 和既定图片大小上限。默认预览只向 Renderer 返回受限 data URL；Work 与 Feedback 点击后复用同一个 sandboxed managed image viewer BrowserWindow，另存为、重试、缩放、适配、实际大小、旋转和平移能力不在各业务页面重复实现。
 
-workset 控件是推进页面的多选集合，不是 product switch。它通过顶部独立覆盖层编辑，不与项目治理列表混合；后台 Automation 授权不随界面选择改变。
+产品工作台的左栏可选全部可见项目或其一。Chat「全部」使用项目目录和会话权限。Automation 授权和执行状态独立于界面选择。
 
 Organization 的成员详情只呈现已有关系。项目邀请只从项目详情打开，结果覆盖层显示项目、code/link/role/expiry/max uses，并声明一次性与不可撤销边界。
 
 ## 失败与恢复
 
-- `unauthenticated`：平台远端 section 清空并进入登录；本地 workset、binding、run 和 thread 保留。
+- `unauthenticated`：平台远端 section 清空并进入登录；本地 binding、run 和 thread 保留。
 - `partial_sync`：成功 section 正常展示，失败 section 显示项目级重试。
-- `project_removed`：从可访问目录消失的 Project 在 workset 中标记 unavailable；用户确认后可从 workset 移除，本地 repository 不删除。
+- `project_removed`：从可访问目录移除项目，已选项目失效时回到「全部」。本地 repository 保持原有生命周期。
 - `member_context_missing`：保持只读，不推断 member 权限。
 - `organization_projects_limited`：普通成员明确显示参与项目范围，不标记为失败。
 - `organization_projects_failed`：owner/admin 全量查询失败时标记对应组织降级，不回退后伪装成全量。
@@ -394,12 +374,12 @@ Organization 的成员详情只呈现已有关系。项目邀请只从项目详�
 实现验证至少覆盖：
 
 - Store v9 到 v11 迁移及重复归一化。
-- workset 多选、空集合、单产品、多产品、删除和 active fallback。
-- workset 改变不改变 Automation participation 或候选范围。
+- 验证项目目录、全部可见项目、单项目选择以及失去访问权限后的回退。
+- 验证产品页选择独立于 Chat、Automation participation 和执行。
 - Platform Adapter 的组织、项目、成员、完整待办和 V1 feedback 归一化。
 - Task 文本投影覆盖连续空白折叠、63/64/65 grapheme 边界、组合附加符、ZWJ emoji 与代理对、单字符省略号和空白异常输入；完整 `content` 在 Agent intent、搜索和 mutation 中保持不变。
 - Work 与 Automation 消费面覆盖列表、父任务候选、队列、当前运行、Workbench 顶部、确认对话、session/Activity/CLI 标签、详情只显示一次完整正文，以及历史展示快照不成为服务端或搜索事实。
-- Work Inspector 覆盖 440 默认、360/640 边界、非法 Store 值归一化、v14→v15 幂等迁移、`pointerup`/键盘/双击复位持久化、应用重启恢复和任务/项目/Workset 切换不重置。
+- Work Inspector 覆盖 440 默认、360/640 边界、非法 Store 值归一化、v14→v15 幂等迁移、`pointerup`/键盘/双击复位持久化、应用重启恢复和任务和项目切换不重置。
 - Work 双栏覆盖 12px 分隔条、420px 列表最小宽度、窗口暂时收窄不覆盖保存值、窗口恢复后复原，以及拖拽期间任务选择、两栏滚动、评论草稿、验收草稿和附件状态不丢失；Renderer 测试同时验证 separator 的 ARIA 数值与 16/48px 键盘步长。
 - Inspector 内容验证覆盖身份动作、“内容/属性/协作/验收”顺序、属性两列与低于 400px 单列、长字段跨列、completed 的验收 Composer、accepted 的只读结果，以及其余状态不生成空验收分区。
 - Work Task 查询的多值筛选序列化、100 天日期边界、树结果父链/子树补全和命中总数区分。

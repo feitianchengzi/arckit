@@ -409,13 +409,20 @@ export function createWorkshopPlatformAdapter({
     },
     updateTask(taskId, input = {}, { accountScope = "", expected } = {}) {
       const body = taskBody(input, { creating: false });
-      if (expected) {
-        if (!accountScope || !TASK_STATES.includes(expected.state)) throw new Error("待办写入缺少账号或原状态。");
+      if (expected && (!accountScope || !TASK_STATES.includes(expected.state))) throw new Error("待办写入缺少账号或原状态。");
+      const snapshot = expected ?? input.expected;
+      if (snapshot) {
+        // Validate without trimming the stored text used for the comparison.
+        if (typeof snapshot.content !== "string" || !snapshot.content) {
+          throw new TypeError("Expected task content is invalid.");
+        }
+        if (expected) requiredText(snapshot.content, "Task content", 10000);
         body.expected = {
-          project_id: numericId(expected.project_id, "Project"),
-          state: expected.state,
-          content: requiredText(expected.content, "Task content", 10000)
+          project_id: numericId(snapshot.project_id, "Project"),
+          state: taskState(snapshot.state),
+          content: snapshot.content
         };
+        if (!expected) Object.assign(body.expected, { mode: "brief", priority: snapshot.priority ?? null });
       }
       return request(`/tasks/${encodeURIComponent(requiredId(taskId, "Task"))}`, {
         method: "PUT", body, ...(accountScope ? { accountScope } : {})
@@ -670,7 +677,6 @@ function taskBody(input, { creating }) {
     priority: optionalProvidedNumber(input, "priority", 0, 100000),
     tags: input.tags === undefined ? undefined : optionalText(input.tags, 1000)
   });
-  if(!creating && input.expected)body.expected={content:String(input.expected.content),state:taskState(input.expected.state),priority:input.expected.priority??null};
   if (creating && input.state === undefined) delete body.state;
   return body;
 }

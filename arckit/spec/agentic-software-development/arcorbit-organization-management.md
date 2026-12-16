@@ -2,13 +2,13 @@
 
 ## 文档定位
 
-本文定义 ArcOrbit 平台中的组织、成员和项目治理能力。它与 `arcorbit-platform-capabilities.md` 的多产品推进能力并列：治理建立全貌，Workset 组织当下要同时推进的产品。
+本文定义 ArcOrbit 平台中的组织、成员和项目治理能力。它与 `arcorbit-platform-capabilities.md` 的多产品推进能力并列：治理维护 Workshop 的组织、成员与项目事实，产品工作台使用当前账号可访问的项目目录。
 
 ## 核心结果
 
 用户在 ArcOrbit 内可以从组织逐层查看和管理成员、项目以及成员与项目的关系，不需要登录 Workshop 待办网页完成日常治理。治理数据仍由 Workshop 服务拥有，ArcOrbit 只组合读取投影与有界管理命令。
 
-组织治理与具体项目推进解耦。当前 Workset 不能裁剪用户能够看到的组织、成员或项目管理范围，也不能冒充组织层级。
+组织治理与具体项目推进解耦。可见的组织、成员和项目管理范围来自 Workshop 权限。
 
 ## 领域映射
 
@@ -16,7 +16,7 @@
 - 组织成员：Workshop `OrganizationMember`；
 - 产品：Workshop `Project`；
 - 产品成员：Workshop `ProjectMember`；
-- 推进连接：ArcOrbit 本地 repository binding、Workset membership、Automation participation；
+- 推进连接：ArcOrbit 本地 repository binding、Automation participation；
 - 当前用户权限：组织成员或项目成员记录中 `is_me=true` 的角色。
 
 ArcOrbit 不创建第二套 Organization、Team、Product 或 Member 实体。
@@ -81,7 +81,7 @@ owner/admin 可以修改组织名称和说明、生成组织邀请、移除其�
 
 无组织的个人项目不显示直接添加入口；无法读取所属组织成员时显示原因与重试，不能用其他组织的成员或手填用户编号代替。邀请加入仍是独立入口，适用于需要凭证加入的场景；直接添加不生成邀请，也不产生待接受状态。
 
-提交前明确展示组织、项目和目标成员。只有服务端确认后才显示已加入并刷新项目成员、成员已有关系和关系矩阵；不隐式修改 Workset、本地工作区绑定或当前设备的 Automation participation。失败保留选择并提供恢复；服务已成功但列表刷新失败时只重试读取，不重复提交。网络结果不明时先读取核对，仍无法确认时允许用户重试同一幂等添加。
+提交前明确展示组织、项目和目标成员。只有服务端确认后才显示已加入并刷新项目成员、成员已有关系和关系矩阵；不隐式修改本地工作区绑定或当前设备的 Automation participation。失败保留选择并提供恢复；服务已成功但列表刷新失败时只重试读取，不重复提交。网络结果不明时先读取核对，仍无法确认时允许用户重试同一幂等添加。
 
 ## 项目邀请与加入
 
@@ -106,7 +106,6 @@ owner/admin 可以修改组织名称和说明、生成组织邀请、移除其�
 项目治理详情同时显示三种独立的 ArcOrbit 本地连接：
 
 - repository binding：项目是否绑定本地项目目录；
-- Workset membership：项目是否出现在当前多产品推进范围；
 - Automation participation：是否允许自动领取该项目中分配给当前用户的待处理项。
 
 修改任一连接不得隐式修改另外两项，也不得写回 Workshop 项目成员或归属。
@@ -143,7 +142,7 @@ owner/admin 的“组织全部项目”查询失败时，不静默回退成“�
 
 ## 验收口径
 
-1. Organization Center 不受当前 Workset 项目选择影响。
+1. Organization Center 按当前账号的组织与项目权限显示。
 2. 用户可在个人项目和全部已加入组织间切换。
 3. owner/admin 可见组织全部项目，member 只见参与项目且界面明确标注。
 4. 组织概览能查看成员×项目关系矩阵。
@@ -151,7 +150,7 @@ owner/admin 的“组织全部项目”查询失败时，不静默回退成“�
 6. 项目详情中的邀请动作明确绑定项目，并在创建后展示一次完整结果与能力限制。
 7. 用户可以在 ArcOrbit 内使用组织或项目邀请码加入。
 8. 项目创建后不能在 ArcOrbit 中修改组织归属。
-9. Workset、本地绑定和 Automation participation 是独立动作；任意可访问项目成员都能维护自己设备上的本地绑定，只有 owner/admin 能改变 Automation participation。
+9. 本地绑定和 Automation participation 是独立动作；任意可访问项目成员都能维护自己设备上的本地绑定，只有 owner/admin 能改变 Automation participation。
 10. 所有列表完整消费服务端分页，不因数据超过 200 条而截断。
 11. 项目 owner/admin 可直接添加同组织成员；仅有组织管理角色、普通项目成员、非成员和角色未知者不获得该能力，ArcOrbit 主进程拒绝这些操作；不声称现有接口会拒绝绕过客户端的同类请求。
 12. 候选完整分页、可搜索，已有成员禁选；重复添加保留已有角色/职责，跨组织目标和个人项目被拒绝。

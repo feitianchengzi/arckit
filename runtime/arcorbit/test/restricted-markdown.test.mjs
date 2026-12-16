@@ -8,9 +8,9 @@ test("Work task references preserve project and task identity", () => {
   assert.deepEqual(parseWorkTaskReference(reference), { project_id: "product/11", task_id: "task 21" });
 });
 
-test("Work task references resolve only visible tasks in the active workset", () => {
+test("Work task references resolve only visible tasks in the current catalog", () => {
   const platform = {
-    active_workset: { project_ids: ["product/11"] },
+    projects: [{ id: "product/11" }],
     tasks: [{ id: "task 21", project_id: "product/11", state: "completed", created_at: "2026-08-21T10:00:00Z" }]
   };
   const target = resolveWorkTaskReference("arcorbit-work://project/product%2F11/task/task%2021", platform);
@@ -26,7 +26,7 @@ test("Work task references resolve only visible tasks in the active workset", ()
     selectedState: "completed",
     selectedPlatformTaskId: "task 21"
   });
-  assert.throws(() => resolveWorkTaskReference("arcorbit-work://project/product%2F12/task/task%2021", platform), /不在当前产品集/);
+  assert.throws(() => resolveWorkTaskReference("arcorbit-work://project/product%2F12/task/task%2021", platform), /无法访问引用产品/);
   assert.throws(() => resolveWorkTaskReference("arcorbit-work://project/product%2F11/task/missing", platform), /无法在该产品中找到/);
   assert.throws(() => parseWorkTaskReference("https://example.test/project/11/task/21"), /格式无效/);
   assert.throws(() => parseWorkTaskReference("arcorbit-work://project/11/task/21?unsafe=1"), /格式无效/);

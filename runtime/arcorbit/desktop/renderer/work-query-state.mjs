@@ -4,7 +4,6 @@ const DEFAULT_WINDOW_SIZE = 80;
 export function normalizeWorkQuery(input = {}) {
   const filters = input.filters && typeof input.filters === "object" ? input.filters : input;
   return {
-    workset_id: String(input.workset_id || ""),
     project_id: String(input.project_id || "all"),
     state: String(input.state || "pending"),
     search_key: String(input.search_key || "").trim().toLowerCase(),

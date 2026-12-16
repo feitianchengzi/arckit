@@ -54,7 +54,7 @@ test('project-scoped changes refresh Chat details and list decisions in their re
   let notify, catalog = 0, detail = 0, decisions = 0;
   const context = { api: { onWorkSyncEvent(fn) { notify = fn; } }, state: { page: 'chat', snapshot: {} },
     applyWorkSyncHealth, selectedChatSession: () => ({ remote_project_id: '1' }), scheduleRefresh() {},
-    globalScope: () => ({ projectIds: ['1', '2'] }), includesProject: (scope, id) => scope.projectIds.includes(id),
+    chatAccountProjectScope: () => ({ projectIds: ['1', '2'] }), includesProject: (scope, id) => scope.projectIds.includes(id),
     automationDecisionReviews: { refresh() {} }, chatSessionDecisions: { sync() { decisions++; } },
     chatNativeSurface: { refreshAfterWorkChange() { catalog++; } }, chatWorkSurface: { refresh() { detail++; } } };
   vm.runInNewContext(subscription, context);

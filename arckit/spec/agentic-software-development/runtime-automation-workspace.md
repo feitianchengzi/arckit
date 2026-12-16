@@ -116,7 +116,7 @@ Runtime 只自动推进“待处理 → 进行中 → 已完成”。评审、�
 
 Work Sync 是 Workshop 待办同步的唯一所有者。它读取当前用户和可访问项目，按登录代际与项目维护完整七状态 Task Projection，并从项目成员身份派生可发布给 Automation 的当前执行人子集。无法确认执行人身份、权限被撤销或初始对账未完成时，Work Sync 不向 Automation 发布该项目候选；Work 页面仍按服务端允许范围使用同一项目投影。
 
-active Workset 项目、`automation participation=true` 项目和所有活动执行所属项目形成 Work Sync 的同步需求并集。Work Sync 为该并集建立实时订阅；Automation 只提供本地项目需求标识，不创建连接、不读取 REST、不处理事件游标。
+Work Sync 根据当前登录身份可访问的项目目录建立实时订阅并维护任务投影。Automation 基于独立的参与授权和项目就绪状态消费投影，不创建连接、不读取 REST、不处理事件游标。
 
 Workshop 为每个项目变更保存单调递增的持久事件标识。Work Sync 根据 `system.connected` 握手管理现代游标补取和 `legacy` 兼容连接；WebSocket payload 只作为项目失效信号。Work Sync 在合并窗口后执行必要的 REST 当前态对账，并在投影原子提交后推进确认游标。
 

@@ -100,7 +100,7 @@ test("platform coordinator composes a simultaneous multi-product snapshot withou
 
   const initial = await coordinator.getSnapshot({});
   assert.equal(initial.ui_preferences.work_inspector_width_px, 440);
-  assert.deepEqual(initial.active_workset.project_ids, ["11", "12"]);
+  assert.equal(initial.active_workset, undefined);
   assert.deepEqual(initial.product_workspaces.map((item) => item.name), ["Alpha", "Beta"]);
   assert.deepEqual(initial.tasks.map((item) => item.project_name), ["Alpha", "Beta"]);
   assert.deepEqual(initial.feedback_v1.map((item) => item.project_name), ["Alpha", "Beta"]);
@@ -115,13 +115,12 @@ test("platform coordinator composes a simultaneous multi-product snapshot withou
   assert.equal(store.platform.ui_preferences.work_inspector_width_px, 612);
 
 
-  await coordinator.updateWorkset({ id: "WORKSET-DEFAULT", project_ids: ["12"] });
-  assert.deepEqual(store.platform.worksets[0].project_ids, ["12"]);
+
   assert.deepEqual(store.automation.project_participation, { "11": true, "12": false });
-  const single = await coordinator.getSnapshot({ sections: ["overview"] });
-  assert.deepEqual(single.product_workspaces.map((item) => item.name), ["Beta"]);
-  assert.deepEqual(single.organization_scopes[0].projects.map((item) => item.name), ["Alpha", "Beta"]);
-  assert.deepEqual(single.automation.queue, [{ id: "21", project_id: "11" }]);
+  const overview = await coordinator.getSnapshot({ sections: ["overview"], workset_id: "retired" });
+  assert.deepEqual(overview.product_workspaces.map((item) => item.name), ["Alpha", "Beta"]);
+  assert.deepEqual(overview.organization_scopes[0].projects.map((item) => item.name), ["Alpha", "Beta"]);
+  assert.deepEqual(overview.automation.queue, [{ id: "21", project_id: "11" }]);
 });
 
 test("platform coordinator preserves partial product results and exposes section errors", async () => {
@@ -284,7 +283,7 @@ test("platform coordinator binds TaskAttachment upload and access to a visible t
   assert.equal(calls.length, 2);
 });
 
-test("organization governance uses role-based project visibility without inheriting Workset scope", async () => {
+test("organization governance uses role-based project visibility and includes all visible projects in the product workspace", async () => {
   const visibilityCalls = [];
   const coordinator = createPlatformCoordinator({
     runManager: {
@@ -314,7 +313,7 @@ test("organization governance uses role-based project visibility without inherit
 
   const snapshot = await coordinator.getSnapshot({ sections: ["overview", "organizations", "members"] });
   assert.deepEqual(visibilityCalls, [["31", "all_projects"], ["32", "participating_projects"]]);
-  assert.deepEqual(snapshot.product_workspaces.map((project) => project.id), ["11"]);
+  assert.deepEqual(snapshot.product_workspaces.map((project) => project.id), ["11", "12", "13", "21", "22"]);
   assert.deepEqual(snapshot.organization_scopes.map((scope) => [scope.id, scope.project_visibility, scope.projects.map((project) => project.id)]), [
     ["31", "all_projects", ["11", "12"]],
     ["32", "participating_projects", ["13"]]
@@ -383,7 +382,7 @@ test("platform coordinator exposes bounded management actions and rejects direct
   assert.equal((await coordinator.executeAction("project.member.add", { project_id: 11, target_user_id: 7 })).status, "failed");
 });
 
-test("platform coordinator restricts task project replacement to the active Workset and typed recovery actions", async () => {
+test("platform coordinator permits task project replacement throughout the accessible catalog and supports typed recovery", async () => {
   const calls = [];
   const store = normalizeStore({
     platform: {
@@ -424,9 +423,11 @@ test("platform coordinator restricts task project replacement to the active Work
     ["retry", { replacement_id: "11:T-1" }],
     ["keep", { replacement_id: "11:T-1" }]
   ]);
+  await coordinator.executeAction("task.replace_project", { source_task_id: "T-1", target_project_id: "13" });
+  assert.equal(calls.at(-1)[1].target_project_id, "13");
   await assert.rejects(
-    coordinator.executeAction("task.replace_project", { source_task_id: "T-1", target_project_id: "13" }),
-    /不在当前产品集/
+    coordinator.executeAction("task.replace_project", { source_task_id: "T-1", target_project_id: "denied" }),
+    /当前不可写或已不可用/
   );
   await assert.rejects(
     coordinator.executeAction("task.replace_project", { source_task_id: "T-1", target_project_id: "12", father_id: "T-1" }),

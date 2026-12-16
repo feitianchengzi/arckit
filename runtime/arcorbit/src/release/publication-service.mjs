@@ -5,6 +5,7 @@ import { createProductStore } from '../product-store.mjs';
 import { readReleaseDefinition, releaseInputValues } from './release-definitions.mjs';
 import { workspacePath } from './workspace-files.mjs';
 import { inspectPublicationResult, publicationResults, releaseReceipt } from './publication-results.mjs';
+import { publicationCompletionLabel } from './publication-completion.mjs';
 
 const active = status => ['starting','running','stopping'].includes(status);
 const now = () => new Date().toISOString();
@@ -137,12 +138,15 @@ export function createPublicationService({dataDir,processes,git,verifyOwner,conf
   }
 
   async function sourceFor(owner,definition) {
-    const state = await git.snapshot(owner.path).catch(() => null);
+    const state = await git.publicationSource(owner.path).catch(error => {
+      if (/not a git repository/i.test(error.stderr || error.message)) return null;
+      throw error;
+    });
     if (definition.source === 'clean-head' && (!state?.head || state.dirty || state.state.length)) throw Error('此方式要求已检出的干净 Git 提交。');
     return state && {commit:state.head,branch:state.branch,dirty:state.dirty,revision:state.revision};
   }
 
-  async function start(owner,input,origin,{verifyTurn=async()=>{}}={}) {
+  async function start(owner,input,origin,{verifyTurn=async()=>{},background=false}={}) {
     const previous = input.retry_of ? await reconcile(await lookup(owner,input.retry_of)) : null;
     if (previous && (previous.workspace !== owner.path || active(previous.status))) throw Error('运行仍在继续或工作区已更换。');
     const files = await readReleaseDefinition(owner.path,previous?.definition.id ?? input.id);
@@ -153,27 +157,21 @@ export function createPublicationService({dataDir,processes,git,verifyOwner,conf
     const {executor,completion} = definition;
     if (executor.kind === 'agent' && !agents) throw Error('当前环境未配置发布 Agent。');
     const source = await sourceFor(owner,definition);
-    const cwd = executor.kind === 'command' ? await workspacePath(owner.path,executor.cwd) : owner.path;
-    const env = executor.kind === 'command' ? await runtimeEnv() : {};
     if (previous?.status === 'awaiting_evidence' && ['external','git-ref'].includes(previous.definition.completion.kind) &&
       input.external_checked !== true) throw Error('请先核对上次外部发布结果，再明确确认重试。');
-    if (!(await stat(cwd)).isDirectory()) throw Error('运行目录不可用。');
     const summary = [owner.name,owner.path,definition.name,definition.target || '项目工作区',
       [source?.branch,source?.commit,source?.dirty ? '含未提交改动' : ''].filter(Boolean).join(' · '),
       executor.kind === 'command' ? '命令行' : 'Agent',executor.command || executor.prompt,
       completion.kind === 'git-ref' && `${completion.remote} ${completion.ref}`,executor.skill && `Skill: ${executor.skill}`,
       ...Object.entries(params).map(([key,value]) => `${key} = ${value}`)].filter(Boolean).join('\n');
-    if (!await confirm({title:'运行项目发布方式',message:summary,detail:completion.description || '确认本次发布的配置、目标和代码来源。'})) return {cancelled:true};
+    const detail = [publicationCompletionLabel(definition),completion.description].filter(Boolean).join('\n');
+    if (!await confirm({title:'运行项目发布方式',message:summary,detail})) return {cancelled:true};
     await verifyTurn();
     await verifyOwner(owner);
-    const after = await readReleaseDefinition(owner.path,definition.id);
-    if (after.revision !== files.revision || (await sourceFor(owner,definition))?.revision !== source?.revision) {
-      throw Error('确认期间发布定义或代码来源已变化，请重新准备。');
-    }
-    const artifact_before = completion.kind === 'artifact' ? await localArtifact(owner,completion.path) : null;
     const record = {id:randomUUID(),scope:owner.scope,project_id:owner.id,workspace:owner.path,
       definition,definition_path:files.path,definition_revision:files.revision,source,params,origin,
-      retry_of:previous?.id || null,status:'starting',created_at:now(),evidence:[],artifact_before};
+      request_id:typeof input.request_id === 'string' ? input.request_id.slice(0,128) : undefined,
+      retry_of:previous?.id || null,status:'starting',created_at:now(),evidence:[]};
     launching.add(record.id);
     try {
       await store.update(state => {
@@ -186,12 +184,39 @@ export function createPublicationService({dataDir,processes,git,verifyOwner,conf
       throw error;
     }
     onChange(owner);
+    const execution = launch(owner,record,verifyTurn);
+    if (!background) return execution;
+    // The confirmed run is already durable. Launch publishes its own state changes.
+    void execution.catch(()=>{});
+    return record;
+  }
 
+  async function launch(owner,record,verifyTurn) {
+    const launchRecord = {...record};
+    const {definition,source,params} = record;
+    const {executor,completion} = definition;
     try {
+      const cwd = executor.kind === 'command' ? await workspacePath(owner.path,executor.cwd) : owner.path;
+      const env = executor.kind === 'command' ? await runtimeEnv() : {};
+      if (!(await stat(cwd)).isDirectory()) throw Error('运行目录不可用。');
+      if (completion.kind === 'artifact') {
+        launchRecord.artifact_before = await localArtifact(owner,completion.path);
+        await update(owner,record.id,run=>{run.artifact_before=launchRecord.artifact_before;});
+      }
+      const [after,currentSource] = await Promise.all([
+        readReleaseDefinition(owner.path,definition.id), sourceFor(owner,definition)
+      ]);
+      if (after.revision !== record.definition_revision || currentSource?.revision !== source?.revision) {
+        throw Error('确认期间发布定义或代码来源已变化，请重新准备。');
+      }
       await verifyTurn();
       await verifyOwner(owner);
       if (executor.kind === 'agent') {
-        const session = await agents.start(owner,record,{
+        const session = await agents.start(owner,launchRecord,{
+          running:sessionId=>update(owner,record.id,run=>{
+            run.session_id ||= sessionId;
+            if (run.status==='starting') run.status='running';
+          }),
           receipt:async value => {
             const receipt = releaseReceipt(value);
             await update(owner,record.id,run => {
@@ -206,19 +231,18 @@ export function createPublicationService({dataDir,processes,git,verifyOwner,conf
             const status = cancelled || session?.status === 'interrupted' ? (settled.status === 'stopping' ? 'stopped' : 'interrupted')
               : session?.status === 'completed' ? 'completed' : 'failed';
             const evidence = [{kind:'agent_turn',id:session?.id || '',status:session?.status || 'failed'},...settled.evidence];
-            const result = await assessCompletion(owner,record,status,evidence,session?.error || '');
+            const result = await assessCompletion(owner,launchRecord,status,evidence,session?.error || '');
             await update(owner,record.id,run => Object.assign(run,{...result,ended_at:now(),session_id:session?.id || run.session_id}));
           }
         });
         return update(owner,record.id,run => {
           run.session_id = session.id;
-          if (run.status === 'starting') run.status = 'running';
         });
       }
       const variables = Object.fromEntries(Object.entries(params).map(([key,value]) => [`ARCORBIT_RELEASE_INPUT_${key}`,value]));
       const process = await processes.start(owner,{id:record.id,kind:'task',title:definition.name,command:executor.command,cwd,source,
         env:{...env,...variables}});
-      if (!active(process.status)) return await settleCommand(record,process);
+      if (!active(process.status)) return await settleCommand(launchRecord,process);
       return await update(owner,record.id,run => {run.status=process.status;run.process_id=process.id;});
     } catch (error) {
       return await update(owner,record.id,run => Object.assign(run,{status:'failed',message:error.message,ended_at:now()}));

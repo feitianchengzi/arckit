@@ -84,6 +84,29 @@ test('Chat presents consultation instructions as conditional guidance for the cu
  assert.match(prompt, /讨论、草拟和收到回复可在本地处理/);
 });
 
+test('ordinary Chat provides context guidance without automatically loading or changing the active brief', async t => {
+ const f = await fixture(t);
+ const free = await f.send('', async () => {}, {text:'继续讨论项目里的长期约定'});
+ assert.ifError(free.error);
+ assert.match(f.getOptions().testPrompt, /判断后续谁需要恢复它、在什么范围内有效/);
+ assert.match(f.getOptions().testPrompt, /尚无主待办/);
+ assert.doesNotMatch(f.getOptions().testPrompt, /读取最新待办/);
+
+ const brief = '保留筛选。';
+ f.work.tasks[0].content = brief;
+ const {session_id} = await f.native.openTask({project_id:'local',task_id:'1'});
+ const linked = await f.send(session_id, async () => {}, {text:'也支持按时间排序。'});
+ assert.ifError(linked.error);
+ const {testPrompt} = f.getOptions();
+ assert.match(testPrompt, /同一对话已有充分上下文时，沿用仍适用的要求和决定/);
+ assert.match(testPrompt, /准备更新正文、正式交接时，读取最新待办/);
+ assert.match(testPrompt, /保留仍有效的旧要求和必要引用/);
+ assert.match(testPrompt, /替换关系不明确时，保留原要求并标明待确认的问题/);
+ assert.ok(!testPrompt.includes(brief), 'ordinary turns do not inject the todo body');
+ assert.equal(f.work.tasks[0].content, brief);
+ assert.equal(f.calls.length, 0, 'ordinary guidance does not create, update or review a todo');
+});
+
 test('real bridge creates related todo without rebinding, associates whole thread and restores hidden identity',async t=>{
  const f=await fixture(t);
  let a=await f.send('',o=>f.call(o,{action:'create',content:'another',request_id:'other'}));assert.equal(a.error,undefined);const id=a.id,other=a.result.task.id;
@@ -347,6 +370,7 @@ test('new Chat Auto creates a curated todo only after Agent judgment and hands o
  const result=await f.send('',async options=>{
   assert.match(options.testPrompt,/不得新建或修改待办、提交 Auto 请求/);
   assert.match(options.testPrompt,/Implement feature/);
+  assert.doesNotMatch(options.testPrompt,/判断后续谁需要恢复它/);
   assert.equal(f.calls.filter(c=>c.action==='task.create').length,0);
   const created=await f.call(options,{action:'create',associate:true,request_id:'aligned',content:'Aligned implementation'});
   assert.equal(created.task.content,'Aligned implementation');assert.equal(created.task.brief_origin,'curated');
@@ -786,6 +810,7 @@ test('scheduled Chat keeps its system receipt and does not inherit current-user 
  assert.equal((await f.chat.getSnapshot()).sessions.find(session=>session.id===input.sessionId)?.has_messages,true);
  const options=f.getOptions();
  assert.match(options.testPrompt,/定时计划触发/);
+ assert.doesNotMatch(options.testPrompt,/判断后续谁需要恢复它/);
  assert.equal(options.yoloMode,false);
  const replay = await f.chat.sendScheduled(input);
  assert.deepEqual(replay.messages.filter(m=>m.kind==='text').map(m=>[m.role,m.content]), [['system',input.text]]);

@@ -497,11 +497,6 @@ app.whenReady().then(async () => {
     bindWorkspace: async (remoteId, path) => {
       const local = await runManager.addProject(path);
       await automationCoordinator.bindProject(remoteId, local.id);
-      const snapshot = await platformCoordinator.getSnapshot({ sections: [] });
-      const workset = snapshot.active_workset;
-      if (workset && !workset.project_ids.map(String).includes(String(remoteId))) {
-        await platformCoordinator.updateWorkset({ id: workset.id, project_ids: [...workset.project_ids, String(remoteId)] });
-      }
       await checkCombinedSetupReadiness();
     }
   });
@@ -986,10 +981,6 @@ function registerIpc() {
   handle("arckit:automation-recovery", async (_event, input) => automationCoordinator.resolveRecovery(input));
   handle("arckit:platform-snapshot", async (_event, input) => platformCoordinator.getSnapshot(input));
   handle("arckit:platform-work-query", async (_event, input) => platformCoordinator.queryWork(input));
-  handle("arckit:platform-workset-create", async (_event, input) => platformCoordinator.createWorkset(input));
-  handle("arckit:platform-workset-update", async (_event, input) => platformCoordinator.updateWorkset(input));
-  handle("arckit:platform-workset-delete", async (_event, worksetId) => platformCoordinator.deleteWorkset(worksetId));
-  handle("arckit:platform-workset-active", async (_event, worksetId) => platformCoordinator.setActiveWorkset(worksetId));
   handle("arckit:platform-workspace-preference", async (_event, projectId, input) => (
     platformCoordinator.setWorkspacePreference(projectId, input)
   ));

@@ -20,6 +20,9 @@ try {
   const preload = (await readFile(join(here, 'organization-center-preload.cjs'), 'utf8')).replace(
     'const testChatSnapshotValue =',
     `automation.local_projects.push({id:'outside', name:'北京', path:'/fixture/outside'});
+     projects[0].local_project_id='local-11';
+     projects[2].local_project_id='outside';
+     projects[2].name='北京';
      chatSessions.push({id:'CHAT-OUTSIDE',project_id:'outside',title:'旧版核对历史',active:false,status:'completed'});
      for (let i=1;i<=10;i++) chatSessions.push({id:'HIST-'+i,project_id:'local-11',title:'历史会话 '+i,status:'completed',created_at:'2026-08-'+String(28-i).padStart(2,'0')+'T00:00:00Z'});
      const testChatSnapshotValue =`
@@ -50,8 +53,12 @@ try {
   const calls = () => js(`window.arckitDesktop.getTestCalls().then(items=>items.filter(([type])=>type==='setChatActivity'))`);
   const wheel = (id, x, y) => js(`document.querySelector(${JSON.stringify(row(id))}).dispatchEvent(new WheelEvent('wheel',{deltaX:${x},deltaY:${y},bubbles:true,cancelable:true}))`);
 
-  await wait('document.querySelector("#productScopeSelect")?.options.length > 1');
-  await js(`(()=>{const control=document.querySelector('#productScopeSelect');control.value='11';control.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+  await click('[data-page="product"]');
+  await wait(exists('[data-workspace-product="21"]'));
+  assert.deepEqual(await js(`[...document.querySelectorAll('[data-workspace-product]')].map(button=>button.dataset.workspaceProduct)`), ['all','11','12','21']);
+  await click('[data-workspace-product="11"]');
+  await wait(exists('[data-workspace-product="11"][aria-current="true"]'));
+  assert.equal(await js(exists('#productSetCluster')), false);
   await click('[data-page="chat"]');
   await wait(exists(row('CHAT-A')));
   assert.equal(await js(`document.querySelector('[data-chat-list-mode="active"]').getAttribute('aria-pressed')`), 'true');
@@ -62,10 +69,26 @@ try {
   await js(`(()=>{const input=document.querySelector('#chatInput');input.value='保留当前草稿';input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
   await wheel('CHAT-A', 4, 120);
   assert.deepEqual(await calls(), []);
+  const swipe = id => js(`{
+    const row=document.querySelector(${JSON.stringify(row(id))}).closest('.chat-session-row');
+    const front=row.querySelector('.chat-session-front');
+    const hint=row.querySelector('.chat-session-swipe-hint');
+    [row.classList.contains('is-swipe-ready'), getComputedStyle(front).transform, getComputedStyle(hint).backgroundColor, hint.textContent];
+  }`);
+  await wheel('CHAT-A', 32, 2);
+  const short = await swipe('CHAT-A');
+  assert.deepEqual(short.slice(0,2), [false,'matrix(1, 0, 0, 1, -32, 0)']);
+  assert.equal(short[3], '非活跃');
+  await wait(`document.querySelector('[data-chat-session-id="CHAT-A"]').closest('.chat-session-row').style.getPropertyValue('--chat-swipe-offset') === ''`);
+  assert.deepEqual(await calls(), []);
   await wheel('CHAT-A', 36, 2);
   await wheel('CHAT-A', 36, 1);
-  await wait('!'+exists(row('CHAT-A')));
+  const ready = await swipe('CHAT-A');
+  assert.deepEqual(ready.slice(0,2), [true,'matrix(1, 0, 0, 1, -72, 0)']);
+  assert.notEqual(ready[2], short[2]);
+  assert.deepEqual(await calls(), []);
   await wheel('CHAT-B', 80, 0);
+  await wait('!'+exists(row('CHAT-A')));
   assert.deepEqual(await calls(), [['setChatActivity',{session_id:'CHAT-A',active:false}]]);
   assert.deepEqual(await rows('local-11'), ['CHAT-B','HIST-1','HIST-2','HIST-3','HIST-4']);
   assert.equal(await js(`document.querySelector('#chatInput').value`), '保留当前草稿');
@@ -78,8 +101,9 @@ try {
   assert.deepEqual(await rows('local-11'), Array.from({length:10}, (_, n)=>'HIST-'+(n+1)));
   await click('[data-chat-project-toggle="local-11"]');
   await click('[data-chat-list-mode="all"]');
-  assert.deepEqual(await js(`[...document.querySelectorAll('[data-chat-project-group]')].map(group=>group.dataset.chatProjectGroup)`), ['outside','local-11']);
-  assert.equal(await js(`document.querySelector('#productScopeSelect').value`), '11');
+  assert.deepEqual(await js(`[...document.querySelectorAll('[data-chat-project-group]')].map(group=>group.dataset.chatProjectGroup)`), ['outside','local-11','remote:12']);
+  assert.equal(await js(exists('[data-chat-bind-project-id="12"]')), true);
+  assert.equal(await js(exists('[data-workspace-product="11"][aria-current="true"]')), true);
   await search('旧版核对');
   await wait(exists(row('CHAT-OUTSIDE')));
   assert.equal(await js(exists(row('CHAT-A'))), false);
@@ -94,6 +118,18 @@ try {
   const touch = (type, touchPoints) => win.webContents.debugger.sendCommand('Input.dispatchTouchEvent',{type,touchPoints});
   await touch('touchStart', [point]);
   await touch('touchMove', [{ x:point.x-78,y:point.y }]);
+  const touchReady = await swipe('CHAT-OUTSIDE');
+  assert.deepEqual(touchReady.slice(0,2), [true,'matrix(1, 0, 0, 1, -78, 0)']);
+  assert.equal(touchReady[3], '活跃');
+  assert.notEqual(touchReady[2], ready[2]);
+  assert.equal((await calls()).length, 2);
+  await touch('touchMove', [{ x:point.x-32,y:point.y }]);
+  await wait("!document.querySelector('[data-chat-session-id=CHAT-OUTSIDE]').closest('.chat-session-row').classList.contains('is-swipe-ready')");
+  await touch('touchEnd', []);
+  assert.equal((await calls()).length, 2);
+  await touch('touchStart', [point]);
+  await touch('touchMove', [{ x:point.x-78,y:point.y }]);
+  await wait("document.querySelector('[data-chat-session-id=CHAT-OUTSIDE]').closest('.chat-session-row').classList.contains('is-swipe-ready')");
   await touch('touchEnd', []);
   await wait(`document.querySelector('[data-chat-activity-id="CHAT-OUTSIDE"]').title==='移出活跃'`);
   assert.deepEqual((await calls()).at(-1), ['setChatActivity',{session_id:'CHAT-OUTSIDE',active:true}]);
@@ -126,7 +162,7 @@ try {
     [list.querySelectorAll('[data-chat-session-id]').length,document.querySelector('#chatTitle').textContent,document.querySelector('#chatSessionSearch').value];
   }`), [0,'新对话','']);
   assert.deepEqual(errors, []);
-  console.log('Electron verified: project search outside Workset, trackpad and CDP touch gestures, keyboard controls, one switch per gesture, 5/10 row replenishment, collapsed groups, draft continuity, narrow drawer and delayed snapshots after logout.');
+  console.log('Electron verified: full project catalog with independent product selection, trackpad and CDP touch threshold, preview, and cancellation, keyboard controls, one switch per gesture, 5/10 row replenishment, collapsed groups, draft continuity, narrow drawer and delayed snapshots after logout.');
 } catch (error) {
   console.error(error, errors);
   process.exitCode = 1;

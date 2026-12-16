@@ -1,7 +1,7 @@
 import { publicationTool } from './release/publication-tool.mjs';
 import {pendingAutoRequest,canDiscussExecution} from './workbench/auto-control.mjs';
 import { AUTO_HANDOFF_INSTRUCTIONS, AUTO_START_AUTHORIZATION } from './chat-auto-mode.mjs';
-import {briefSnapshot,briefVersion,CHAT_BRIEF_INSTRUCTIONS,AUTO_BRIEF_INSTRUCTIONS} from './workbench/brief-policy.mjs';
+import {briefSnapshot,briefVersion,CHAT_CONTEXT_INSTRUCTIONS,CHAT_BRIEF_INSTRUCTIONS,AUTO_BRIEF_INSTRUCTIONS} from './workbench/brief-policy.mjs';
 import { matchesLocalTask } from './task-filter.mjs';
 import {createHash,randomUUID} from 'node:crypto';
 import {findSessionById} from './desktop/desktop-store.mjs';
@@ -15,7 +15,16 @@ import { answersScheduledPlanQuestion, explicitlyAllowsScheduledAuto, explicitly
 import {listWorkspaceFiles,workspacePath} from './release/workspace-files.mjs';
 const active=s=>['starting','running','waiting_approval'].includes(s?.status);
 const version=t=>createHash('sha256').update(JSON.stringify([t.content,t.priority,t.state,t.updated_at])).digest('hex');
-const nativeTools=[{name:'arcorbit_todo',description:'Use todos to recover task context or retain consequential conclusions from both user and Agent. Prioritize the current request; a successful write does not finish it. Read before editing; merge valid context and remove obsolete conclusions, without routine rewrites. seed means raw initial input, not an established goal; curated means organized content, not approval or execution readiness; unknown means no provenance. Preserve uncertainty: record evidenced facts, authorized decisions and explicitly tentative proposals separately. Do not infer implementation authorization from exploration. Keep process logs in reports. list/read/create return full objects; update/review return compact receipts. update requires latest version and reason; reread on conflicts. Read and reconcile the latest brief before Auto handoff. auto.request records the reviewed version. Explicit decisions answering a waiting Auto can resume its execution. It is not acceptance or completion. create requires a stable request_id reused on retries; associate=true binds this thread only if no main todo exists, false creates another task. bind requires task_id, expected_task_id (empty when unassociated), and stable request_id; only empty targets are supported, and rebinding requires both todos and the session to have no thread or execution history. Conflicts never switch or merge conversations. No operation starts Auto.',inputSchema:{type:'object',properties:{action:{type:'string',enum:['list','read','create','bind','update','review']},task_id:{type:'string'},content:{type:'string'},priority:{type:'integer'},version:{type:'string'},request_id:{type:'string'},associate:{type:'boolean'},expected_task_id:{type:'string'},reason:{type:'string'}},required:['action'],additionalProperties:false}}];
+const nativeTools=[{
+ name:'arcorbit_todo',
+ description:[
+  'List, read, create, associate, update or review Workshop todos in the current project. list/read/create return full objects; update/review return compact receipts.',
+  'brief_origin describes provenance: seed is raw initial input, curated is organized content, and unknown has no provenance. A provenance label does not indicate approval or readiness.',
+  'Before updating, read the current todo. update requires the latest version and a reason. On conflict, reread before retrying. review records the current version for the associated todo. These operations neither finish the task nor authorize Auto.',
+  'create requires a stable request_id reused on retries; associate=true binds this thread only if no main todo exists, false creates another task. bind requires task_id, expected_task_id (empty when unassociated), and a stable request_id. Only empty targets are supported, and rebinding requires both todos and the session to have no thread or execution history. Conflicts never switch or merge conversations.'
+ ].join(' '),
+ inputSchema:{type:'object',properties:{action:{type:'string',enum:['list','read','create','bind','update','review']},task_id:{type:'string'},content:{type:'string'},priority:{type:'integer'},version:{type:'string'},request_id:{type:'string'},associate:{type:'boolean'},expected_task_id:{type:'string'},reason:{type:'string'}},required:['action'],additionalProperties:false}
+}];
 export function createChatNative({runManager,workSync,workbench,automation,chat,getAccountScope,resolveSceneSkills,listProjectMembers=async()=>[],autoAssociate=true,consultations=null,release=null,scheduledPlans=null}){
  const tools=[...nativeTools,...(release?[publicationTool]:[]),...(consultations?[consultationTool]:[]),...(scheduledPlans?[scheduledPlanTool]:[]),...workbenchTools];
  const leases=new Map(),turns=new Map(),queues=new Map();
@@ -431,7 +440,7 @@ export function createChatNative({runManager,workSync,workbench,automation,chat,
     ctx={scope:scheduleCreation.scope,session,project:null};
    } else {
     if(scheduled||autoAssociate||startAuto||nativeContext?.capability?.kind==='native'||nativeContext?.refs?.some(ref=>ref.kind==='task'))throw error;
-    return {prompt:`${text}\n本条用户显式能力与引用：${JSON.stringify(context)}${context.capability?.kind==='skill'?`\n$${context.capability.id}`:''}`,options:{sceneSkillBinding:binding}};
+    return {prompt:`${text}\n\n${CHAT_CONTEXT_INSTRUCTIONS}\n本条用户显式能力与引用：${JSON.stringify(context)}${context.capability?.kind==='skill'?`\n$${context.capability.id}`:''}`,options:{sceneSkillBinding:binding}};
    }
   }
   if(scheduled&&(ctx.scope!==scheduled.accountScope||String(ctx.project.id)!==scheduled.projectId||ctx.session.task_id!==scheduled.taskId))throw Error('定时派发的账号、项目或待办关联已变化。');
@@ -471,7 +480,12 @@ export function createChatNative({runManager,workSync,workbench,automation,chat,
    ? `\n本轮使用 arcorbit_scheduled_plan 保存真实计划。现在为 ${new Date().toISOString()}，本机时区为 ${Intl.DateTimeFormat().resolvedOptions().timeZone}。用户未指定其他时区时可使用本机时区。优先使用当前项目 ${ctx.project?.name || '（未确定，可调用 projects）'}。把此前提到的来源、范围、产物和验收整理成独立可执行说明，留空可选执行说明。必需信息仍不明确时调用 clarify 记录缺少的字段并只追问这些字段。用户消息授权原文用于 authorization_quote。只有工具保存成功才回显创建，工具回执自带打开计划入口。\n`
    : '';
   const autoInstruction=startAuto?`\n\n${AUTO_START_AUTHORIZATION}\n${AUTO_HANDOFF_INSTRUCTIONS}`:'';
-  return {prompt:`${text}${autoInstruction}${collaborationInstruction}${scheduleInstruction}\n\n${task?`当前关联待办 #${task.id}。${CHAT_BRIEF_INSTRUCTIONS}${waitingContext}`:'尚无主待办。'}${!startAuto&&ctx.session.auto_associate_task===false?' 本会话选择不关联待办，仅在用户明确要求时创建。':''}\n本条消息标识：${requestId}。显式能力与引用：${JSON.stringify(context)}${context.capability?.kind==='skill'?`\n用户显式调用 $${context.capability.id}`:''}`,options:{...options,extraEnvironment:env,sceneSkillBinding:binding,threadId:threadBinding?.threadId||ctx.session.thread_id||'',onThreadBound:async b=>{if(scheduleCreation&&!ctx.session.task_id)return;const latest=await projectContext(project.id,sessionId);if(latest.session.task_id)await runManager.bindTaskThread(project.id,latest.session.task_id,b)}}};
+  const ordinaryChat=!startAuto&&!scheduleCreation;
+  const maintenanceInstruction=ordinaryChat?`\n\n${CHAT_CONTEXT_INSTRUCTIONS}`:'';
+  const taskInstruction=task
+   ? `当前关联待办 #${task.id}。${ordinaryChat?`\n${CHAT_BRIEF_INSTRUCTIONS}`:''}${waitingContext?`\n${waitingContext}`:''}`
+   : `尚无主待办。${!startAuto&&ctx.session.auto_associate_task===false?' 本会话选择不关联待办，仅在用户明确要求时创建。':''}`;
+  return {prompt:`${text}${autoInstruction}${collaborationInstruction}${scheduleInstruction}${maintenanceInstruction}\n\n${taskInstruction}\n本条消息标识：${requestId}。显式能力与引用：${JSON.stringify(context)}${context.capability?.kind==='skill'?`\n用户显式调用 $${context.capability.id}`:''}`,options:{...options,extraEnvironment:env,sceneSkillBinding:binding,threadId:threadBinding?.threadId||ctx.session.thread_id||'',onThreadBound:async b=>{if(scheduleCreation&&!ctx.session.task_id)return;const latest=await projectContext(project.id,sessionId);if(latest.session.task_id)await runManager.bindTaskThread(project.id,latest.session.task_id,b)}}};
  }
  async function supplement(input,session){
   const ctx=await projectContext(session.project_id,session.id);taskIn(ctx,session.task_id);

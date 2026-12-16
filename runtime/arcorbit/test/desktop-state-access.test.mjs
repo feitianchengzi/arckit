@@ -15,7 +15,6 @@ async function fixture(t, io) {
   const options = { dataDir: root, runsDir: join(root, 'runs'), storePath: join(root, 'desktop-store.json'), io };
   const store = createDesktopStore(options);
   await store.updateControlStore(draft => {
-    draft.platform.worksets[0].project_ids = ['1'];
     draft.platform.task_sync.project_catalog = [{ id: '1' }, { id: '2' }];
     draft.platform.task_sync.projects = Object.fromEntries(['1', '2'].map(id => [id, {
       project: { id }, tasks: [{ id: `T-${id}`, project_id: id, content: 'body'.repeat(5000), state: 'pending' }], tags: [], trusted: true
@@ -198,12 +197,12 @@ test('Platform copies only its visible Work window and leaves committed state un
   const { manager, workSync, view } = await queryFixture(t);
   const coordinator = createPlatformCoordinator({ runManager: manager, workSync,
     automationCoordinator: { getSnapshot: async () => ({ projects: [], queue: [] }) }, platformSource: {} });
-  const page = await coordinator.queryWork({ query_key: 'accepted-page', state: 'accepted', limit: 1 });
+  const page = await coordinator.queryWork({ query_key: 'accepted-page', project_id: '1', state: 'accepted', limit: 1 });
   assert.deepEqual(page.tasks.map(task => task.id), ['T-1']);
   page.tasks[0].content = 'caller';
-  page.active_workset.project_ids.push('invalid');
+  page.projects[0].name = 'invalid';
   assert.notEqual(view.state.platform.task_sync.projects['1'].tasks[0].content, 'caller');
-  assert.deepEqual(view.state.platform.worksets[0].project_ids, ['1']);
+  assert.notEqual(view.state.platform.task_sync.project_catalog[0].name, 'invalid');
 });
 
 test('Automation idle dispatch and selected snapshots do not clone the global task partition', async t => {

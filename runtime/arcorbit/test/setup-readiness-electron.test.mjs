@@ -7,9 +7,18 @@ import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import electron from "electron";
 import test from "node:test";
+import { combineDesktopSetupReadiness } from "../src/desktop-setup-readiness-context.mjs";
 
 const execFileAsync = promisify(execFile);
 const fixturePath = fileURLToPath(new URL("./fixtures/setup-readiness-electron.mjs", import.meta.url));
+
+test("Codex discovery reports missing only after the initial check finishes", () => {
+  const pending = combineDesktopSetupReadiness().checks.find(item => item.id === "codex");
+  assert.equal(pending.status, "pending");
+  assert.match(pending.summary, /正在检测/);
+  const missing = combineDesktopSetupReadiness(undefined, { status: "missing", installation: { state: "missing" } });
+  assert.match(missing.checks.find(item => item.id === "codex").summary, /未找到 Codex CLI/);
+});
 
 test("Setup Readiness keeps full details optional, invalidates stale confirmation, and safely handles managed cleanup", {
   skip: process.env.ARCORBIT_ELECTRON_SETUP_TEST !== "1" && "set ARCORBIT_ELECTRON_SETUP_TEST=1 to run the real-render Setup regression"
@@ -36,6 +45,7 @@ test("Setup Readiness keeps full details optional, invalidates stale confirmatio
     await rm(resultRoot, { recursive: true, force: true });
   }
 
+  assert.equal(result.startupCodex, "READY");
   assert.equal(result.codexMethodDefaultCount, 0);
   assert.equal(result.codexFlowDefaultCount, 0);
   assert.equal(result.codexInitialLoginDisabled, true);
@@ -66,7 +76,11 @@ test("Setup Readiness keeps full details optional, invalidates stale confirmatio
     wrongOperationRejected: true
   });
   assert.deepEqual(result.productionCodexMatrix.install, { status: "codex-action-required", codex: "selection-required", available: true, provenance: "standalone", operation: null, installer: { mode: "install-success", platform: "darwin", url: "https://chatgpt.com/codex/install.sh" } });
-  assert.deepEqual(result.productionCodexMatrix.successfulRecheck, {
+  const { codexProbe, ...recheck } = result.productionCodexMatrix.successfulRecheck;
+  assert.equal(codexProbe.state, "ready");
+  assert.equal(codexProbe.installations.find(item => item.active)?.command, codexProbe.command);
+  const { available, command, pathEntries, provenance, summary } = codexProbe;
+  assert.deepEqual({ ...recheck, codexProbe: { available, command, pathEntries, provenance, summary } }, {
     status: "checking",
     stages: [
       { kind: "install", phase: "rechecking-executable", startedAtValid: true, cancellable: false },
@@ -122,8 +136,9 @@ test("Setup Readiness keeps full details optional, invalidates stale confirmatio
   assert.equal(result.toastAboveSetup, true);
   assert.equal(result.setupHiddenAfterRemoval, true);
   assert.deepEqual(result.calls, [
+    ["startup-codex", "SELECTION-REQUIRED"],
     ["codex-login-secret", { method: "api-key", secret_length: 14 }],
-    ["apply", { planDigest: "plan-install-b" }],
+    ["apply", { planDigest: "plan-install-b", confirmed: true }],
     ["plan", ["/fixture/.codex/skills/arcforge-on-demand"]],
     ["plan", ["/fixture/.codex/skills/arcforge-on-demand"]],
     ["remove", { managedPaths: ["/fixture/.codex/skills/arcforge-on-demand"], confirmationDigest: "b".repeat(64) }]

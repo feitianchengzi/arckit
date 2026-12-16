@@ -208,13 +208,6 @@ h1, h2, h3, p { margin-top: 0; }
 .breadcrumbs strong { color: var(--ink-900); font-size: var(--type-body); }
 .breadcrumbs span::before { content: "/"; margin-right: 7px; color: var(--ink-300); }
 .commandbar-actions { display: flex; align-items: center; gap: 8px; }
-.product-set-cluster { display: flex; align-items: stretch; height: 33px; overflow: hidden; border: 1px solid var(--ink-150); border-radius: 8px; background: var(--semantic-canvas); box-shadow: 0 1px 2px rgba(22, 28, 38, .04); }
-.workset-control, .product-scope-control { display: flex; align-items: center; gap: 5px; padding: 0 8px; color: var(--ink-500); font-size: var(--type-micro); font-weight: 750; white-space: nowrap; }
-.product-scope-control { border-left: 1px solid var(--ink-150); background: var(--ink-50); }
-.workset-control select, .product-scope-control select { max-width: 126px; border: 0; outline: 0; color: var(--ink-800); background: transparent; font-size: var(--type-caption); font-weight: 750; }
-.product-scope-control select { max-width: 136px; color: var(--colors-accent-strong); }
-.product-set-manage { padding: 0 9px; border: 0; border-left: 1px solid var(--ink-150); color: var(--colors-accent-strong); background: var(--semantic-canvas); font-size: var(--type-caption); font-weight: 800; }
-.product-set-manage:hover { background: var(--colors-accent-faint); }
 .automation-toggle { display: flex; align-items: center; gap: 6px; height: 31px; padding: 0 9px; border: 1px solid var(--ink-150); border-radius: 7px; background: var(--semantic-canvas); font-size: var(--type-caption); }
 .automation-toggle input { position: absolute; opacity: 0; pointer-events: none; }
 .automation-toggle span { position: relative; width: 28px; height: 16px; border-radius: 9px; background: var(--ink-300); transition: background var(--ease); }
@@ -1199,7 +1192,6 @@ summary { display: flex; align-items: center; }
 .profile-button strong { color: rgba(255, 255, 255, .9); }
 .profile-button small { color: rgba(255, 255, 255, .64); }
 
-.product-set-cluster,
 .automation-toggle,
 .product-feedback-trigger { min-height: var(--control-default); height: var(--control-default); }
 .icon-button { width: var(--control-icon); height: var(--control-icon); }

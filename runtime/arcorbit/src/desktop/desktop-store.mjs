@@ -515,15 +515,7 @@ export function normalizeStore(store) {
 
 export function defaultPlatformState() {
   return {
-    active_workset_id: "WORKSET-DEFAULT",
     today_project_ids: [],
-    worksets: [{
-      id: "WORKSET-DEFAULT",
-      name: "当前产品集",
-      project_ids: [],
-      created_at: "",
-      updated_at: ""
-    }],
     workspace_preferences: {},
     ui_preferences: {
       work_inspector_width_px: WORK_INSPECTOR_DEFAULT_WIDTH,
@@ -605,22 +597,9 @@ function normalizeAutomationSessionTitle(value) {
 
 export function normalizePlatformState(value = {}, automation = defaultAutomationState(), legacyAutomation = automation, { requiresTaskRehydration = false } = {}) {
   const defaults = defaultPlatformState();
-  const migratedProjectIds = Object.keys(automation.project_bindings || {}).sort(compareScalarIds);
-  const inputWorksets = Array.isArray(value.worksets) ? value.worksets : [];
-  const worksets = inputWorksets.map(normalizeWorkset).filter(Boolean);
-  if (worksets.length === 0) {
-    worksets.push({
-      ...defaults.worksets[0],
-      project_ids: migratedProjectIds
-    });
-  }
-  const activeId = String(value.active_workset_id || "").trim();
-  const activeWorksetId = worksets.some((workset) => workset.id === activeId)
-    ? activeId
-    : worksets[0].id;
   const todayProjectIds = Array.isArray(value.today_project_ids)
     ? [...new Set(value.today_project_ids.map((item) => String(item || "").trim()).filter(Boolean))]
-    : [...(worksets.find((workset) => workset.id === activeWorksetId)?.project_ids || [])];
+    : [];
   const preferences = value.workspace_preferences && typeof value.workspace_preferences === "object" && !Array.isArray(value.workspace_preferences)
     ? value.workspace_preferences
     : {};
@@ -638,9 +617,7 @@ export function normalizePlatformState(value = {}, automation = defaultAutomatio
     ? Object.fromEntries(Object.entries(todayPreference.drafts).slice(0, 200).map(([id, draft]) => [String(id).slice(0, 240), String(draft || "").slice(0, 100_000)]).filter(([id]) => id))
     : {};
   return {
-    active_workset_id: activeWorksetId,
     today_project_ids: todayProjectIds,
-    worksets,
     workspace_preferences: Object.fromEntries(Object.entries(preferences).map(([projectId, preference]) => {
       const item = preference && typeof preference === "object" && !Array.isArray(preference) ? preference : {};
       return [String(projectId), {
@@ -797,23 +774,6 @@ function normalizeTaskSyncProject(value, projectId) {
     retry_at: String(value.retry_at || ""),
     connection_status: ["connected", "disconnected"].includes(value.connection_status) ? value.connection_status : "unknown",
     error: String(value.error || "")
-  };
-}
-
-export function normalizeWorkset(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const id = String(value.id || "").trim();
-  const name = String(value.name || "").trim().slice(0, 80);
-  if (!id || !name) return null;
-  const projectIds = Array.isArray(value.project_ids)
-    ? [...new Set(value.project_ids.map((item) => String(item || "").trim()).filter(Boolean))]
-    : [];
-  return {
-    id,
-    name,
-    project_ids: projectIds,
-    created_at: String(value.created_at || ""),
-    updated_at: String(value.updated_at || value.created_at || "")
   };
 }
 

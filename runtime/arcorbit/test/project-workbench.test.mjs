@@ -324,6 +324,7 @@ for(const phase of ['awaiting_human','recovery']){
   f.runtime.execution_history.push({...active,active:true,history_id:'original'});
   const scene=await f.invoke({tool:'arcorbit_scene_read'});
   await f.invoke({tool:'arcorbit_call',arguments:{action:'task.update',expected_revision:scene.revision,request_id:'update',input:{content:'已确认的新范围',expected:{state:'in_progress',content:'目标'}}}});
+  assert.deepEqual(f.calls.find(c=>c.action==='task.update').input.expected,{project_id:'p',state:'in_progress',content:'目标'});
   await f.request();
   const detail=await f.settle();
   assert.equal(detail.scene.auto_request.status,'dispatched');

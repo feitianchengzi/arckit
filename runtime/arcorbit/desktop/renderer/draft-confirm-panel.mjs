@@ -145,7 +145,7 @@ export function createDraftConfirmPanel({ api, state, renderPlatformFeedback }) 
 
       // 调用 API 确认草稿
       await api.confirmFeedbackDraft({
-        projectId: state.platform?.active_workset_id,
+        projectId: state.platform?.feedback_v1?.find(item => String(item.id) === String(feedbackId))?.project_id,
         feedbackId,
         messageId,
         content,
@@ -175,7 +175,7 @@ export function createDraftConfirmPanel({ api, state, renderPlatformFeedback }) 
 
       // 调用 API 驳回草稿
       await api.rejectFeedbackDraft({
-        projectId: state.platform?.active_workset_id,
+        projectId: state.platform?.feedback_v1?.find(item => String(item.id) === String(feedbackId))?.project_id,
         feedbackId,
         messageId,
       });

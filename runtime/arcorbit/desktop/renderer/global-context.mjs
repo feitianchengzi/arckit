@@ -1,9 +1,9 @@
-// One product observation scope. Execution and object ownership never change here.
-export function productScope(platform = {}, selected = 'all') {
-  const ids = (platform.active_workset?.project_ids || []).map(String);
+// The catalog is permission-filtered by Workshop. Product selection only narrows the product workspace.
+export function productScope(platform = {}, selected = 'all', account = String(platform.user?.id || '')) {
+  const ids = (platform.projects || []).map(project => String(project.id));
   const projectId = ids.includes(String(selected)) ? String(selected) : 'all';
   const projectIds = projectId === 'all' ? ids : [projectId];
-  return { key: JSON.stringify([String(platform.user?.id || ''), String(platform.active_workset?.id || ''), projectId]), projectId, projectIds };
+  return { key: JSON.stringify([account, projectId]), projectId, projectIds };
 }
 export const includesProject = (scope, id) => scope.projectIds.includes(String(id || ''));
 export function scopedChatProjects(projects, platform, scope) {

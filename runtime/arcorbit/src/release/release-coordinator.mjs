@@ -10,6 +10,7 @@ import { listReleaseDefinitions, readReleaseDefinition, saveReleaseDefinition, n
 import { createPublicationService } from './publication-service.mjs';
 import { createPublicationAgents } from './publication-agent.mjs';
 import { publicationTool } from './publication-tool.mjs';
+import { publicationCompletionLabel } from './publication-completion.mjs';
 import { createLazygitDiscovery } from './tool-discovery.mjs';
 const tool=(name,description,properties)=>({type:'function',name,description,inputSchema:{type:'object',properties,additionalProperties:false}});
 const str={type:'string'};
@@ -28,7 +29,7 @@ export function createReleaseCoordinator({dataDir,getPlatform,getAccountScope,ge
  async function checkOwner(p){const current=await owner(p.id);if(current.path!==p.path||current.scope!==p.scope)throw new Error('工作区或账号已变化，请重新进入项目。');return current;}
  const emit=p=>{if(p.scope===lastScope)events.emit('event',{type:'changed',project_id:p.id});};
  const agents=createPublicationAgents({dataDir,getSettings,getCodexExecutable,createAdapter,assertCodexReady,resolveSceneSkills,
-  verifyOwner:checkOwner,onEvent:event=>{if(event.scope===lastScope)events.emit('event',event);}});
+  verifyOwner:checkOwner,readRun:(p,id)=>publications.read(p,id),onEvent:event=>{if(event.scope===lastScope)events.emit('event',event);}});
  const publications=createPublicationService({dataDir,processes,git,verifyOwner:checkOwner,confirm,runtimeEnv,onChange:emit,agents});
  processes.onEvent(event=>{if(!event.scope||event.scope===lastScope)events.emit('event',event);});
  async function snapshot(){const context=await projects();return {...context,records:await processes.list(context.scope)};}
@@ -66,6 +67,7 @@ export function createReleaseCoordinator({dataDir,getPlatform,getAccountScope,ge
     const approved=await maintenance?.requestApproval?.({
      method:'publication.maintenance',title:`${operation}项目发布方式`,allowTurn:maintenance.allowTurn,
      summary:[p.name,definition.name,definition.target,definition.executor.command || definition.executor.prompt,
+      publicationCompletionLabel(definition),definition.completion.description,
       `${operation} .arcorbit/releases/${definition.id}.json`].filter(Boolean).join('\n')});
     if(!approved)return {cancelled:true};
     await verifyTurn();
@@ -78,7 +80,7 @@ export function createReleaseCoordinator({dataDir,getPlatform,getAccountScope,ge
    emit(p);
    return {...saved,project_id:p.id,operation};
   }
-  if(action==='publication.start')return publications.start(p,input,agent?'chat':'release',{verifyTurn});
+  if(action==='publication.start')return publications.start(p,input,agent?'chat':'release',{verifyTurn,background:!agent&&input.background===true});
   if(action==='publication.history')return publications.list(p,input);
   if(action==='publication.read')return publications.read(p,input.id);
 
@@ -123,7 +125,6 @@ export function createReleaseCoordinator({dataDir,getPlatform,getAccountScope,ge
  }
  async function chatAction(input){const p=input.publication_id&&input.action==='snapshot'?await historyOwner(input.project_id):await owner(input.project_id);if(input.expected_workspace&&input.expected_workspace!==p.path)throw new Error('工作区绑定已变化，请重新进入项目。');
   if(input.publication_id){const run=await publications.read(p,input.publication_id);
-   if(run.definition.executor.kind!=='agent')throw Error('此发布没有 Agent 会话。');
    if(input.action!=='snapshot'&&run.workspace!==p.path)throw Error('发布会话属于原工作区。');
    return agents.action(p,run,input);
   }
@@ -161,5 +162,5 @@ export function createReleaseCoordinator({dataDir,getPlatform,getAccountScope,ge
     const original={scope:context.scope,id:record.project_id,path:record.workspace};return action==='execution.read'?processes.read(original,input.id,input):processes.control(original,input.id,'stop');
    }
    const p=await owner(input.project_id);if(input.expected_workspace&&p.path!==input.expected_workspace)throw new Error('工作区绑定已变化，请重新进入项目。');return execute(p,action,input);
-  },onEvent(fn){events.on('event',fn);return()=>events.off('event',fn);},async closeScope(){const previous=lastScope;lastScope='';if(previous){await processes.stopScope(previous);await agents.close(previous);}for(const value of chats.values())await value.chat.close();chats.clear();},async close(){await processes.close();await agents.close();for(const value of chats.values())await value.chat.close();chats.clear();closed=true;}};
+  },onEvent(fn){events.on('event',fn);return()=>events.off('event',fn);},async closeScope(){const previous=lastScope;lastScope='';if(previous){await processes.stopScope(previous);await agents.close(previous);}for(const value of chats.values())await value.chat.close();chats.clear();},async close(){closed=true;await processes.close();await agents.close();for(const value of chats.values())await value.chat.close();chats.clear();}};
 }

@@ -68,7 +68,7 @@ app.whenReady().then(async () => {
     await window.loadFile(fileURLToPath(new URL("../../desktop/renderer/index.html", import.meta.url)));
     await wait('Boolean(document.querySelector(\'[data-workspace-product="11"]\'))');
     await click('[data-workspace-product="11"]');
-    await wait('document.querySelector("#productScopeSelect").value === "11"');
+    await wait('Boolean(document.querySelector(\'[data-workspace-product="11"][aria-current="true"]\'))');
     const panelWidth = selector => run(`document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect().width`);
     const leftPanel = "#productWorkspaceCatalog";
     const rightPanel = "#productWorkspaceStages";
@@ -222,10 +222,11 @@ app.whenReady().then(async () => {
     assert.equal(await run(closed), true);
     assert.equal(await run('document.querySelector(".release-navigation") === null'), true);
 
-    await run("window.arckitDesktop.setTestActiveWorksetProjects([])");
+    await run("window.arckitDesktop.setTestVisibleProjects([])");
     await click("#syncButton");
     await wait(`document.querySelector('#productWorkspaceProjects > [data-new-product-idea=""]')?.textContent.includes('新建 Idea')`);
-    assert.equal(await run('document.querySelector("[data-workspace-product]")'), null);
+    assert.equal(await run('document.querySelectorAll("[data-workspace-product]").length'), 1);
+    assert.equal(await run('document.querySelector("[data-workspace-product][aria-current=true]").dataset.workspaceProduct'), "all");
 
     console.log("Passed product scope isolation, Work and Feedback detail focus, drafts and width, compact stage switching, scoped Automation with global visibility, Idea, Operations, and Release navigation.");
   } catch (error) {

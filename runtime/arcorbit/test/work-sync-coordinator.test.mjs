@@ -30,13 +30,13 @@ test("a catalog request arriving during reconciliation retains its wider scope",
   const calls = [];
   const platform = { async listProjectTasks(id) { calls.push(id); if (calls.length === 1) { started(); await blocked; } return []; }, async listProjectTags() { return []; } };
   const sync = createWorkSyncCoordinator({ runManager: state.runManager, taskSource: authenticatedTaskSource([{ id: "1" }, { id: "2" }], platform), platformSource: platform });
-  const first = sync.reconcile(); await entered;
+  const first = sync.reconcile({ projectIds: ["1"] }); await entered;
   const second = sync.reconcile({ allProjects: true }); release();
   await Promise.all([first, second]);
   assert.deepEqual(calls, ["1", "1", "2"]);
 });
 
-test("Work Sync reconciles the Workset, Automation participation, and active-task demand union", async () => {
+test("Work Sync reconciles each visible project without changing Automation participation", async () => {
   const calls = [];
   const state = createState({
     platform: {
@@ -74,11 +74,13 @@ test("Work Sync reconciles the Workset, Automation participation, and active-tas
 
   await coordinator.reconcile();
 
-  assert.deepEqual(calls.map((call) => call.join(":")), ["tasks:1", "tags:1", "tasks:2", "tags:2", "tasks:3", "tags:3"]);
+  assert.deepEqual(calls.map((call) => call.join(":")), ["tasks:1", "tags:1", "tasks:2", "tags:2", "tasks:3", "tags:3", "tasks:4", "tags:4"]);
   const work = await coordinator.getSnapshot();
   const automation = await coordinator.getSnapshot({ automationOnly: true });
-  assert.equal(work.tasks.length, 6);
-  assert.deepEqual(automation.tasks.map((task) => task.id), ["ME-1", "ME-2", "ME-3"]);
+  assert.equal(work.tasks.length, 8);
+  assert.deepEqual(await coordinator.realtimeProjectIds(), ["1", "2", "3", "4"]);
+  assert.deepEqual(state.store.automation.project_participation, { "2": true, "3": false });
+  assert.deepEqual(automation.tasks.map((task) => task.id), ["ME-1", "ME-2", "ME-3", "ME-4"]);
   assert.equal(state.store.automation.snapshot, undefined);
   assert.equal(state.store.automation.realtime, undefined);
 });
@@ -184,7 +186,7 @@ test("the first v16 reconciliation rehydrates a v15 store without changing bindi
   const automation = await coordinator.getSnapshot({ automationOnly: true });
 
   assert.equal(state.store.version, DESKTOP_STORE_VERSION);
-  assert.deepEqual(state.store.platform.worksets[0].project_ids, ["12"]);
+  assert.equal(state.store.platform.worksets, undefined);
   assert.deepEqual(state.store.automation.project_bindings, { "12": "LOCAL-12" });
   assert.deepEqual(state.store.automation.project_participation, { "12": true });
   assert.equal(state.store.platform.task_sync.rehydration_required, false);
@@ -225,13 +227,9 @@ test("a reconcile demand added during an in-flight pass is processed by a follow
     platformSource
   });
 
-  const first = coordinator.reconcile({ reason: "startup" });
+  const first = coordinator.reconcile({ reason: "startup", projectIds: ["1"] });
   await started;
-  await state.runManager.updateDesktopStore((store) => {
-    store.platform.worksets[0].project_ids.push("2");
-    return store;
-  });
-  const second = coordinator.reconcile({ reason: "workset-changed" });
+  const second = coordinator.reconcile({ reason: "manual-sync", allProjects: true });
   releaseFirst();
   await Promise.all([first, second]);
 

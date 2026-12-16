@@ -1,11 +1,14 @@
+import { publicationCompletionLabel } from '../../src/release/publication-completion.mjs';
+
 const escape = value => String(value ?? '').replace(/[&<>"']/g,char => ({
   '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
 }[char]));
 
 const executionLabels = {
   starting:'准备中',running:'运行中',awaiting_evidence:'执行结束',completed:'执行结束',
-  failed:'执行失败',interrupted:'已中断',stopped:'已停止',stopping:'正在停止'
+  failed:'执行失败',interrupted:'已中断',stopped:'已停止',stopping:'正在停止',confirming:'待确认'
 };
+export const publicationStatusLabel = status => executionLabels[status] || status || '';
 const verificationLabels = {artifact:'产物已核验','git-ref':'远端引用已核验'};
 const availabilityLabels = {
   missing:'原路径未找到产物',unavailable:'暂时无法检查产物',
@@ -39,25 +42,27 @@ function resultActions(run, {details = false} = {}) {
   }).join('');
 }
 
-export function publicationPanel({definitions = [],runs = [],filter = '',formatTime}) {
+export function publicationPanel({definitions = [],runs = [],preparations = [],filter = '',formatTime}) {
   const available = definitions.filter(item => item.definition && !item.definition.archived);
   const options = new Map([...runs.map(run=>[run.definition.id,run.definition.name]),...available.map(({definition:d})=>[d.id,d.name])]);
   const records = runs.filter(run => !filter || run.definition.id === filter);
-  const pending = records.filter(run => pendingStatuses.includes(run.status));
+  const pending = [...preparations.filter(item=>!runs.some(run=>run.request_id===item.request_id)),
+    ...records.filter(run => pendingStatuses.includes(run.status))];
   const finished = records.filter(run => !pendingStatuses.includes(run.status));
-  const row = run => `<article class="release-record"><div><strong>${escape(run.definition.name)}</strong>
+  const row = run => `<article class="release-record" ${run.preparation ? 'role="status"' : ''}><div><strong>${escape(run.definition.name)}</strong>
       <small>${escape([formatTime(run.created_at),run.definition.target,run.origin === 'chat' ? 'Chat' : 'Release'].filter(Boolean).join(' · '))}</small></div>
       <div class="release-record-state"><span class="release-state ${escape(run.status)}">${escape(executionLabels[run.status] || run.status)}</span>
         ${verification(run) ? `<small>${escape(verification(run))}</small>` : ''}</div>
-      <div class="release-record-actions">${resultActions(run)}
-        ${button('publication-detail','查看运行',`data-id="${escape(run.id)}"`)}</div></article>`;
+      ${run.preparation ? '' : `<div class="release-record-actions">${resultActions(run)}
+        ${button('publication-detail','查看运行',`data-id="${escape(run.id)}"`)}
+        ${button('publication-conversation','打开对话',`data-id="${escape(run.id)}"`)}</div>`}</article>`;
   const invalid = definitions.filter(item => item.error);
   return `<section aria-labelledby="publication-method-title">
     <div class="release-section-title"><h2 id="publication-method-title">发布方式</h2>${button('publication-chat','在 Chat 中维护')}</div>
     <div class="release-methods">${available.map(({definition:d}) => `
       <article class="release-method"><div><h3>${escape(d.name)}</h3><p>${escape(d.purpose)}</p>
-      ${d.target ? `<small>${escape(d.target)}</small>` : ''}</div>
-      <button type="button" class="primary-button" data-release="publication-start" data-method="${escape(d.id)}">发布</button></article>`).join('')
+      ${d.target ? `<small>${escape(d.target)}</small>` : ''}<small>${escape(publicationCompletionLabel(d))}</small></div>
+      <button type="button" class="primary-button" data-release="publication-start" data-method="${escape(d.id)}" ${preparations.some(run=>run.definition.id===d.id) ? 'disabled' : ''}>发布</button></article>`).join('')
       || '<p class="release-empty">尚无可用发布方式。可以在 Chat 中保存已有流程。</p>'}
       ${invalid.map(item=>`<p class="release-warning" role="status">${escape(item.path)} · ${escape(item.error)}</p>`).join('')}
     </div></section>
@@ -108,6 +113,7 @@ export function viewPublication(run,{canRetry,canStop,onRetry,onStop,onOpenAgent
     <p>${escape([executionLabels[run.status] || run.status,verification(run),run.message].filter(Boolean).join(' · '))}</p>
     ${results ? `<h3>结果</h3><ul class="release-results">${results}</ul>` : ''}
     <p>${escape(target)} · ${escape(run.source?.commit || '工作区')}${run.source?.dirty ? ' · 含未提交改动' : ''}</p>
+    <p>${escape(publicationCompletionLabel(run.definition))}</p>
     <p><code>${escape(run.workspace)}</code></p>
     ${run.evidence?.length ? `<details><summary>交付凭证</summary><ul>${run.evidence.map(item=>`<li>${escape(item.kind)} · ${escape(item.id || item.path)} ${escape(item.remote || '')} ${escape(item.ref || '')} ${escape(item.url || '')}${item.verification === 'reported' ? '（已报告）' : ''}${item.exit_code == null ? '' : ' · 退出码 '+escape(item.exit_code)}</li>`).join('')}</ul></details>` : ''}
     <details><summary>发布配置与输入</summary><pre>${escape(JSON.stringify({definition:run.definition,inputs:run.params},null,2))}</pre></details>

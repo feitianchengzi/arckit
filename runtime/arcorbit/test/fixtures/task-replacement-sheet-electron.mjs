@@ -37,8 +37,7 @@ app.whenReady().then(async () => {
 
       click('[data-page="work"]');
       await wait();
-      document.querySelector('#productScopeSelect').value = '11';
-      document.querySelector('#productScopeSelect').dispatchEvent(new Event('change', { bubbles: true }));
+      click('[data-workspace-product="11"]');
       await wait();
       function checkProducts() {
         const productSelect = document.querySelector('[name="project_id"]');
@@ -92,7 +91,7 @@ app.whenReady().then(async () => {
       await wait(180);
       const recovery = {
         sheetClosed: document.querySelector('#platformActionOverlay').classList.contains('hidden'),
-        selectedProduct: document.querySelector('#productScopeSelect').value
+        selectedProduct: document.querySelector('[data-workspace-product][aria-current=true]')?.dataset.workspaceProduct
       };
 
       return { createFailure, deleteFailure, recovery, rendererErrors, calls: await window.arckitDesktop.getTestCalls() };

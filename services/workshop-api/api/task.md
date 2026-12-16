@@ -196,6 +196,8 @@ curl -X POST "https://api.feitianchengzi.com/workshop/v1/user/tasks" \
 
 定时任务写回可附带 `expected` 对象，包含原 `project_id`、`state` 和 `content`。事务仅在这些值仍匹配且调用者仍是执行人时更新待办。条件不再成立时返回 409，调用方应重新读取远端状态，判断此前写入是否已经生效。
 
+普通正文和优先级编辑可在上述三个原值之外传入 `expected.mode = "brief"`，沿用项目成员编辑权限。修改优先级时还需传入原 `expected.priority`，未设置时传 `null`。原值冲突返回 409。此模式不能同时变更状态、执行人、父任务或标签。
+
 **路径参数**:
 
 | 参数 | 类型 | 说明 |

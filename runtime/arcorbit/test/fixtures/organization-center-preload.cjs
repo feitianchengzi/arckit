@@ -651,7 +651,10 @@ contextBridge.exposeInMainWorld("arckitDesktop", {
     }));
   },
   failNextTestPlatformSnapshot: async (message) => { workQueryFailure = String(message || "Work query failed"); },
-  setTestActiveWorksetProjects: async (ids) => { platform.active_workset.project_ids = ids; },
+  setTestVisibleProjects: async (ids) => {
+    platform.projects = projects.filter(project => ids.includes(project.id));
+    platform.product_workspaces = platform.product_workspaces.filter(project => ids.includes(project.id));
+  },
   setTestPlatformTasks: async (tasks) => {
     platform.tasks = Array.isArray(tasks) ? tasks : [];
     platform.product_workspaces = platform.product_workspaces.map((workspace) => {

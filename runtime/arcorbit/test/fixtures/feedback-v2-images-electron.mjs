@@ -44,9 +44,7 @@ app.whenReady().then(async () => {
         }
         throw new Error('Timed out waiting for ' + selector);
       };
-      const productScope = await waitFor('#productScopeSelect');
-      productScope.value = '11';
-      productScope.dispatchEvent(new Event('change', { bubbles: true }));
+      (await waitFor('[data-workspace-product="11"]')).click();
       (await waitFor('[data-page="feedback"]')).click();
       const retry = await waitFor('[data-feedback-image-retry*="feedback-v2"]');
       const conversationVisibleAfterFailure = Boolean(document.querySelector('.feedback-message-list'));

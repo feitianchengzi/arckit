@@ -162,7 +162,7 @@ const state = {
   codexAuthFlow: "",
   codexInstallMethod: "",
   page: "scheduled",
-  selectedProjectId: "all",
+  selectedProjectId: "all", // Product workspace selection.
   selectedState: "pending",
   acceptanceFeedbackOnly: false,
   selectedTaskId: "",
@@ -291,6 +291,7 @@ const pendingChatActivity = new Set();
 let chatListMode = 'active';
 let chatListSearch = '';
 let chatListAccount = '';
+let cancelChatSessionSwipe = () => {};
 const workQueryState = createWorkQueryState({ cacheLimit: 12 });
 const WORK_QUERY_WINDOW_SIZE = 80;
 const chatStateCoordinator = createChatStateCoordinator({
@@ -301,57 +302,33 @@ const chatStateCoordinator = createChatStateCoordinator({
   setTimer: window.setTimeout.bind(window),
   clearTimer: window.clearTimeout.bind(window)
 });
-function globalScope() { return productScope(state.platform, state.selectedProjectId); }
-function chatProjectsInScope() { return scopedChatProjects(chatState().snapshot.projects, {...state.platform,projects:[...(state.platform.projects||[]),...(state.snapshot.projects||[])]}, globalScope()); }
-const chatScopeController = createChatScopeController({coordinator:chatStateCoordinator, getScope:globalScope, getProjects:chatProjectsInScope, defaults:()=>state.settings.codex.chat, storage:localStorage, keepAuthorizedSessions:true, isCurrentSnapshot:chatSnapshotMatchesAccount});
-let globalScopeEpoch = 0;
-const scopeViewSelections = new Map();
-function rememberScopeViews() {
-  const key=globalScope().key;
-  const selection={work:state.selectedPlatformTaskId,feedback:state.selectedFeedbackId};
-  scopeViewSelections.set(key,selection);
-  try{localStorage.setItem(`arcorbit:scope-views:${key}`,JSON.stringify(selection));}catch{}
-  return {work:[...(state.workQuery.projection?.tasks||[]),...(state.platform.tasks||[])].find(t=>String(t.id)===selection.work),feedback:(state.platform.feedback_v1||[]).find(f=>String(f.id)===selection.feedback)};
+function productPageScope() { return productScope(state.platform, state.selectedProjectId, chatAccountScope()); }
+function chatAccountProjectScope() { return productScope(state.platform, 'all', chatAccountScope()); }
+function chatWorkspaceProjects() {
+  return scopedChatProjects(chatState().snapshot.projects, state.platform, chatAccountProjectScope());
 }
-function rememberedScopeViews() { const key=globalScope().key;try{return scopeViewSelections.get(key)||JSON.parse(localStorage.getItem(`arcorbit:scope-views:${key}`)||'{}');}catch{return {};} }
-
-let globalScopeTail=Promise.resolve();
-function changeGlobalScope(projectId, worksetId = '', options = {}) {
-  const request=globalScopeTail.catch(()=>{}).then(()=>performGlobalScopeChange(projectId,worksetId,options));
-  globalScopeTail=request;
-  return request;
-}
-async function performGlobalScopeChange(projectId, worksetId = '', {skipProduct = false} = {}) {
-  productWorkspace.closeDetails(false);
+const chatScopeController = createChatScopeController({
+  coordinator: chatStateCoordinator,
+  getScope: chatAccountProjectScope,
+  getProjects: chatWorkspaceProjects,
+  defaults: () => state.settings.codex.chat,
+  storage: localStorage,
+  keepAuthorizedSessions: true,
+  isCurrentSnapshot: chatSnapshotMatchesAccount
+});
+async function selectProductWorkspace(projectId, { skipProduct = false } = {}) {
   scheduledReferencedProject = null;
-  const epoch = ++globalScopeEpoch;
-  const previousObjects=rememberScopeViews();
-  globalThis.arcorbitChatFiles?.chats.capture();
-  chatScopeController.capture();
-  await chatStateCoordinator.flushDraft();
-  if (epoch !== globalScopeEpoch) return;
-  if (worksetId) await api.setActiveWorkset(worksetId);
-  if (epoch !== globalScopeEpoch) return;
-  state.selectedProjectId = String(projectId || 'all');
-  automationDecisionReviews.update();
-  state.selectedTaskId = ''; setPlatformTaskSelectionIntent(''); state.selectedFeedbackId = '';
-  state.workQueryOffset = 0; workQueryState.clear();
-  state.workQuery = {key:'', projection:null, loading:false, error:''};
-  if (!worksetId) {
-    renderCommandBar(); renderWorkset(); renderChat();
-    if (!skipProduct && state.page === 'idea') void productSurface.scopeChanged().catch(error => showToast(error.message));
-  }
-  await refreshSnapshot({quiet:true,afterMutation:true});
-  if (epoch !== globalScopeEpoch) return;
-  await chatScopeController.reconcile();
-  if (!skipProduct && ['product-detail','idea','idea-add'].includes(state.page)) await productSurface.scopeChanged();
-  const remembered=rememberedScopeViews();
-  const work=previousObjects.work&&includesProject(globalScope(),previousObjects.work.project_id)?String(previousObjects.work.id):remembered.work||'';
-  setPlatformTaskSelectionIntent(work);
-  state.selectedFeedbackId=previousObjects.feedback&&includesProject(globalScope(),previousObjects.feedback.project_id)?String(previousObjects.feedback.id):remembered.feedback||'';
-
+  projectId = String(projectId || 'all');
+  if (state.selectedProjectId === projectId) return;
+  productWorkspace.closeDetails(false);
+  state.selectedProjectId = projectId;
+  state.selectedTaskId = '';
+  setPlatformTaskSelectionIntent('');
+  state.selectedFeedbackId = '';
+  state.workQueryOffset = 0;
   if (state.page === 'work') await refreshWorkQuery();
-  render();
+  else render();
+  if (!skipProduct && ['product-detail', 'idea', 'idea-add'].includes(state.page)) await productSurface.scopeChanged();
 }
 let chatComposer;
 const chatConversationSurface = createConversationSurface({
@@ -371,11 +348,11 @@ const chatConversationSurface = createConversationSurface({
 const productSurface = createProductSurface({
   api, normalizeChatSnapshot, formatTime, performAction: runAction,
   getPlatform: () => state.platform,
-  getScope: globalScope,
+  getScope: productPageScope,
   isAuthenticated: () => state.authentication.authenticated,
   onCatalogChange: renderProductWorkspace,
   navigate: async (page, projectId, feedbackId) => {
-    if (projectId && state.selectedProjectId !== String(projectId)) await changeGlobalScope(String(projectId), '', {skipProduct:true});
+    if (projectId && state.selectedProjectId !== String(projectId)) await selectProductWorkspace(projectId, { skipProduct: true });
     if (feedbackId) state.selectedFeedbackId = String(feedbackId);
     await showPage(page);
     if (["feedback", "organization", "command"].includes(page)) await refreshSnapshot();
@@ -385,13 +362,13 @@ const productSurface = createProductSurface({
 let scheduledReferencedProject = null;
 const productWorkspace = createProductWorkspace({
   root: document.getElementById('productWorkspace'),
-  getProjects: advanceProjectsInActiveWorkset,
+  getProjects: () => state.platform.projects,
   getOrganizations: productOrganizations,
   selectProject: id => runAction(async () => {
     if (scheduledReferencedProject?.id === id) return;
     scheduledReferencedProject = null;
     const inIdea = productStage(state.page) === 'idea';
-    if (state.selectedProjectId !== id) await changeGlobalScope(id);
+    await selectProductWorkspace(id);
     if (inIdea && state.page === 'idea-add') await showPage('idea');
     else render();
   }),
@@ -402,7 +379,7 @@ const productWorkspace = createProductWorkspace({
 });
 const releaseSurface = createReleaseSurface({
   api, normalizeChatSnapshot, formatTime, performAction: runAction,
-  openDetails: focus => productWorkspace.openDetails('release', '发布 Agent 会话', focus),
+  openDetails: focus => productWorkspace.openDetails('release', '发布对话', focus),
   closeDetails: () => productWorkspace.closeDetails(false),
   navigateSetup: projectId => bindProjectWorkspace(findWorkspace(projectId)),
   navigateChat: async project => {
@@ -417,9 +394,9 @@ const scheduledTasksPage = createScheduledTasksPage({
   command: (action, input) => api.scheduledTasks
     ? api.scheduledTasks(action, input)
     : Promise.resolve({ projects: [], plans: [], runs: [] }),
-  getProjectIds: () => scheduledReferencedProject ? [scheduledReferencedProject.id] : globalScope().projectIds,
+  getProjectIds: () => scheduledReferencedProject ? [scheduledReferencedProject.id] : productPageScope().projectIds,
   async openChat(target) {
-    const inside = includesProject(globalScope(), target.project_id);
+    const inside = includesProject(chatAccountProjectScope(), target.project_id);
     const page = state.page;
     if (inside) await globalThis.arcorbitChatFiles.chats.openSession(target.session_id);
     else await chatScopeController.selectDirectSession(target.session_id, () => state.page === page);
@@ -450,18 +427,12 @@ async function showScheduledPlan(planId) {
   const plan = snapshot.plans.find(item => item.id === planId);
   if (!plan) throw new Error('该计划不可访问。');
   const projectId = String(plan.definition.project_id);
-  const workset = (state.platform.worksets || []).find(item => item.project_ids.map(String).includes(projectId));
-  const inActiveWorkset = (state.platform.active_workset?.project_ids || []).map(String).includes(projectId);
-  if (!inActiveWorkset && !workset) {
-    const project = snapshot.projects.find(item => String(item.id) === projectId);
-    if (!project) throw new Error('该计划所属产品不可访问。');
-    const catalogProject = state.platform.projects.find(item => String(item.id) === projectId);
-    scheduledReferencedProject = { ...catalogProject, ...project, id: projectId };
+  const project = snapshot.projects.find(item => String(item.id) === projectId);
+  if (!project) throw new Error('该计划所属产品不可访问。');
+  if (includesProject(chatAccountProjectScope(), projectId)) {
+    await selectProductWorkspace(projectId, { skipProduct: true });
   } else {
-    scheduledReferencedProject = null;
-    if (!inActiveWorkset || state.selectedProjectId !== projectId) {
-      await changeGlobalScope(projectId, inActiveWorkset ? '' : workset.id);
-    }
+    scheduledReferencedProject = { ...project, id: projectId };
   }
   if (epoch !== scheduledNavigationEpoch) return;
   showPage('scheduled');
@@ -480,11 +451,8 @@ els.chatTranscript.addEventListener('click', event => {
   const publication = event.target.closest('[data-publication-run]');
   if (publication) void runAction(async () => {
     const {publicationProject,publicationRun} = publication.dataset;
-    const workset = (state.platform.worksets || []).find(item=>item.project_ids.map(String).includes(publicationProject));
-    const inWorkset = (state.platform.active_workset?.project_ids || []).map(String).includes(publicationProject);
-    if (state.selectedProjectId !== publicationProject || (!inWorkset && workset)) {
-      await changeGlobalScope(publicationProject,inWorkset ? '' : workset?.id || '');
-    }
+    if (!includesProject(chatAccountProjectScope(), publicationProject)) throw new Error('该发布记录所属产品不可访问。');
+    await selectProductWorkspace(publicationProject, { skipProduct: true });
     showPage('release');
     await releaseSurface.openRun(publicationProject,publicationRun);
   });
@@ -517,7 +485,7 @@ const automationDecisionReviews = createAutomationDecisionReviews({
   root: document.getElementById('automationDecisionReviews'), api,
   getScope: () => {
     if (state.page !== 'command' || state.acceptanceFeedbackOnly || !state.authentication.authenticated || !api.automationDecisionReviews) return null;
-    const scope = globalScope();
+    const scope = productPageScope();
     return { projectIds: scope.projectIds, key: JSON.stringify([taskAttachmentIdentityKey(state), scope.key, scope.projectIds]) };
   },
   openChat: (task, isCurrent) => openWorkTaskChat(task, '', { existingOnly: true, isCurrent })
@@ -552,11 +520,10 @@ const conversationExecutions = createConversationExecutionSurface({
   getDecisions: chatSessionDecisions.records,
   openChat: async (sessionId, projectId) => {
     const opening = ++taskChatOpenVersion;
-    const scopeEpoch = globalScopeEpoch;
-    const scopeKey = globalScope().key;
+    const scopeKey = chatAccountProjectScope().key;
     const identity = conversationExecutionIdentity();
-    const isCurrent = () => opening === taskChatOpenVersion && scopeEpoch === globalScopeEpoch
-      && scopeKey === globalScope().key && identity === conversationExecutionIdentity();
+    const isCurrent = () => opening === taskChatOpenVersion
+      && scopeKey === chatAccountProjectScope().key && identity === conversationExecutionIdentity();
     await chatScopeController.selectDirectSession(sessionId, isCurrent);
     if (!isCurrent() || chatState().owner.project_id !== projectId || chatState().owner.session_id !== sessionId) return false;
     globalThis.arcorbitChatFiles?.showChat({ followOwner: true });
@@ -584,17 +551,17 @@ const consultationSurface = createChatConsultationSurface({
 let chatWorkspaceProjectSwitch = null;
 async function selectChatWorkspaceProject(projectId) {
   if (chatWorkspaceProjectSwitch) return chatWorkspaceProjectSwitch;
-  if (!chatProjectsInScope().some(project => project.id === projectId)) throw new Error('请选择当前范围内的项目。');
+  if (!chatWorkspaceProjects().some(project => project.id === projectId)) throw new Error('请选择当前范围内的项目。');
   if (projectId === selectedChatProject()?.id) return;
   chatWorkspaceProjectSwitch = globalThis.arcorbitChatFiles.chats.newPage(projectId, state.settings.codex.chat);
   try { await chatWorkspaceProjectSwitch; } finally { chatWorkspaceProjectSwitch = null; renderChat(); }
 }
 document.getElementById('chatSidebarGit').addEventListener('click',()=>chatGitSurface.open(selectedChatProject()?.id||''));
 document.getElementById('chatSidebarFiles').addEventListener('click', () => setChatTaskPanel('files'));
-globalThis.arcorbitChatFiles=createChatFilesSurface({api,getProjects:chatProjectsInScope,selectProject:selectChatWorkspaceProject,coordinator:chatStateCoordinator,onChatChanged:()=>renderChat(),getChatTitle:()=>selectedChatSession()?.title||'新对话',newChat:()=>globalThis.arcorbitChatFiles.chats.newPage(selectedChatProject()?.id||'',state.settings.codex.chat),
+globalThis.arcorbitChatFiles=createChatFilesSurface({api,getProjects:chatWorkspaceProjects,selectProject:selectChatWorkspaceProject,coordinator:chatStateCoordinator,onChatChanged:()=>renderChat(),getChatTitle:()=>selectedChatSession()?.title||'新对话',newChat:()=>globalThis.arcorbitChatFiles.chats.newPage(selectedChatProject()?.id||'',state.settings.codex.chat),
   canOpenChatPage:({project,session})=>session
     ? chatState().snapshot.sessions.some(item=>item.id===session && item.project_id===project)
-    : chatProjectsInScope().some(item=>item.id===project),
+    : chatWorkspaceProjects().some(item=>item.id===project),
   setChatSuspended:value=>chatConversationSurface.setSuspended(value),
   getOwner:()=>({session_id:selectedChatSession()?.id||'',project_id:selectedChatProject()?.id||''}),
   isVisible:()=>state.page==='chat',getPanel:()=>chatTaskPanelMode,setPanel:setChatTaskPanel,
@@ -602,11 +569,11 @@ globalThis.arcorbitChatFiles=createChatFilesSurface({api,getProjects:chatProject
   getGitState:projectId=>globalThis.arcorbitChatGit?.get(projectId),
   refreshGit:projectId=>globalThis.arcorbitChatGit?.get(projectId)?.workspace?globalThis.arcorbitChatGit.refresh(projectId):globalThis.arcorbitChatGit?.retry()});
 globalThis.arcorbitChatGit = createChatGitState({ api,
-  getContext: () => ({ active: state.page === 'chat', scope: globalScope().key,
+  getContext: () => ({ active: state.page === 'chat', scope: chatAccountProjectScope().key,
     project_ids: chatGitProjects().map(p => p.id), selected_project_id: chatState().owner.project_id }),
   onChange: scheduleChatGitRender });
 function chatGitProjects() {
-  const projects = chatProjectsInScope();
+  const projects = chatWorkspaceProjects();
   const current = selectedChatSession() && selectedChatProject();
   return current && !projects.some(project => project.id === current.id) ? [...projects, current] : projects;
 }
@@ -624,7 +591,7 @@ function renderChatGitState() {
     const id=button.dataset.chatGitProject, summary=gitSummary(globalThis.arcorbitChatGit?.get(id));
     button.innerHTML=gitSummaryMarkup(summary);button.title=summary.meaning;
     button.classList.toggle('is-muted',Boolean(summary.muted));
-    button.setAttribute('aria-label',`${chatProjectsInScope().find(p=>p.id===id)?.name||id} Git：${summary.meaning}`);
+    button.setAttribute('aria-label',`${chatWorkspaceProjects().find(p=>p.id===id)?.name||id} Git：${summary.meaning}`);
   }
   chatGitSurface.render();
 }
@@ -639,10 +606,10 @@ initializeWindowControls({
 
 const stallDiagnostics = createStallDiagnostics({
   root: document.getElementById('stallDiagnostics'), api,
-  projects: () => chatProjectsInScope(),
+  projects: () => chatWorkspaceProjects(),
   selectedProject: () => defaultChatDraftProject()?.id || '',
   onAnalyze: async ({text}, projectId) => {
-    if (!chatProjectsInScope().some(p=>p.id === projectId)) throw new Error('所选工作区已不可用，请重新选择');
+    if (!chatWorkspaceProjects().some(p=>p.id === projectId)) throw new Error('所选工作区已不可用，请重新选择');
     if (chatState().sending) throw new Error('当前消息正在发送，请稍后重试');
     chatScopeController.capture();
     await chatStateCoordinator.flushDraft();
@@ -672,31 +639,11 @@ boot();
 
 async function boot() {
   wireEvents();
-  const [setup, settings, authentication, productFeedback, chat] = await Promise.all([
-    api.getSetupReadiness(), api.getSettings(), api.getAuthStatus(), api.getProductFeedbackStatus(), api.chatSnapshot({})
-  ]);
-  state.setup = setup;
-  state.settings = normalizeSettings(settings);
-  state.authentication = normalizeAuthentication(authentication);
-  state.productFeedback = normalizeProductFeedbackStatus(productFeedback);
-  await chatStateCoordinator.initialize(chat);
-  state.setupPresentationRequested = Boolean(setup) && (setup.status !== "ready" || Boolean(setup.first_install));
-  renderSetup();
-  await refreshSnapshot();
-
-  api.onProductFeedbackUnread((count) => {
-    state.productFeedback.unread_count = Math.max(0, Math.trunc(Number(count) || 0));
-    renderProductFeedbackTrigger();
-  });
-  api.refreshProductFeedbackUnread().then((result) => {
-    if (Number.isFinite(Number(result?.unread_count))) {
-      state.productFeedback.unread_count = Math.max(0, Math.trunc(Number(result.unread_count) || 0));
-      renderProductFeedbackTrigger();
-    }
-  }).catch(() => {});
+  // Setup can finish while the initial IPC reads or platform refresh are still pending.
+  let setupInitialized = false;
   api.onSetupEvent((readiness) => {
-
     state.setup = readiness;
+    if (!setupInitialized) return;
     state.setupActionError = "";
     updateTaskCreationAutomation();
     if (state.setupPresentationRequested || isBlockingSetupStatus(readiness)) {
@@ -712,6 +659,29 @@ async function boot() {
     }
     render();
   });
+  const [initialSetup, settings, authentication, productFeedback, chat] = await Promise.all([
+    api.getSetupReadiness(), api.getSettings(), api.getAuthStatus(), api.getProductFeedbackStatus(), api.chatSnapshot({})
+  ]);
+  state.settings = normalizeSettings(settings);
+  state.authentication = normalizeAuthentication(authentication);
+  state.productFeedback = normalizeProductFeedbackStatus(productFeedback);
+  await chatStateCoordinator.initialize(chat);
+  const setup = state.setup ??= initialSetup;
+  setupInitialized = true;
+  state.setupPresentationRequested = Boolean(setup) && (setup.status !== "ready" || Boolean(setup.first_install));
+  renderSetup();
+  await refreshSnapshot();
+
+  api.onProductFeedbackUnread((count) => {
+    state.productFeedback.unread_count = Math.max(0, Math.trunc(Number(count) || 0));
+    renderProductFeedbackTrigger();
+  });
+  api.refreshProductFeedbackUnread().then((result) => {
+    if (Number.isFinite(Number(result?.unread_count))) {
+      state.productFeedback.unread_count = Math.max(0, Math.trunc(Number(result.unread_count) || 0));
+      renderProductFeedbackTrigger();
+    }
+  }).catch(() => {});
   api.onAutomationEvent(() => {
     scheduleAutomationRefresh();
     conversationExecutions.scheduleRefresh();
@@ -729,7 +699,7 @@ async function boot() {
     }
     if (event?.type === 'work.changed' && state.page === 'command') void automationDecisionReviews.refresh();
     if (event?.type === 'work.changed' && state.page === 'chat' &&
-      (!event.projectScoped || !event.projectIds?.length || event.projectIds.some(id => includesProject(globalScope(), id)))) {
+      (!event.projectScoped || !event.projectIds?.length || event.projectIds.some(id => includesProject(chatAccountProjectScope(), id)))) {
       void chatSessionDecisions.sync(true);
     }
     if (event?.type === 'work.changed' && state.page === 'work'
@@ -1029,7 +999,7 @@ function wireEvents() {
     const button = event.target.closest('[data-chat-activity-id]');
     if (button) toggleChatActivity(button.dataset.chatActivityId);
   });
-  installChatSessionSwipe(els.chatSessionList, toggleChatActivity);
+  cancelChatSessionSwipe = installChatSessionSwipe(els.chatSessionList, toggleChatActivity);
   document.addEventListener('chat-sessions-close', () => setChatSessionsOpen(false));
   window.matchMedia('(max-width: 760px)').addEventListener('change', () => setChatSessionsOpen(false));
   els.chatProjectMenuButton.addEventListener('click', () => setChatProjectMenuOpen(els.chatProjectMenu.hidden, { focus: 'selected' }));
@@ -1043,7 +1013,7 @@ function wireEvents() {
     if (!option) return;
     runAction(async () => {
       const projectId = option.dataset.chatProjectOption;
-      if (!chatProjectsInScope().some(project => project.id === projectId) || selectedChatSession()) return;
+      if (!chatWorkspaceProjects().some(project => project.id === projectId) || selectedChatSession()) return;
       setChatProjectMenuOpen(false, { restoreFocus: true });
       await globalThis.arcorbitChatFiles.chats.changeDraftWorkspace(projectId);
       chatScopeController.capture();
@@ -1259,16 +1229,13 @@ function wireEvents() {
     state.platformWorkFilters = defaultWorkFilters();
     scheduleWorkFilterRefresh(0);
   });
-  els.worksetSelect.addEventListener("change", () => runAction(() => changeGlobalScope('all', els.worksetSelect.value)));
-  els.productScopeSelect.addEventListener("change", () => runAction(() => changeGlobalScope(els.productScopeSelect.value)));
   document.getElementById('globalRuntimeObjects').addEventListener('click', (event) => {
     const button = event.target.closest('[data-global-task]');
     if (!button) return;
     const opening = ++taskChatOpenVersion;
-    const scopeEpoch = globalScopeEpoch;
-    const scopeKey = globalScope().key;
-    const isCurrent = () => opening === taskChatOpenVersion && scopeEpoch === globalScopeEpoch
-      && scopeKey === globalScope().key;
+    const scopeKey = chatAccountProjectScope().key;
+    const isCurrent = () => opening === taskChatOpenVersion
+      && scopeKey === chatAccountProjectScope().key;
     void runAction(async () => {
       const projectId = button.dataset.globalProject;
       if (!projectId) throw new Error('该运行记录缺少产品归属，请在 Automation 中核对。');
@@ -1278,7 +1245,6 @@ function wireEvents() {
   });
   document.getElementById('globalOpenAutomation').addEventListener('click', () => { document.getElementById('globalRuntimeMenu').open=false; showPage('command'); });
   initializeGlobalTopbarMenus({document,matchMedia:query=>window.matchMedia(query)});
-  els.editWorksetButton.addEventListener("click", () => runAction(editCurrentWorkset));
   els.createOrganizationButton.addEventListener("click", () => runAction(createOrganization));
   els.joinByCodeButton.addEventListener("click", () => runAction(joinByInvitationCode));
   els.organizationTabs.querySelectorAll("[data-organization-section]").forEach((button) => button.addEventListener("click", () => {
@@ -1434,7 +1400,7 @@ function renderCodexSetup() {
   els.codexSetupStatus.textContent = status.toUpperCase();
   els.codexSetupStatus.className = `health-badge ${status === "ready" ? "success" : codex.error ? "danger" : "warning"}`;
   els.codexSetupFacts.innerHTML = [
-    ["Executable", installation.command || "未发现"],
+    ["Executable", installation.command || (status === "checking" ? "正在检测" : "未发现")],
     ["State", installation.state || "等待检测"],
     ["Owner", `${installation.owner || installation.provenance || "none"} · ${installation.owner_confidence || "unknown"}`],
     ["Version", installation.version || installation.version_summary || "等待检测"],
@@ -1683,7 +1649,7 @@ async function refreshSnapshot({ quiet = false, surface = "all", afterMutation =
   try {
     let [snapshot, platform, authentication] = await Promise.all([
       workSurface ? Promise.resolve(state.snapshot) : api.automationSnapshot({
-        project_id: state.selectedProjectId,
+        project_id: "all",
         state: state.page === "tasks" ? state.selectedState : ""
       }),
       api.platformSnapshot({
@@ -1699,12 +1665,8 @@ async function refreshSnapshot({ quiet = false, surface = "all", afterMutation =
     authentication = normalizeAuthentication(authentication);
     const identityChanged = taskAttachmentIdentityKey({ platform: state.platform, authentication: state.authentication })
       !== taskAttachmentIdentityKey({ platform, authentication });
-    const worksetProjectIds = new Set((platform.active_workset?.project_ids || []).map(String));
-    if (state.selectedProjectId !== "all" && !worksetProjectIds.has(state.selectedProjectId)) {
-      state.selectedProjectId = "all";
-      snapshot = await api.automationSnapshot({ project_id: "all", state: state.page === "tasks" ? state.selectedState : "" });
-      showToast("当前产品已不在产品集中，查看范围已切回项目集全部。");
-    }
+    if (identityChanged) scheduledReferencedProject = null;
+    if (identityChanged || !platform.projects.some(project => String(project.id) === state.selectedProjectId)) state.selectedProjectId = "all";
     invalidateTaskAttachmentCaches(state, { clearPending: identityChanged });
     state.snapshot = snapshot;
     // 检索结果由 retrievalStore 按 feedback id 独立缓存，
@@ -1732,7 +1694,7 @@ async function refreshSnapshot({ quiet = false, surface = "all", afterMutation =
       state.selectedTaskId = visibleTasks[0].id;
     }
 
-    if (!renderCurrentPage) { renderCommandBar(); renderWorkset(); }
+    if (!renderCurrentPage) renderCommandBar();
     else if (workSurface && state.page === "work") renderWorkSurface();
     else render();
     routeAuthentication();
@@ -1802,8 +1764,6 @@ function mergeWorkPlatformSnapshot(current, incoming) {
     generated_at: incoming.generated_at,
     source_status: incoming.source_status,
     user: incoming.user,
-    worksets: incoming.worksets,
-    active_workset: incoming.active_workset,
     ui_preferences: incoming.ui_preferences,
     projects: incoming.projects,
     product_workspaces: productWorkspaces,
@@ -1944,7 +1904,6 @@ function platformTaskFilters() {
 
 function currentWorkQueryInput() {
   return {
-    workset_id: state.platform.active_workset?.id || "",
     project_id: state.selectedProjectId,
     state: state.selectedState,
     search_key: state.platformWorkFilter,
@@ -1960,7 +1919,6 @@ function emptyWorkQueryProjection(key = "", query = normalizeWorkQuery({})) {
     query_key: key || workQueryKey(query),
     generated_at: "",
     source_status: "loading",
-    active_workset: state.platform.active_workset,
     projects: [],
     product_workspaces: [],
     tasks: [],
@@ -2017,18 +1975,18 @@ function selectedChatSession() {
 
 function selectedChatProject() {
   const chat = chatState();
-  const projects = chat.owner.session_id ? chat.snapshot.projects : chatProjectsInScope();
+  const projects = chat.owner.session_id ? chat.snapshot.projects : chatWorkspaceProjects();
   return projects.find(p=>p.id===chat.owner.project_id) || null;
 }
 function defaultChatDraftProject() {
-  const projects = chatProjectsInScope();
+  const projects = chatWorkspaceProjects();
   return projects.find(project => project.id === chatState().owner.project_id) || projects[0] || null;
 }
 
 function renderChatSession(item, selectedSessionId) {
   const id = escapeHtml(item.id);
   const action = item.active ? '移出活跃' : '加入活跃';
-  return `<div class="chat-session-row"><button class="chat-session ${item.id === selectedSessionId ? "is-active" : ""}" data-chat-session-id="${id}" type="button"><strong>${escapeHtml(item.title)}</strong><span class="chat-session-statuses" aria-hidden="true"></span></button><button class="chat-project-add" type="button" data-chat-activity-id="${id}" aria-label="${action}：${escapeHtml(item.title)}" title="${action}">${item.active ? '−' : '＋'}</button></div>`;
+  return `<div class="chat-session-row" data-swipe-target="${item.active ? 'inactive' : 'active'}"><span class="chat-session-swipe-hint" aria-hidden="true"><span>${item.active ? '非活跃' : '活跃'}</span></span><div class="chat-session-front"><button class="chat-session ${item.id === selectedSessionId ? "is-active" : ""}" data-chat-session-id="${id}" type="button"><strong>${escapeHtml(item.title)}</strong><span class="chat-session-statuses" aria-hidden="true"></span></button><button class="chat-project-add" type="button" data-chat-activity-id="${id}" aria-label="${action}：${escapeHtml(item.title)}" title="${action}">${item.active ? '−' : '＋'}</button></div></div>`;
 }
 
 function toggleChatActivity(id) {
@@ -2075,9 +2033,13 @@ function chatListProjectKey(id) {
 }
 
 function renderChatSessionGroups(chat) {
-  const available = new Set(chatProjectsInScope().map(project => project.id));
+  const available = new Set(chatWorkspaceProjects().map(project => project.id));
   const sessionProjects = new Set(chat.snapshot.sessions.map(session => session.project_id));
   const projects = chat.snapshot.projects.filter(project => available.has(project.id) || sessionProjects.has(project.id));
+  const unboundProjects = new Map(state.platform.projects
+    .filter(project => !available.has(String(project.local_project_id || project.id)))
+    .map(project => [`remote:${project.id}`, project]));
+  for (const [id, project] of unboundProjects) projects.push({ id, name: project.name });
   const groups = chatSessionListGroups({ sessions: chat.snapshot.sessions, projects, mode: chatListMode, search: chatListSearch });
   return groups.map(group => {
     const key = chatListProjectKey(group.project_id);
@@ -2089,9 +2051,11 @@ function renderChatSessionGroups(chat) {
     const history = !visibility.collapsed && visibility.hidden_count
       ? `<button class="chat-history-toggle" data-chat-history-project-id="${id}" type="button">查看更多（剩余 ${visibility.hidden_count} 个）</button>` : "";
     const canCreate = available.has(group.project_id);
+    const unbound = unboundProjects.get(group.project_id);
     const headingActions = canCreate ? `${gitSummaryButton(group.project_id,group.project_name)}<button class="chat-project-add" type="button" data-chat-new-project-id="${id}" aria-label="在 ${escapeHtml(group.project_name)} 新建对话">＋</button>` : '';
     const rows = group.sessions.length ? visibility.sessions.map(item => renderChatSession(item, chat.owner.session_id)).join("")
-      : canCreate ? `<button class="chat-session" data-chat-new-project-id="${id}" type="button" aria-label="在 ${escapeHtml(group.project_name)} 新建对话"><strong>＋ 新建对话</strong></button>` : '';
+      : canCreate ? `<button class="chat-session" data-chat-new-project-id="${id}" type="button" aria-label="在 ${escapeHtml(group.project_name)} 新建对话"><strong>＋ 新建对话</strong></button>`
+        : unbound ? `<button class="chat-session" data-chat-bind-project-id="${escapeHtml(unbound.id)}" type="button"><strong>绑定本地目录</strong></button>` : '';
     return `<section class="chat-project-group" data-chat-project-group="${id}"><div class="chat-project-heading"><button type="button" class="chat-project-group-head" data-chat-project-toggle="${id}" aria-expanded="${!visibility.collapsed}"><span aria-hidden="true">${visibility.collapsed ? "▸" : "▾"}</span><strong>${escapeHtml(group.project_name)}</strong><span>${group.sessions.length}</span></button>${headingActions}</div><div class="chat-project-sessions" ${visibility.collapsed ? "hidden" : ""}>${rows}</div>${history}</section>`;
   }).join("");
 }
@@ -2118,9 +2082,9 @@ function renderChat() {
   const session = selectedChatSession();
   updateScheduledSource(session);
   const project = selectedChatProject();
-  const bindableRemoteProjects = (state.platform.projects || []).filter(p=>includesProject(globalScope(),p.id));
-  const projectOptions = chatProjectsInScope().length
-    ? chatProjectsInScope().map((item) => `<button type="button" role="option" data-chat-project-option="${escapeHtml(item.id)}" aria-selected="${item.id === project?.id}" title="${escapeHtml(item.name)}"><span class="chat-project-check" aria-hidden="true">${item.id === project?.id ? "✓" : ""}</span><span class="chat-project-label">${escapeHtml(item.name)}</span></button>`).join("")
+  const bindableRemoteProjects = state.platform.projects;
+  const projectOptions = chatWorkspaceProjects().length
+    ? chatWorkspaceProjects().map((item) => `<button type="button" role="option" data-chat-project-option="${escapeHtml(item.id)}" aria-selected="${item.id === project?.id}" title="${escapeHtml(item.name)}"><span class="chat-project-check" aria-hidden="true">${item.id === project?.id ? "✓" : ""}</span><span class="chat-project-label">${escapeHtml(item.name)}</span></button>`).join("")
     : `<p>暂无可用项目</p>`;
   if (projectOptions !== renderedChatProjectOptions) {
     els.chatProjectMenu.innerHTML = projectOptions;
@@ -2135,17 +2099,18 @@ function renderChat() {
   els.chatProjectMenuButton.title = `选择项目：${projectLabel}`;
   els.chatProjectMenuButton.setAttribute('aria-label', `选择项目：${projectLabel}`);
   els.chatProjectMenuButton.hidden = Boolean(session);
-  els.chatProjectMenuButton.disabled = chatProjectsInScope().length === 0;
-  els.newChatButton.disabled = chatProjectsInScope().length === 0;
+  els.chatProjectMenuButton.disabled = chatWorkspaceProjects().length === 0;
+  els.newChatButton.disabled = chatWorkspaceProjects().length === 0;
   const sessionList = renderChatSessionGroups(chat) || `<div class="chat-empty-list">${chatListMode === 'active' ? '暂无活跃会话' : chatListSearch.trim() ? '没有匹配的会话' : '还没有对话'}</div>`;
   if (sessionList !== renderedChatSessionList) {
     const listScroll = els.chatSessionList.scrollTop;
     const focused = els.chatSessionList.contains(document.activeElement) ? document.activeElement : null;
     const focusedProject = focused?.closest('[data-chat-project-group]')?.dataset.chatProjectGroup;
-    const focusedAction = focused && ['chatSessionId','chatActivityId','chatGitProject','chatHistoryProjectId','chatProjectToggle','chatNewProjectId'].find(key => focused.dataset[key]);
+    const focusedAction = focused && ['chatSessionId','chatActivityId','chatGitProject','chatHistoryProjectId','chatProjectToggle','chatNewProjectId','chatBindProjectId'].find(key => focused.dataset[key]);
     const focusedId = focusedAction && focused.dataset[focusedAction];
     const previousGroup = focused?.closest('[data-chat-project-group]');
     const rowIndex = [...(previousGroup?.querySelectorAll('.chat-session-row') || [])].indexOf(focused?.closest('.chat-session-row'));
+    cancelChatSessionSwipe();
     els.chatSessionList.innerHTML = sessionList;
     els.chatSessionList.scrollTop = listScroll;
     if (focusedId) {
@@ -2171,7 +2136,7 @@ function renderChat() {
     })));
     els.chatSessionList.querySelectorAll("[data-chat-new-project-id]").forEach(button => button.addEventListener("click", () => runAction(async () => {
       const projectId = button.dataset.chatNewProjectId;
-      if (!chatProjectsInScope().some(project => project.id === projectId)) return;
+      if (!chatWorkspaceProjects().some(project => project.id === projectId)) return;
       chatScopeController.capture();
       await globalThis.arcorbitChatFiles.chats.newPage(projectId, state.settings.codex.chat);
       globalThis.arcorbitChatFiles.showChat();
@@ -2180,6 +2145,8 @@ function renderChat() {
       renderChat();
       els.chatInput.focus();
     })));
+    els.chatSessionList.querySelectorAll("[data-chat-bind-project-id]").forEach(button =>
+      button.addEventListener("click", () => runAction(() => openChatWorkspaceSetup(button.dataset.chatBindProjectId))));
     els.chatSessionList.querySelectorAll("[data-chat-git-project]").forEach(button=>button.addEventListener("click",()=>runAction(async()=>{const id=button.dataset.chatGitProject;if(id!==selectedChatProject()?.id){await globalThis.arcorbitChatFiles.chats.newPage(id,state.settings.codex.chat);renderChat();}chatGitSurface.open(id);})));
     els.chatSessionList.querySelectorAll("[data-chat-project-toggle]").forEach(button => button.addEventListener("click", () => {
       const id = chatListProjectKey(button.dataset.chatProjectToggle);
@@ -2211,7 +2178,7 @@ function renderChat() {
     messages: session ? chat.snapshot.messages : [],
     emptyHtml: session
       ? `<div class="chat-empty"><strong>开始这段对话</strong><p>向 Codex 提问，或说明希望它在 ${escapeHtml(project?.name || "当前项目")} 中完成什么。</p></div>`
-      : `<div class="chat-empty"><strong>${project ? "开始新的自由对话" : "需要本地工作区"}</strong><p>${project ? "提问、讨论或一起完成工作。你可以随时停止回答，稍后继续。" : "选择 Workshop Project 和对应本地目录后返回当前草稿；该动作不创建组织、不邀请成员，也不修改 Workset。"}</p>${project ? "" : bindableRemoteProjects.length ? `<button class="primary-button" data-chat-add-workspace type="button">选择项目并绑定本地目录</button>` : `<button class="secondary-button" data-chat-copy-workspace-handoff type="button">复制项目连接说明</button>`}</div>`,
+      : `<div class="chat-empty"><strong>${project ? "开始新的自由对话" : "需要本地工作区"}</strong><p>${project ? "提问、讨论或一起完成工作。你可以随时停止回答，稍后继续。" : "选择 Workshop Project 和对应本地目录后返回当前草稿。"}</p>${project ? "" : bindableRemoteProjects.length ? `<button class="primary-button" data-chat-add-workspace type="button">选择项目并绑定本地目录</button>` : `<button class="secondary-button" data-chat-copy-workspace-handoff type="button">复制项目连接说明</button>`}</div>`,
   });
   els.chatErrorHost.querySelector("[data-chat-retry-last]")?.addEventListener("click", () => {
     chatStateCoordinator.prepareRetry();
@@ -2226,16 +2193,16 @@ function renderChat() {
   renderChatComposer();
 }
 
-async function openChatWorkspaceSetup() {
-  const projects = (state.platform.projects || []).filter(p=>includesProject(globalScope(),p.id)).map((project) => ({ value: project.id, label: project.name }));
+async function openChatWorkspaceSetup(projectId = "") {
+  const projects = state.platform.projects.map((project) => ({ value: project.id, label: project.name }));
   if (!projects.length) throw new Error("当前账户没有可访问的远端项目；请先加入或创建 Workshop Project。");
   await openPlatformAction({
     title: "让 Chat 进入一个本地项目",
     lead: "选择远端项目后再选择它对应的本地目录。绑定期间保留当前 Chat 草稿；失败不会清空选择或草稿。",
     confirmLabel: "选择目录并绑定",
     fields: [
-      platformField("project_id", "远端项目", { type: "select", required: true, options: projects }),
-      platformField("boundary", "不会连带修改", { value: "Organization、成员、Workset、任务和 Automation 授权", readonly: true })
+      platformField("project_id", "远端项目", { type: "select", required: true, value: projectId, options: projects }),
+      platformField("boundary", "不会连带修改", { value: "组织、成员、任务和 Automation 授权", readonly: true })
     ],
     onSubmit: async (values) => {
       const localProject = await api.pickProject();
@@ -2347,7 +2314,6 @@ function render() {
   renderPageVisibility();
   renderNavigation();
   renderCommandBar();
-  renderWorkset();
   // Hidden workspaces are rendered when navigated to, using the latest state.
   if (state.page === 'chat') renderChat();
   if (state.page === 'organization') renderOrganization();
@@ -2363,7 +2329,6 @@ function renderWorkSurface() {
   renderPageVisibility();
   renderNavigation();
   renderCommandBar();
-  renderWorkset();
   renderSyncStatusText();
   renderPlatformWork();
 }
@@ -2446,6 +2411,7 @@ function setChatSessionsOpen(open, restoreFocus = false) {
   if (!narrow && (restoreFocus || visible)) chatSessionsDesktopCollapsed=!visible;
   if (visible && narrow) document.dispatchEvent(new Event('chat-details-close'));
   const expanded=narrow?visible:!chatSessionsDesktopCollapsed;
+  if (!expanded) cancelChatSessionSwipe();
   document.body.classList.toggle('chat-sessions-collapsed', !expanded);
   document.body.classList.toggle('chat-sessions-open', visible&&narrow);
   document.getElementById('chatSessionsToggle').setAttribute('aria-expanded', String(expanded));
@@ -2463,10 +2429,10 @@ function renderPageVisibility() {
     void api.setWorkspaceSurface?.(workspaceSurface);
   }
   engineeringSurface.show(state.page === 'engineering', state.page === 'chat');
-  const schedulingScope = scheduledReferencedProject?.id || globalScope().key;
+  const schedulingScope = scheduledReferencedProject?.id || productPageScope().key;
   scheduledTasksPage.show(state.page === 'scheduled', schedulingScope);
   if(state.page==='operations')renderOperationsScope();
-  releaseSurface.show({active:state.page === "release", projectId:state.selectedProjectId, workset:state.platform.active_workset});
+  releaseSurface.show({active:state.page === "release", projectId:state.selectedProjectId});
   const viewPage = state.page === 'idea-add' ? 'idea' : state.page;
   document.querySelectorAll("[data-page-view]").forEach((view) => view.classList.toggle("is-active", view.dataset.pageView === viewPage));
   if (!['idea', 'idea-add', 'product-detail'].includes(state.page)) productSurface.hide();
@@ -2483,7 +2449,7 @@ function renderPageVisibility() {
 }
 
 function renderProductWorkspace() {
-  productWorkspace.render(state.page, scheduledReferencedProject?.id || state.selectedProjectId, scheduledReferencedProject, globalScope().key);
+  productWorkspace.render(state.page, scheduledReferencedProject?.id || state.selectedProjectId, scheduledReferencedProject, productPageScope().key);
 }
 
 function renderNavigation() {
@@ -2529,12 +2495,12 @@ function renderGlobalStatus() {
 }
 
 function renderCommandBar() {
-  const project = scheduledReferencedProject || currentProject();
+  const project = isProductWorkspacePage(state.page) ? scheduledReferencedProject || currentProject() : null;
   const organizationScope = currentOrganizationScope();
   const organizationCapabilityPage = ["organization", "engineering"].includes(state.page);
   els.scopeTitle.textContent = state.page === 'engineering' ? '本机全局配置' : organizationCapabilityPage
     ? organizationScope?.name || "个人项目"
-    : project?.name || state.platform.active_workset?.name || "项目集全部";
+    : project?.name || "全部项目";
   els.pageTitle.textContent = {
     chat: "Chat", scheduled: "定时任务", "product-detail": "产品详情", "idea-add": "添加 Idea", idea: "Idea", organization: "Organization", engineering: "Engineering",
     work: "Work", feedback: "Feedback", command: "Automation", release: "Release", operations: "Operations",
@@ -2542,7 +2508,6 @@ function renderCommandBar() {
   }[state.page] || "ArcOrbit";
   els.automationEnabled.checked = Boolean(state.snapshot.enabled);
   els.automationEnabled.disabled = !state.authentication.authenticated;
-  els.productSetCluster.classList.remove("hidden");
   renderGlobalStatus();
   renderProductFeedbackTrigger();
 }
@@ -2556,27 +2521,10 @@ function renderProductFeedbackTrigger() {
   els.productFeedbackUnreadBadge.setAttribute("aria-label", `${count} 条未读反馈`);
 }
 
-function renderWorkset() {
-  const worksets = state.platform.worksets || [];
-  els.worksetSelect.innerHTML = worksets.length
-    ? worksets.map((workset) => `<option value="${escapeHtml(workset.id)}" ${workset.id === state.platform.active_workset?.id ? "selected" : ""}>${escapeHtml(workset.name)} · ${workset.project_ids.length}</option>`).join("")
-    : `<option value="">等待项目同步</option>`;
-  els.worksetSelect.disabled = worksets.length === 0;
-  els.editWorksetButton.disabled = worksets.length === 0;
-  const projects = advanceProjectsInActiveWorkset();
-  els.productScopeSelect.innerHTML = [
-    `<option value="all">项目集全部 · ${projects.length}</option>`,
-    ...projects.map((project) => `<option value="${escapeHtml(project.id)}">${escapeHtml(project.name)}</option>`)
-  ].join("");
-  els.productScopeSelect.value = projects.some((project) => String(project.id) === state.selectedProjectId) ? state.selectedProjectId : "all";
-  els.productScopeSelect.disabled = projects.length === 0;
-  document.getElementById('globalScopeSummary').textContent=scheduledReferencedProject?.name || currentProject()?.name || state.platform.active_workset?.name || '产品范围';
-}
-
 function renderOperationsScope() {
-  const names=(state.platform.projects||[]).filter(p=>includesProject(globalScope(),p.id)).map(p=>p.name);
-  document.getElementById('operationsScope').textContent=names.length?`当前范围：${names.join('、')}`:'当前产品集没有产品';
-  document.getElementById('operationsEmpty').textContent=names.length?'当前范围尚无已接入的运营记录。运营能力处于规划阶段。':'请先在顶部选择包含产品的产品集。';
+  const names=(state.platform.projects||[]).filter(p=>includesProject(productPageScope(),p.id)).map(p=>p.name);
+  document.getElementById('operationsScope').textContent=names.length?`当前范围：${names.join('、')}`:'当前账户没有可见项目';
+  document.getElementById('operationsEmpty').textContent=names.length?'当前范围尚无已接入的运营记录。运营能力处于规划阶段。':'加入或创建项目后，可在这里查看运营记录。';
 }
 
 async function performGuidanceAction(guidance, { task = guidance.task, workspace = guidance.workspace } = {}) {
@@ -2590,10 +2538,7 @@ async function performGuidanceAction(guidance, { task = guidance.task, workspace
     }
 
     case "review_completion": openWorkGuidanceTask(task, "completed"); return;
-    case "manage_workset":
-      if (state.platform.active_workset) await editCurrentWorkset();
-      else showPage("organization");
-      return;
+    case "open_organization": showPage("organization"); return;
     case "bind_workspace": await bindProjectWorkspace(workspace); return;
     case "check_setup": await checkSetupReadinessForSelection(workspace?.local_project_id, {
       presentSetup: !["organization", "chat"].includes(state.page)
@@ -2727,7 +2672,7 @@ function renderOrganization() {
   els.organizationEyebrow.textContent = personal ? "PERSONAL PROJECTS" : `ORGANIZATION · ${(scope.current_user_role || "READ ONLY").toUpperCase()}`;
   els.organizationHeading.textContent = personal ? "个人项目" : scope.name;
   els.organizationSummary.textContent = personal
-    ? `${personalProjects.length} 个无组织或外部参与项目；与组织治理同级，不属于当前 Workset。`
+    ? `${personalProjects.length} 个无组织或外部参与项目。`
     : `${scope.members.length} 位成员 · ${scope.projects.length} 个${scope.project_visibility === "all_projects" ? "组织项目" : "我参与的项目"}${scope.degraded ? " · 部分数据降级" : ""}`;
   const canManageOrganization = !personal && ["owner", "admin"].includes(scope.current_user_role);
   els.organizationScopeActions.innerHTML = personal
@@ -2766,17 +2711,16 @@ function renderOrganizationProjects(scope, personalProjects) {
   const projects = personal ? personalProjects : scope.projects || [];
   const selected = projects.find((project) => String(project.id) === state.selectedOrganizationProjectId) || projects[0];
   if (selected) state.selectedOrganizationProjectId = String(selected.id);
-  const selectedWorkset = new Set(state.platform.active_workset?.project_ids || []);
   const members = selected ? (state.platform.project_members || []).filter((member) => String(member.project_id) === String(selected.id)) : [];
   const canManage = selected && ["owner", "admin"].includes(selected.current_user_role);
   const selectedScopeLabel = personal ? (selected?.external_participation ? "外部参与" : "个人项目") : scope?.name || "";
-  els.organizationContent.innerHTML = `${!personal && scope.project_visibility !== "all_projects" ? `<div class="capability-notice"><strong>当前显示你参与的项目</strong><span>组织全部项目仅 owner/admin 可见。</span></div>` : ""}<div class="organization-detail-grid"><section class="panel-card"><div class="section-title-row"><div><span class="section-icon">▦</span><div><h2>${personal ? "个人与外部参与项目" : "组织项目"}</h2><p>项目治理不受 Workset 过滤</p></div></div><button data-project-create type="button">创建项目</button></div>${projects.length ? `<div class="project-directory">${projects.map((project) => `<button class="project-directory-row ${String(project.id) === String(selected?.id) ? "is-active" : ""}" data-organization-project-open="${escapeHtml(project.id)}" type="button"><span class="product-identity"><i>${escapeHtml(project.name.slice(0, 1).toUpperCase())}</i><span><strong>${escapeHtml(project.name)}</strong><small>${escapeHtml(project.current_user_role || "只读")} · ${project.local_project_path ? "本地已绑定" : "仅远端"}</small></span></span><span class="product-facts"><em>${selectedWorkset.has(String(project.id)) ? "当前 Workset" : "未展示"}</em><em>${project.participating ? "Automation 已授权" : "Automation 未授权"}</em></span></button>`).join("")}</div>` : `<div class="empty-state">当前范围没有可见项目。</div>`}</section><aside class="inspector-card organization-inspector">${selected ? `<p class="eyebrow">PROJECT · ${escapeHtml(selected.current_user_role || "READ ONLY")}</p><h2>${escapeHtml(selected.name)}</h2><div class="inspector-binding-block" data-binding-block="repository"><h3>代码仓库</h3><div class="project-connection-list"><span><strong>Git 地址</strong><small>${escapeHtml(selected.git_url || "未设置 Git 地址")}</small></span><span><strong>本地目录</strong><small>${escapeHtml(selected.local_project_path || "尚未绑定")}</small></span></div>${organizationProjectGuidance(selected, canManage)}</div><div class="inspector-binding-block" data-binding-block="knowledge"><h3>知识库</h3><div class="project-connection-list"><span><strong>外部数据连接器</strong><small>本期预留 · 后续对接三方知识库平台</small></span></div></div><div class="project-connection-list"><span><strong>组织归属</strong><small>${escapeHtml(selectedScopeLabel)} · 创建后不可在 ArcOrbit 迁移</small></span><span><strong>推进范围</strong><small>${selectedWorkset.has(String(selected.id)) ? `已在 ${escapeHtml(state.platform.active_workset?.name || "当前产品集")}` : "当前 Workset 不展示"}</small></span><span><strong>Automation</strong><small>${selected.participating ? "已授权自动领取" : "未授权自动领取"}</small></span></div><div class="row-actions project-detail-actions"><button data-project-workset-toggle="${escapeHtml(selected.id)}" type="button">${selectedWorkset.has(String(selected.id)) ? "移出当前 Workset" : "加入当前 Workset"}</button>${canManage ? `<button data-product-edit="${escapeHtml(selected.id)}" type="button">编辑事实</button><button data-product-invite="${escapeHtml(selected.id)}" type="button">生成项目邀请</button>` : ""}${selected.current_user_role === "owner" ? `<button class="danger-action" data-product-delete="${escapeHtml(selected.id)}" type="button">删除项目</button>` : ""}</div><h3>项目成员 · ${members.length}</h3>${canManage && !personal ? `<button data-project-member-add="${escapeHtml(selected.id)}" type="button">从组织添加成员</button>` : ""}${members.length ? `<div class="compact-list">${members.map((member) => { const canEdit = selected.current_user_role === "owner" && member.role !== "owner"; const canRemove = member.is_me || (["owner", "admin"].includes(selected.current_user_role) && member.role !== "owner"); return `<div class="compact-row"><span><strong>${escapeHtml(member.username)}${member.is_me ? " · 我" : ""}</strong><small>${escapeHtml(member.role)} · ${escapeHtml(member.duty || "未填写职责")}${member.is_external ? " · 外部" : ""}</small></span><span class="row-actions">${canEdit ? `<button data-project-member-edit="${escapeHtml(member.id)}" data-member-project="${escapeHtml(selected.id)}" type="button">角色/职责</button>` : ""}${canRemove ? `<button class="danger-action" data-project-member-delete="${escapeHtml(member.id)}" data-member-project="${escapeHtml(selected.id)}" type="button">${member.is_me ? "退出" : "移除"}</button>` : ""}</span></div>`; }).join("")}</div>` : `<div class="empty-state compact">尚无可显示成员。</div>`}` : `<div class="empty-state">选择一个项目查看详情。</div>`}</aside></div>`;
+  els.organizationContent.innerHTML = `${!personal && scope.project_visibility !== "all_projects" ? `<div class="capability-notice"><strong>当前显示你参与的项目</strong><span>组织全部项目仅 owner/admin 可见。</span></div>` : ""}<div class="organization-detail-grid"><section class="panel-card"><div class="section-title-row"><div><span class="section-icon">▦</span><div><h2>${personal ? "个人与外部参与项目" : "组织项目"}</h2></div></div><button data-project-create type="button">创建项目</button></div>${projects.length ? `<div class="project-directory">${projects.map((project) => `<button class="project-directory-row ${String(project.id) === String(selected?.id) ? "is-active" : ""}" data-organization-project-open="${escapeHtml(project.id)}" type="button"><span class="product-identity"><i>${escapeHtml(project.name.slice(0, 1).toUpperCase())}</i><span><strong>${escapeHtml(project.name)}</strong><small>${escapeHtml(project.current_user_role || "只读")} · ${project.local_project_path ? "本地已绑定" : "仅远端"}</small></span></span><span class="product-facts"><em>${project.participating ? "Automation 已授权" : "Automation 未授权"}</em></span></button>`).join("")}</div>` : `<div class="empty-state">当前范围没有可见项目。</div>`}</section><aside class="inspector-card organization-inspector">${selected ? `<p class="eyebrow">PROJECT · ${escapeHtml(selected.current_user_role || "READ ONLY")}</p><h2>${escapeHtml(selected.name)}</h2><div class="inspector-binding-block" data-binding-block="repository"><h3>代码仓库</h3><div class="project-connection-list"><span><strong>Git 地址</strong><small>${escapeHtml(selected.git_url || "未设置 Git 地址")}</small></span><span><strong>本地目录</strong><small>${escapeHtml(selected.local_project_path || "尚未绑定")}</small></span></div>${organizationProjectGuidance(selected, canManage)}</div><div class="inspector-binding-block" data-binding-block="knowledge"><h3>知识库</h3><div class="project-connection-list"><span><strong>外部数据连接器</strong><small>本期预留 · 后续对接三方知识库平台</small></span></div></div><div class="project-connection-list"><span><strong>组织归属</strong><small>${escapeHtml(selectedScopeLabel)} · 创建后不可在 ArcOrbit 迁移</small></span><span><strong>Automation</strong><small>${selected.participating ? "已授权自动领取" : "未授权自动领取"}</small></span></div><div class="row-actions project-detail-actions">${canManage ? `<button data-product-edit="${escapeHtml(selected.id)}" type="button">编辑事实</button><button data-product-invite="${escapeHtml(selected.id)}" type="button">生成项目邀请</button>` : ""}${selected.current_user_role === "owner" ? `<button class="danger-action" data-product-delete="${escapeHtml(selected.id)}" type="button">删除项目</button>` : ""}</div><h3>项目成员 · ${members.length}</h3>${canManage && !personal ? `<button data-project-member-add="${escapeHtml(selected.id)}" type="button">从组织添加成员</button>` : ""}${members.length ? `<div class="compact-list">${members.map((member) => { const canEdit = selected.current_user_role === "owner" && member.role !== "owner"; const canRemove = member.is_me || (["owner", "admin"].includes(selected.current_user_role) && member.role !== "owner"); return `<div class="compact-row"><span><strong>${escapeHtml(member.username)}${member.is_me ? " · 我" : ""}</strong><small>${escapeHtml(member.role)} · ${escapeHtml(member.duty || "未填写职责")}${member.is_external ? " · 外部" : ""}</small></span><span class="row-actions">${canEdit ? `<button data-project-member-edit="${escapeHtml(member.id)}" data-member-project="${escapeHtml(selected.id)}" type="button">角色/职责</button>` : ""}${canRemove ? `<button class="danger-action" data-project-member-delete="${escapeHtml(member.id)}" data-member-project="${escapeHtml(selected.id)}" type="button">${member.is_me ? "退出" : "移除"}</button>` : ""}</span></div>`; }).join("")}</div>` : `<div class="empty-state compact">尚无可显示成员。</div>`}` : `<div class="empty-state">选择一个项目查看详情。</div>`}</aside></div>`;
 }
 
 function organizationProjectGuidance(project, canManage) {
-  if (!project.local_project_path && !project.local_project_id) return `<div class="inline-guidance"><strong>本地连接未完成</strong><p>绑定目录是当前设备上的个人工作区设置，会启用 Chat 和本地 Automation；不会加入 Workset、修改项目成员或授权领取。</p><button class="primary-button" data-organization-bind-workspace="${escapeHtml(project.id)}" type="button">选择本地目录</button></div>`;
+  if (!project.local_project_path && !project.local_project_id) return `<div class="inline-guidance"><strong>本地连接未完成</strong><p>绑定目录是当前设备上的个人工作区设置，会启用 Chat 和本地 Automation；不会修改项目成员或授权领取。</p><button class="primary-button" data-organization-bind-workspace="${escapeHtml(project.id)}" type="button">选择本地目录</button></div>`;
   if (!project.participating) return `<div class="inline-guidance"><strong>项目尚未允许自动领取</strong><p>项目目录已绑定；授权只扩大该项目候选范围。</p>${canManage ? `<button class="primary-button" data-organization-enable-project="${escapeHtml(project.id)}" type="button">允许此项目</button>` : `<small>责任角色：Project owner / admin。当前角色 ${escapeHtml(project.current_user_role || "只读")} 无法完成此动作。</small><button class="secondary-button" data-organization-copy-handoff="${escapeHtml(project.id)}" type="button">复制处理说明</button>`}</div>`;
-  return `<div class="inline-guidance is-ready"><strong>项目连接已准备</strong><p>本地目录和项目授权已就绪；Workset 仍只控制观察范围。</p></div>`;
+  return `<div class="inline-guidance is-ready"><strong>项目连接已准备</strong><p>本地目录和项目授权已就绪。</p></div>`;
 }
 
 function dismissStaleMemberAddSheet() {
@@ -2812,7 +2756,6 @@ function wireOrganizationActions() {
   els.organizationContent.querySelectorAll("[data-product-edit]").forEach((button) => button.addEventListener("click", () => runAction(() => editProduct(button.dataset.productEdit))));
   els.organizationContent.querySelectorAll("[data-product-invite]").forEach((button) => button.addEventListener("click", () => runAction(() => inviteProject(button.dataset.productInvite))));
   els.organizationContent.querySelectorAll("[data-product-delete]").forEach((button) => button.addEventListener("click", () => runAction(() => deleteProduct(button.dataset.productDelete))));
-  els.organizationContent.querySelectorAll("[data-project-workset-toggle]").forEach((button) => button.addEventListener("click", () => runAction(() => toggleProjectInWorkset(button.dataset.projectWorksetToggle))));
   els.organizationContent.querySelectorAll("[data-organization-bind-workspace]").forEach((button) => button.addEventListener("click", () => runAction(() => bindProjectWorkspace(findWorkspace(button.dataset.organizationBindWorkspace), { surface: "organization" }))));
   els.organizationContent.querySelectorAll("[data-organization-enable-project]").forEach((button) => button.addEventListener("click", () => runAction(async () => {
     await api.setProjectParticipation(button.dataset.organizationEnableProject, true);
@@ -2839,13 +2782,13 @@ function renderPlatformWork() {
   const completedTotal = treeSummaries.reduce((sum, item) => sum + Number(item.total || 0), 0);
   const hasTreeSummary = treeSummaries.length > 0;
   const queryStatus = state.workQuery.loading ? " · 本地查询中" : state.workQuery.error ? " · 本地查询失败，保留匹配结果" : "";
-  els.workStateSummary.textContent = `${currentProject()?.name || state.platform.active_workset?.name || "当前产品集"} · 命中 ${hasTreeSummary ? matchedTotal : stateCounts[state.selectedState]} / 补全树 ${hasTreeSummary ? completedTotal : projection.window?.total || scopedTasks.length} · ${STATE_LABELS[state.selectedState]} ${stateCounts[state.selectedState]} 项${queryStatus}`;
+  els.workStateSummary.textContent = `${currentProject()?.name || "全部项目"} · 命中 ${hasTreeSummary ? matchedTotal : stateCounts[state.selectedState]} / 补全树 ${hasTreeSummary ? completedTotal : projection.window?.total || scopedTasks.length} · ${STATE_LABELS[state.selectedState]} ${stateCounts[state.selectedState]} 项${queryStatus}`;
   els.workStateFilters.querySelectorAll("[data-work-state]").forEach((button) => button.addEventListener("click", () => openWorkState(button.dataset.workState)));
   const stateTasks = scopedTasks.filter((task) => task.state === state.selectedState);
   const tasks = scopedTasks.some((task) => Number.isInteger(task.tree_depth)) ? scopedTasks : rankTasks(stateTasks);
   if (!tasks.some((task) => String(task.id) === String(state.selectedPlatformTaskId))) state.selectedPlatformTaskId = String(tasks[0]?.id || "");
   const selectedTask = tasks.find((task) => String(task.id) === String(state.selectedPlatformTaskId)) || null;
-  const table = tasks.length ? `<table class="data-table platform-work-table"><colgroup><col style="width:90px"><col><col style="width:130px"><col style="width:92px"><col style="width:72px"><col style="width:100px"></colgroup><thead><tr><th>待办</th><th>内容</th><th>产品</th><th>状态</th><th>优先级</th><th>执行人</th></tr></thead><tbody>${tasks.map((task) => { const depth = Math.max(0, Number(task.tree_depth || 0)); const lineageOnly = task.state !== state.selectedState || task.tree_matched === false; const rowContext = [lineageOnly ? "用于补全层级" : "", task.tags ? `标签：${Array.isArray(task.tags) ? task.tags.join(" · ") : task.tags}` : ""].filter(Boolean).join(" · "); return `<tr class="${String(task.id) === state.selectedPlatformTaskId ? "selected" : ""} ${lineageOnly ? "tree-lineage" : ""}" data-platform-task-select="${escapeHtml(task.id)}"><td class="queue-number">${escapeHtml(task.id)}</td><td class="task-title-cell" style="--task-tree-depth:${depth}" title="${escapeHtml(rowContext)}"><span class="task-tree-title">${depth ? "↳ " : ""}${escapeHtml(displayTaskTitle(task))}</span></td><td>${escapeHtml(task.project_name)}</td><td><span class="status-pill ${escapeHtml(task.state)}">${escapeHtml(STATE_LABELS[task.state] || task.state)}</span></td><td>${escapeHtml(formatPriority(task.priority))}</td><td>${escapeHtml(taskExecutorName(task))}</td></tr>`; }).join("")}</tbody></table>` : `<div class="empty-state">${state.workQuery.loading ? "正在载入与当前查询匹配的待办…" : state.workQuery.error ? `加载失败：${escapeHtml(state.workQuery.error)}` : "当前产品集或筛选条件下没有待办。"}</div>`;
+  const table = tasks.length ? `<table class="data-table platform-work-table"><colgroup><col style="width:90px"><col><col style="width:130px"><col style="width:92px"><col style="width:72px"><col style="width:100px"></colgroup><thead><tr><th>待办</th><th>内容</th><th>产品</th><th>状态</th><th>优先级</th><th>执行人</th></tr></thead><tbody>${tasks.map((task) => { const depth = Math.max(0, Number(task.tree_depth || 0)); const lineageOnly = task.state !== state.selectedState || task.tree_matched === false; const rowContext = [lineageOnly ? "用于补全层级" : "", task.tags ? `标签：${Array.isArray(task.tags) ? task.tags.join(" · ") : task.tags}` : ""].filter(Boolean).join(" · "); return `<tr class="${String(task.id) === state.selectedPlatformTaskId ? "selected" : ""} ${lineageOnly ? "tree-lineage" : ""}" data-platform-task-select="${escapeHtml(task.id)}"><td class="queue-number">${escapeHtml(task.id)}</td><td class="task-title-cell" style="--task-tree-depth:${depth}" title="${escapeHtml(rowContext)}"><span class="task-tree-title">${depth ? "↳ " : ""}${escapeHtml(displayTaskTitle(task))}</span></td><td>${escapeHtml(task.project_name)}</td><td><span class="status-pill ${escapeHtml(task.state)}">${escapeHtml(STATE_LABELS[task.state] || task.state)}</span></td><td>${escapeHtml(formatPriority(task.priority))}</td><td>${escapeHtml(taskExecutorName(task))}</td></tr>`; }).join("")}</tbody></table>` : `<div class="empty-state">${state.workQuery.loading ? "正在载入与当前查询匹配的待办…" : state.workQuery.error ? `加载失败：${escapeHtml(state.workQuery.error)}` : "当前范围或筛选条件下没有待办。"}</div>`;
   const windowInfo = projection.window || { offset: 0, returned: tasks.length, total: tasks.length, has_more: false };
   const previousOffset = Math.max(0, Number(windowInfo.offset || 0) - WORK_QUERY_WINDOW_SIZE);
   const nextOffset = Number(windowInfo.offset || 0) + Number(windowInfo.returned || 0);
@@ -2875,7 +2818,7 @@ function workStateCounts(projection) {
 }
 
 function renderWorkFilterControls() {
-  const selectedProjectIds = new Set((state.selectedProjectId === "all" ? state.platform.active_workset?.project_ids || [] : [state.selectedProjectId]).map(String));
+  const selectedProjectIds = new Set(productPageScope().projectIds);
   const members = (state.platform.members || []).filter((item) => selectedProjectIds.has(String(item.project_id)));
   const uniqueMembers = [...new Map(members.map((item) => [String(item.user_id), item])).values()];
   const memberOptions = uniqueMembers.map((item) => ({ value: item.user_id, label: memberName(item) }));
@@ -3441,7 +3384,7 @@ function renderPlatformFeedback() {
     const workspace = feedbackWorkspace(item);
     const unread = workspace?.feedback_management?.unread_feedback_ids?.map(String).includes(String(item.id));
     return `<button class="feedback-list-item ${String(item.id) === state.selectedFeedbackId ? "is-active" : ""}" data-feedback-select="${escapeHtml(item.id)}" type="button"><span class="feedback-list-copy"><strong>${unread ? `<i class="feedback-unread-dot" aria-label="有未读回复"></i>` : ""}${escapeHtml(item.title || feedbackExcerpt(item.content) || "未命名反馈")}</strong><small>${escapeHtml(item.short_id || item.id)} · ${escapeHtml(item.project_name || "未知产品")}</small></span><span class="feedback-list-meta"><em class="feedback-priority ${item.priority ? "has-priority" : ""}">${escapeHtml(item.priority || "未定级")}</em><span class="status-pill ${escapeHtml(processingState)}">${escapeHtml(FEEDBACK_STATE_LABELS[processingState])}</span><time>${escapeHtml(formatFeedbackDate(item.created_at || item.updated_at))}</time></span></button>`;
-  }).join("") : `<div class="empty-state">${scoped.length ? "没有符合搜索或筛选条件的反馈。" : "当前产品集没有用户反馈。"}</div>`;
+  }).join("") : `<div class="empty-state">${scoped.length ? "没有符合搜索或筛选条件的反馈。" : "当前范围没有用户反馈。"}</div>`;
   if (els.ordinaryFeedbackTable._renderedMarkup !== listMarkup) {
     const { scrollTop } = els.ordinaryFeedbackTable;
     const focused = els.ordinaryFeedbackTable.contains(document.activeElement) ? document.activeElement.dataset.feedbackSelect : '';
@@ -3911,7 +3854,7 @@ function wireFeedbackConversation(feedback, management) {
 }
 
 /**
- * 处理确认草稿：项目归属取反馈自身，避免 workset 过滤下错用 active_workset_id。
+ * 处理确认草稿：项目归属取反馈自身。
  */
 async function handleConfirmDraft(feedback, messageId) {
   if (!feedback?.id) {
@@ -3993,7 +3936,7 @@ function openKnowledgeBaseDialog(preselectProjectId = "", onClose = null) {
       : catalog.filter((project) => project.id === String(state.selectedProjectId));
   const projects = scoped.length ? scoped : (preselectProjectId ? [{ id: String(preselectProjectId), name: `项目 ${preselectProjectId}` }] : catalog);
   if (!projects.length) {
-    console.warn("[CustomerCodeRepo] 当前产品集没有可用项目，无法配置知识库。");
+    console.warn("[CustomerCodeRepo] 当前范围没有可用项目，无法配置知识库。");
     return;
   }
   const LIST_HINT = "智能客服检索依赖客户代码仓库索引：先配置仓库并同步，客户反馈到来时即可命中真实代码与文档。";
@@ -4426,7 +4369,7 @@ async function createProduct() {
   const scope = currentOrganizationScope();
   const values = await openPlatformAction({
     title: scope ? `在 ${scope.name} 创建项目` : "创建个人项目",
-    lead: `组织归属在创建时确定；创建后 ArcOrbit 不提供迁移入口。本地绑定、Workset 和 Automation 授权仍分别管理。`,
+    lead: `组织归属在创建时确定；创建后 ArcOrbit 不提供迁移入口。本地绑定和 Automation 授权仍分别管理。`,
     confirmLabel: "创建产品",
     fields: [
       platformField("name", "产品名称", { required: true, placeholder: "例如：虚拟产品 A" }),
@@ -4441,7 +4384,7 @@ async function editProduct(projectId) {
   const project = findProject(projectId);
   const values = await openPlatformAction({
     title: `编辑 ${project.name}`,
-    lead: "仅更新 Workshop 项目事实，不改变当前产品集或 Automation 授权。",
+    lead: "仅更新 Workshop 项目事实，不改变 Automation 授权。",
     confirmLabel: "保存",
     fields: [
       platformField("name", "产品名称", { required: true, value: project.name }),
@@ -4464,34 +4407,6 @@ async function inviteProject(projectId) {
   if (!values) return;
   const invitation = await executeManagedAction("project.invite", { project_id: project.id, ...values }, "项目邀请已生成", { refresh: false });
   await showInvitationResult("项目邀请", project.name, invitation);
-}
-
-async function editCurrentWorkset() {
-  const activeWorkset = state.platform.active_workset;
-  if (!activeWorkset) throw new Error("当前没有可更新的产品集。");
-  const selected = new Set(activeWorkset.project_ids || []);
-  const values = await openPlatformAction({
-    title: `管理 ${activeWorkset.name}`,
-    lead: "同时选择要在 Work、Automation 和 Feedback 展示的产品；不会改变组织治理或 Automation participation。",
-    confirmLabel: "保存推进范围",
-    fields: [platformCheckboxGroup("project_ids", "展示产品", (state.platform.projects || []).map((project) => ({ value: project.id, label: project.name, detail: project.organization_id ? organizationName(project.organization_id) : "个人项目", checked: selected.has(String(project.id)) })))]
-  });
-  if (!values) return;
-  const projectIds = Array.isArray(values.project_ids) ? values.project_ids : values.project_ids ? [values.project_ids] : [];
-  await api.updateWorkset({ id: activeWorkset.id, project_ids: projectIds });
-  await refreshSnapshot();
-  showToast(`已保存 ${projectIds.length} 个产品；Automation 授权未改变。`);
-}
-
-async function toggleProjectInWorkset(projectId) {
-  const activeWorkset = state.platform.active_workset;
-  if (!activeWorkset) throw new Error("当前没有可更新的产品集。");
-  const projectIds = new Set(activeWorkset.project_ids || []);
-  if (projectIds.has(String(projectId))) projectIds.delete(String(projectId));
-  else projectIds.add(String(projectId));
-  await api.updateWorkset({ id: activeWorkset.id, project_ids: [...projectIds] });
-  await refreshSnapshot();
-  showToast("当前产品集已更新；Automation 授权未改变。");
 }
 
 async function joinByInvitationCode() {
@@ -4588,8 +4503,8 @@ function currentTaskCreationSettingsKey() {
 
 async function createTask(trigger = document.activeElement, chatDefaults = null) {
   if (!state.authentication.authenticated) throw new Error("请在设置中登录 Workshop 后创建待办。");
-  const projects = workspaceOptions().filter(project=>includesProject(globalScope(),project.value));
-  if (!projects.length) throw new Error("当前范围没有可创建待办的产品，请在顶部管理产品集。");
+  const projects = workspaceOptions();
+  if (!projects.length) throw new Error("当前账号没有可创建待办的产品。");
   taskCreationSetupChecks.clear();
   const settingsKey = currentTaskCreationSettingsKey();
   let creationSettings = readTaskCreationSettings(localStorage, settingsKey);
@@ -4625,7 +4540,7 @@ async function createTask(trigger = document.activeElement, chatDefaults = null)
       const values = normalizeTaskFormValues(rawValues);
       if (!String(values.content || "").trim()) throw new Error("请填写待办内容。");
       if (!state.authentication.authenticated || settingsKey !== currentTaskCreationSettingsKey()) throw new Error("登录账户已变化，请关闭后重新创建。");
-      if (!includesProject(globalScope(), values.project_id)) throw new Error("所选产品已不在当前范围内，请重新选择。");
+      if (!includesProject(chatAccountProjectScope(), values.project_id)) throw new Error("所选产品已不在当前范围内，请重新选择。");
       await executeManagedAction("task.create", values, "待办已创建", { refresh: false });
       const warnings = [];
       // Persist only the submitted selection, after server confirmation and before refresh.
@@ -5191,10 +5106,6 @@ function platformField(name, label, { type = "text", value = "", required = fals
   return `<label class="platform-action-field"><span>${escapeHtml(label)}</span>${control}${help ? `<small>${escapeHtml(help)}</small>` : ""}</label>`;
 }
 
-function platformCheckboxGroup(name, label, options) {
-  return `<fieldset class="platform-action-field platform-checkbox-group" data-multiple-field="${escapeHtml(name)}"><legend>${escapeHtml(label)}</legend>${options.length ? options.map((option) => `<label><input name="${escapeHtml(name)}" type="checkbox" value="${escapeHtml(option.value)}" ${option.checked ? "checked" : ""}><span><strong>${escapeHtml(option.label)}</strong><small>${escapeHtml(option.detail || "")}</small></span></label>`).join("") : `<div class="empty-state compact">尚无可访问项目。</div>`}</fieldset>`;
-}
-
 let taskCreationSourceReadFailed = false;
 const taskCreationSetupChecks = new Map();
 function updateTaskCreationAutomation({ refreshSetup = false } = {}) {
@@ -5434,7 +5345,7 @@ function projectCurrentUserExecutorId(projectId) {
   return Number.isSafeInteger(numeric) && numeric > 0 ? value : "";
 }
 function taskCreationDefaultProjectId(projects) {
-  return projects.some((project) => String(project.value) === String(state.selectedProjectId))
+  return isProductWorkspacePage(state.page) && projects.some((project) => String(project.value) === String(state.selectedProjectId))
     ? state.selectedProjectId
     : projects[0]?.value || "";
 }
@@ -5470,8 +5381,8 @@ function workshopTaskPriority(task) {
 
 function renderCommandSyncSummary() {
   const snapshot = state.snapshot;
-  const worksetProjects = automationProjectsInActiveWorkset();
-  const scopedProjects = state.selectedProjectId === "all" ? worksetProjects : worksetProjects.filter((project) => project.id === state.selectedProjectId);
+  const visibleProjects = visibleAutomationProjects();
+  const scopedProjects = state.selectedProjectId === "all" ? visibleProjects : visibleProjects.filter((project) => project.id === state.selectedProjectId);
   els.commandSummary.textContent = `${scopedProjects.length} 个项目 · ${scopedProjects.filter((project) => project.participating).length} 个允许自动领取 · ${scopedProjects.filter((project) => project.eligible).length} 个具备执行资格 · ${realtimeStatusLabel(snapshot.realtime)} · 最近同步 ${snapshot.synced_at ? formatTime(snapshot.synced_at) : "尚未完成"}`;
 }
 
@@ -5479,12 +5390,12 @@ function renderCommandCenter() {
   automationDecisionReviews.update();
   const snapshot = state.snapshot;
   renderRecovery(els.recoveryList, (snapshot.recovery_items || []).filter(item => (!item.task_id || !autoWorkspace(item)) && scopedTaskFilter(item)));
-  const worksetProjects = automationProjectsInActiveWorkset();
-  const scopedProjects = state.selectedProjectId === "all" ? worksetProjects : worksetProjects.filter((project) => String(project.id) === state.selectedProjectId);
+  const visibleProjects = visibleAutomationProjects();
+  const scopedProjects = state.selectedProjectId === "all" ? visibleProjects : visibleProjects.filter((project) => String(project.id) === state.selectedProjectId);
   const scopedQueue = snapshot.queue.filter(scopedTaskFilter);
   const scopedBlockedPending = (snapshot.blocked_pending_tasks || []).filter(scopedTaskFilter);
   const scopedFeedback = (snapshot.acceptance_feedback_queue || []).filter(scopedTaskFilter);
-  els.commandHeading.textContent = state.selectedProjectId === "all" ? "产品集自动领取态势" : `${currentProject()?.name || "项目"} 自动领取态势`;
+  els.commandHeading.textContent = state.selectedProjectId === "all" ? "全部项目自动领取态势" : `${currentProject()?.name || "项目"} 自动领取态势`;
   renderCommandSyncSummary();
   els.healthBadge.className = `health-badge ${snapshot.health?.tone === "success" ? "success" : snapshot.health?.tone === "danger" ? "danger" : snapshot.health?.tone === "warning" ? "warning" : ""}`;
   els.healthBadge.textContent = snapshot.health?.label || "待命";
@@ -5787,7 +5698,7 @@ function renderSyncStatusText() {
 
 function renderTaskBrowser() {
   els.taskBrowserHeading.textContent = STATE_LABELS[state.selectedState];
-  els.taskBrowserSummary.textContent = `${currentProject()?.name || "项目集全部"} · ${state.snapshot.tasks.filter(scopedTaskFilter).length} 项 · 选择只改变观察范围`;
+  els.taskBrowserSummary.textContent = `${currentProject()?.name || "全部项目"} · ${state.snapshot.tasks.filter(scopedTaskFilter).length} 项 · 选择只改变观察范围`;
   renderSyncStatusText();
   els.taskFilterInput.value = state.taskFilter;
   renderTaskTable();
@@ -5940,7 +5851,7 @@ function renderAutoChat() {
   const rows=executionItems(snapshot);
   const current = rows.find(row => (autoChatTarget.execution_id && row.execution_id === autoChatTarget.execution_id) || (autoChatTarget.history_id && row.history_id === autoChatTarget.history_id)) || autoChatTarget;
   const needsAction=row=>[...(snapshot.attention_items||[]),...(snapshot.recovery_items||[])].some(item=>belongsToAutoChat(item,row));
-  const projects = automationProjectsInActiveWorkset();
+  const projects = visibleAutomationProjects();
   const options = projects.map(project => `<option value="${escapeHtml(project.id)}">${escapeHtml(project.name || project.id)}</option>`).join('');
   if (els.autoChatProject._options !== options) {
     els.autoChatProject.innerHTML = options;
@@ -6275,24 +6186,16 @@ function showPage(page, autoTarget=null) {
   els.chatView.classList.toggle('auto-chat',Boolean(autoTarget));
   els.autoChatList.hidden=els.autoChatDetails.hidden=!autoTarget;
   els.autoChatQuestion.hidden=true;
-  renderWorkset();
   setChatSessionsOpen(false);
   document.body.classList.remove('page-navigation-open');
   document.getElementById('legacyPagesButton').setAttribute('aria-expanded','false');
+  if (page !== 'chat') cancelChatSessionSwipe();
   state.page = page;
   void chatSessionDecisions.sync();
   automationDecisionReviews.update();
   if (["product-detail", "idea", "idea-add"].includes(page)) {
     renderPageVisibility(); renderNavigation(); renderCommandBar();
-    return (async () => {
-      const scope = globalScope();
-      if (page === 'idea' && scope.projectId === 'all' && scope.projectIds.length) {
-        const pending = productSurface.show(page);
-        await changeGlobalScope(scope.projectIds[0], '', { skipProduct: true });
-        await pending;
-      }
-      if (state.page === page) await productSurface.show(page);
-    })().catch(error => showToast(error.message));
+    return productSurface.show(page).catch(error => showToast(error.message));
   }
   if (page === "chat") {
     renderPageVisibility();
@@ -6315,7 +6218,6 @@ function showPage(page, autoTarget=null) {
     renderPageVisibility();
     renderNavigation();
     renderCommandBar();
-    renderWorkset();
     state.workQueryOffset = 0;
     refreshWorkQuery().catch((error) => showToast(error.message));
     return;
@@ -6654,18 +6556,13 @@ function syncSetupReview(plan) {
   }
 }
 
-function automationProjectsInActiveWorkset() {
-  const projectIds = new Set((state.platform.active_workset?.project_ids || []).map(String));
-  return state.snapshot.projects.filter((project) => projectIds.has(String(project.id)));
-}
-
-function advanceProjectsInActiveWorkset() {
-  const projectIds = new Set((state.platform.active_workset?.project_ids || []).map(String));
-  return (state.platform.projects || []).filter((project) => projectIds.has(String(project.id)));
+function visibleAutomationProjects() {
+  const projectIds = new Set(chatAccountProjectScope().projectIds);
+  return state.snapshot.projects.filter(project => projectIds.has(String(project.id)));
 }
 
 function platformItemMatchesSelectedProject(item) {
-  return includesProject(globalScope(), item.project_id || item.id);
+  return includesProject(productPageScope(), item.project_id || item.id);
 }
 
 function currentWorkshopUserName() {
@@ -6741,8 +6638,7 @@ function scopedTaskFilter(item) {
   const projectId = String(item.project_id || item.source_project_id || "");
   if (!projectId && item.freeze_scope === "global") return true;
   if (state.selectedProjectId !== "all") return projectId === state.selectedProjectId;
-  const projectIds = new Set((state.platform.active_workset?.project_ids || []).map(String));
-  return projectIds.has(projectId);
+  return state.platform.projects.some(project => String(project.id) === projectId);
 }
 
 function metric(label, value, description, className) {
@@ -7136,8 +7032,6 @@ function emptyPlatformSnapshot() {
     generated_at: "",
     source_status: "logged_out",
     user: null,
-    worksets: [],
-    active_workset: null,
     projects: [],
     organizations: [],
     organization_scopes: [],

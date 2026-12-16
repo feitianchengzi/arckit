@@ -945,13 +945,8 @@ test("desktop primary surface is a simultaneous multi-product platform while pre
   assert.match(html, /data-page-view="organization"/);
   assert.match(html, /data-page-view="work"/);
   assert.match(html, /data-page-view="feedback"/);
-  assert.match(html, /id="worksetSelect"/);
-  assert.match(html, /项目遵循顶部产品范围/);
   assert.match(source, /page: "scheduled"/);
   assert.match(source, /api\.platformSnapshot/);
-  assert.match(source, /api\.setActiveWorkset/);
-  assert.match(source, /api\.updateWorkset\(\{ id: activeWorkset\.id, project_ids: projectIds \}\)/);
-  assert.match(html, /id="editWorksetButton"/);
   assert.match(html, /id="createOrganizationButton"/);
   assert.match(html, /id="createTaskButton"/);
   assert.doesNotMatch(html, /id="createFeedbackButton"|创建用户反馈|Workshop Feedback · V1|Feedback V2/);
@@ -1048,12 +1043,12 @@ test("desktop primary surface is a simultaneous multi-product platform while pre
   assert.match(styles, /\.task-replacement-recovery-actions/);
   assert.match(styles, /\.task-tag-field \{ grid-column: 1 \/ -1;/);
   assert.doesNotMatch(source, /project\.member\.add/);
-  const worksetHandler = source.slice(source.indexOf("async function editCurrentWorkset"), source.indexOf("async function toggleProjectInWorkset"));
-  assert.doesNotMatch(worksetHandler, /setProjectParticipation|setAutomationEnabled|bindAutomationProject/);
+  const productSelection = source.slice(source.indexOf("async function selectProductWorkspace"), source.indexOf("let chatComposer;"));
+  assert.doesNotMatch(productSelection, /setProjectParticipation|setAutomationEnabled|bindAutomationProject|chatScopeController/);
   assert.match(source, /成员页不生成项目邀请|为何这里没有项目邀请/);
   assert.match(source, /create_once_no_list_or_revoke/);
   assert.match(html, /AUTOMATION COMMAND CENTER/);
-  assert.match(html, /id="productScopeSelect"/);
+  assert.doesNotMatch(html, /id="productScopeSelect"/);
   assert.match(html, /id="workStateFilters"/);
   assert.match(html, /id="acceptanceFeedbackOnlyButton"/);
   assert.doesNotMatch(html, /TASK STATUS|id="statusNavigation"|id="projectNavigation"/);
@@ -1684,7 +1679,7 @@ test("Feedback V2 conversation load failure keeps cached messages, draft, attach
   assert.deepEqual(workspace.feedback_management.unread_feedback_ids, ["51"]);
 });
 
-test("ADVANCE owns one top product-set scope while Work and Automation own their local filters", async () => {
+test("Product workspace owns project selection while Work and Automation retain local filters", async () => {
   const [source, html, styles] = await Promise.all([
     readFile(rendererPath, "utf8"),
     readFile(rendererHtmlPath, "utf8"),
@@ -1696,10 +1691,8 @@ test("ADVANCE owns one top product-set scope while Work and Automation own their
   const workView = html.slice(html.indexOf('id="workView"'), html.indexOf('id="feedbackView"'));
   const commandView = html.slice(html.indexOf('id="commandView"'), html.indexOf('id="taskView"'));
   assert.doesNotMatch(sidebar, /TASK STATUS|仅看验收问题|添加本地项目|本地 Runtime|<strong>任务源<\/strong>/);
-  assert.match(commandbar, /id="productSetCluster"/);
-  assert.match(commandbar, /id="worksetSelect"/);
-  assert.match(commandbar, /id="productScopeSelect"/);
-  assert.match(commandbar, /管理当前产品集/);
+  assert.doesNotMatch(commandbar, /productSetCluster|worksetSelect|productScopeSelect|editWorksetButton/);
+  assert.match(source, /getProjects: \(\) => state\.platform\.projects/);
   assert.match(workView, /id="workStateFilters"/);
   assert.match(workView, /class="platform-work-layout"/);
   assert.match(html, /id="productStagesResize"[^>]+role="separator"[^>]+aria-controls="productWorkspaceStages"[^>]+aria-orientation="vertical"/);
@@ -1713,9 +1706,6 @@ test("ADVANCE owns one top product-set scope while Work and Automation own their
   assert.match(html, /id="accountButton"/);
   assert.match(html, /id="accountAvatar"/);
   assert.doesNotMatch(html, /id="sourceHealthButton"|id="runtimeHealthButton"|id="pickProjectButton"/);
-  assert.match(source, /advanceProjectsInActiveWorkset\(\)/);
-  assert.match(source, /active_workset\?\.project_ids/);
-  assert.match(source, /<option value="all">项目集全部/);
   assert.match(source, /item\.project_id \|\| item\.source_project_id/);
   assert.match(source, /!projectId && item\.freeze_scope === "global"/);
   assert.match(source, /snapshot\.active_executions \|\| \[\]/);
@@ -1751,7 +1741,7 @@ test("ADVANCE owns one top product-set scope while Work and Automation own their
   assert.match(source, /await api\.bindAutomationProject\(remoteId, localProjectId\)/);
   assert.match(source, /platformUser\.name \|\| platformUser\.username/);
   assert.match(source, /els\.authIdentity\.textContent = authenticated \? currentWorkshopUserName\(\)/);
-  assert.match(styles, /\.product-set-cluster/);
+  assert.doesNotMatch(styles, /\.product-set-cluster/);
   assert.match(styles, /\.work-state-filters/);
   assert.match(styles, /\.filter-toggle/);
   assert.match(styles, /\.account-avatar/);
@@ -2064,8 +2054,6 @@ test("Desktop gates automation behind bounded Setup Readiness plan and confirmat
   assert.match(source, /api\.checkSetupReadiness\(projectId \? \{ projectId \} : undefined\)/);
   assert.match(source, /setupRetryButton\.addEventListener[\s\S]+await checkSetupReadinessForSelection\(\)/);
   assert.match(source, /await api\.bindAutomationProject\(remoteId, localProjectId\);[\s\S]+if \(localProjectId\) await checkSetupReadinessForSelection\(localProjectId, \{ presentSetup: false \}\)/);
-  const productScopeHandler = source.match(/productScopeSelect\.addEventListener\("change", \(\) => runAction\(async \(\) => \{([\s\S]*?)\n  \}\)\);/)?.[1] || "";
-  assert.doesNotMatch(productScopeHandler, /checkSetupReadinessForSelection/);
   assert.match(source, /async function bindAutomationWorkspace[\s\S]+if \(localProjectId\) \{[\s\S]+checkSetupReadinessForSelection\(localProjectId, \{ presentSetup:/);
   assert.match(source, /plan\.project_roots/);
   assert.match(source, /plan\.loader_targets/);
@@ -2419,10 +2407,6 @@ test("desktop main and preload expose bounded platform composition IPC without c
   for (const channel of [
     "arckit:platform-snapshot",
     "arckit:platform-work-query",
-    "arckit:platform-workset-create",
-    "arckit:platform-workset-update",
-    "arckit:platform-workset-delete",
-    "arckit:platform-workset-active",
     "arckit:platform-workspace-preference",
     "arckit:platform-work-inspector-width"
   ]) {
@@ -2433,8 +2417,7 @@ test("desktop main and preload expose bounded platform composition IPC without c
   assert.match(main, /createPlatformCoordinator/);
   assert.match(preload, /platformSnapshot: \(input\)/);
   assert.match(preload, /platformWorkQuery: \(input\)/);
-  assert.match(preload, /createWorkset: \(input\)/);
-  assert.match(preload, /setActiveWorkset: \(worksetId\)/);
+  assert.doesNotMatch(main + preload, /arckit:platform-workset-/);
   assert.match(preload, /setWorkInspectorWidth: \(widthPx\)/);
   assert.doesNotMatch(preload, /access_token|refresh_token|apiKey|sessionToken|genericRequest/);
 });
@@ -2566,7 +2549,8 @@ test('Empty Chat projects render a new-conversation row rather than a persisted 
   const end = source.indexOf('\nfunction renderChat()', start);
   const context = {
     chatSessionListGroups, chatSessionVisibility, CHAT_SESSION_PREVIEW_LIMIT, gitSummaryButton,
-    chatProjectsInScope: () => [{ id: 'EMPTY', name: 'Empty project' }],
+    state: { platform: { projects: [{id: "BOUND", local_project_id: "EMPTY"}, {id: "REMOTE", name: "Unbound project"}] } },
+    chatWorkspaceProjects: () => [{ id: 'EMPTY', name: 'Empty project' }],
     chatListMode: 'all', chatListSearch: '', chatListProjectKey: id => id,
     collapsedChatProjectIds: new Set(), chatProjectLimits: new Map(),
     escapeHtml: value => value,
@@ -2575,6 +2559,7 @@ test('Empty Chat projects render a new-conversation row rather than a persisted 
   const html = vm.runInNewContext(source.slice(start, end) + '\nrenderChatSessionGroups(chat)', context);
   assert.match(html, /data-chat-new-project-id="EMPTY"/);
   assert.match(html, /新建对话/);
+  assert.match(html, /data-chat-bind-project-id="REMOTE"/);
   assert.doesNotMatch(html, /data-chat-session-id|Automation/);
   context.collapsedChatProjectIds.add('EMPTY');
   assert.match(vm.runInNewContext(source.slice(start, end) + '\nrenderChatSessionGroups(chat)', context), /class="chat-project-sessions" hidden/);

@@ -41,7 +41,7 @@ test("production Organization Center keeps governance independent and invitation
   const result = JSON.parse(stdout.trim());
   assert.equal(result.accountName, "Glare");
   assert.equal(result.authIdentity, "Glare");
-  assert.deepEqual(result.productScopeProjectIds, ["all", "11", "12"]);
+  assert.deepEqual(result.productScopeProjectIds, ["all", "11", "12", "21"]);
   assert.deepEqual(result.automationBindingProjectIds, ["11", "12"]);
   assert.deepEqual(result.automationFeedbackIds, ["AF-11"]);
   assert.equal(result.hasGlobalRecoveryAction, true);
@@ -193,10 +193,10 @@ test("production Organization Center keeps governance independent and invitation
   assert.match(result.inviteResultLead, /不支持邀请历史、再次查看或撤销/);
   assert.equal(result.editHasOrganizationMutation, false);
   assert.equal(result.editScopeIsReadonly, true);
-  assert.equal(result.worksetChoices, 3);
+  assert.equal(result.removedProductSet, true);
   assert.equal(result.calls.some(([command, input]) => command === "project.invite" && input.project_id === "11"), true);
   assert.equal(result.calls.some(([command, input]) => command === "project.join" && input.invite_code === "JOIN-CODE"), true);
-  assert.equal(result.calls.some(([command]) => command === "updateWorkset"), true);
+  assert.equal(result.calls.some(([command]) => command === "updateWorkset"), false);
   assert.deepEqual(result.rendererErrors, []);
   assert.deepEqual(result.errors, []);
 });

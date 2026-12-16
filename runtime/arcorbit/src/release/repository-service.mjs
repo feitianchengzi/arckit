@@ -56,6 +56,31 @@ export function createRepositoryService({ pullStrategy = 'ff-only', allowAllComm
     const repo = await identity(root);
     return serial(repo.common, async () => { await assertCurrent(); return raw(repo.root, ['fetch', ref(remote)]); });
   }
+  async function publicationSource(root) {
+    const {root:repository} = await identity(root);
+    const [status,rawStatus,index,head,gitDir] = await Promise.all([
+      client(repository).status(), raw(repository,['status','--porcelain=v2','-z']),
+      raw(repository,['diff','--cached','--no-ext-diff','--no-textconv','--raw','--no-abbrev','-z']),
+      raw(repository,['rev-parse','--verify','HEAD']).then(value=>value.trim()).catch(error=>{
+        if (error.code === 128 && /Needed a single revision|unknown revision/i.test(error.stderr || '')) return '';
+        throw error;
+      }),
+      raw(repository,['rev-parse','--absolute-git-dir']).then(value=>value.trim())
+    ]);
+    const [diff,fileVersions,operationMarkers] = await Promise.all([
+      raw(repository,['diff','--no-ext-diff','--no-textconv','--raw','--no-abbrev','-z',...(head ? [head] : [])]),
+      Promise.all(status.files.map(async ({path})=>{
+        const info = await lstat(join(repository,path)).catch(()=>null);
+        return info ? [path,info.size,info.mtimeMs,info.ctimeMs] : [path,'missing'];
+      })),
+      Promise.all(['MERGE_HEAD','CHERRY_PICK_HEAD','REVERT_HEAD','rebase-merge','rebase-apply']
+        .map(async marker => await stat(join(gitDir,marker)).then(()=>marker).catch(()=>'')))
+    ]);
+    const branch = status.current || '';
+    const state = operationMarkers.filter(Boolean);
+    return {head,branch,dirty:!status.isClean(),state,
+      revision:digest(JSON.stringify([head,branch,rawStatus,index,diff,fileVersions,state]))};
+  }
   async function snapshot(root) {
     const repo=await identity(root); const git=client(repo.root);
     const status=await git.status();
@@ -157,5 +182,5 @@ export function createRepositoryService({ pullStrategy = 'ff-only', allowAllComm
     const match=result.split(/\r?\n/).map(line=>line.split('\t')).find(([,name])=>name===reference);
     return match?.[0] || '';
   }
-  return {summary,fetchSummary,snapshot,remoteRef,async diff(root,input={}){const baseline=await snapshot(root);const data=await readDiff(root,input);const after=await snapshot(root);if(baseline.revision!==after.revision)throw new Error('读取差异时仓库发生变化，请重试。');return {...data,revision:baseline.revision};},prepare,execute,identity,async history(root,name){const repo=await identity(root);return (await client(repo.root).log(['-60','--follow','--',pathArg(name)])).all;}};
+  return {summary,fetchSummary,snapshot,publicationSource,remoteRef,async diff(root,input={}){const baseline=await snapshot(root);const data=await readDiff(root,input);const after=await snapshot(root);if(baseline.revision!==after.revision)throw new Error('读取差异时仓库发生变化，请重试。');return {...data,revision:baseline.revision};},prepare,execute,identity,async history(root,name){const repo=await identity(root);return (await client(repo.root).log(['-60','--follow','--',pathArg(name)])).all;}};
 }

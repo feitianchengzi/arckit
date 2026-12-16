@@ -4,7 +4,7 @@
 
 Product Coordinator 属于 Desktop 应用层，消费既有 Platform、Chat transport 和本机文件能力，不进入 Automation Kernel。Workshop Project 的身份、名称、组织、成员与 git_url 仍由既有服务器所有。Product 列表以全部可访问 Catalog 为基础，附加本机 Idea；读取失败不移除 Catalog 项目。
 
-临时 Idea 库只保存未完成录入的草稿。正式资料从当前产品集关联项目目录的 `arckit/product/record.json` 读取。正式记录写入并验证成功后删除临时事实；恢复时按 Idea id 去重。本机 Product 控制记录保存稳定 UUID、材料路径、开发目录绑定、远端项目关联、接入执行回执与同步基线。场景会话独立持久化，复用 Chat Coordinator 与 Conversation Surface/Composer，不创建 Case、Iteration、执行租约或第二套 Automation。远端关联包含当前服务器和用户作用域，切换账号不能把旧账号的项目关联当作当前可写身份。
+临时 Idea 库只保存未完成录入的草稿。正式资料从当前账号可见项目关联目录的 `arckit/product/record.json` 读取。正式记录写入并验证成功后删除临时事实；恢复时按 Idea id 去重。本机 Product 控制记录保存稳定 UUID、材料路径、开发目录绑定、远端项目关联、接入执行回执与同步基线。场景会话独立持久化，复用 Chat Coordinator 与 Conversation Surface/Composer，不创建 Case、Iteration、执行租约或第二套 Automation。远端关联包含当前服务器和用户作用域，切换账号不能把旧账号的项目关联当作当前可写身份。
 
 ## 产品资料协议
 
@@ -50,7 +50,7 @@ Codex app-server 在 thread/start 注册 dynamicTools，在同一 thread/resume 
 
 ## 页面与恢复
 
-Product 目录保持全部可访问项目；Idea 列表从本机临时库和当前 Workset 关联的本地目录恢复。详情中的 Work/Feedback/Automation 摘要来自现有投影并携带项目身份导航。Today 责任源逻辑保持独立，新消息与本机未完成接入/资料草稿单列，不生成 Today 状态或完成字段。
+Product 目录保持全部可访问项目；Idea 列表从本机临时库和当前账号可见项目关联的本地目录恢复。详情中的 Work/Feedback/Automation 摘要来自现有投影并携带项目身份导航。Today 责任源逻辑保持独立，新消息与本机未完成接入/资料草稿单列，不生成 Today 状态或完成字段。
 
 持久记录与消息分区按需读取；warm render 不全盘扫描材料或 Git。刷新使用串行写入、single-flight 读取和对象修订号，迟到结果不能覆盖当前编辑。IPC 只开放受限 product 命令和场景 chat 命令，并验证主窗口来源。
 

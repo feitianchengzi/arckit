@@ -45,6 +45,9 @@ try {
   }
 
   const channelUrl = 'https://example.invalid/internal/42';
+  let allowAgentStart;
+  const agentReady = new Promise(resolve=>{allowAgentStart=resolve;});
+  const analysisThreads = [];
   coordinator = createReleaseCoordinator({
     lazygitPath:flag('--lazygit'),
     dataDir:join(base,'state'),
@@ -52,17 +55,26 @@ try {
     getAccountScope:async()=> 'test:user',
     getSettings:async()=>({}),
     getCodexExecutable:()=> 'codex',
+    assertCodexReady:()=>agentReady,
     confirm:async()=>true,
     revealPath:path=>opened.push(path),
     openExternal:url=>opened.push(url),
     spawnHost:()=>utilityProcess.fork(join(runtimeRoot,'src/release/process-host.mjs'),[],{serviceName:'Release test',stdio:'pipe'}),
     createAdapter:()=>({
-      async *runTurn({options}){
-        await options.onThreadBound({threadId:'release-fixture'});
+      async *runTurn({options,prompt}){
+        const analysis = options.sandboxPolicy?.type==='readOnly';
+        const thread = options.threadId || (analysis ? 'analysis-fixture' : 'release-fixture');
+        if (analysis) {
+          assert.match(prompt,/PUBLICATION_42/);
+          analysisThreads.push(thread);
+        }
+        await options.onThreadBound({threadId:thread});
         yield {type:'codex.turn.started',turn_id:'turn'};
-        await options.dynamicToolProvider({tool:'release_report_receipt',arguments:{kind:'channel',id:'fixture-channel-42',url:channelUrl}});
-        await options.dynamicToolProvider({tool:'release_report_receipt',arguments:{kind:'preview',id:'preview-42',url:previewUrl}});
-        yield {type:'codex.item.completed',params:{item:{type:'agentMessage',id:'reply',text:'发布会话已执行'}}};
+        if (!analysis) {
+          await options.dynamicToolProvider({tool:'release_report_receipt',arguments:{kind:'channel',id:'fixture-channel-42',url:channelUrl}});
+          await options.dynamicToolProvider({tool:'release_report_receipt',arguments:{kind:'preview',id:'preview-42',url:previewUrl}});
+        }
+        yield {type:'codex.item.completed',params:{item:{type:'agentMessage',id:`reply-${analysisThreads.length}`,text:analysis ? '已分析命令日志' : '发布会话已执行'}}};
         yield {type:'codex.turn.completed',turn:{status:'completed'}};
       },
       async interrupt(){},
@@ -104,6 +116,14 @@ try {
   const closeRecord = () => click('dialog[open] form button:first-child');
   const verifyResult = (name) => wait(`[...document.querySelectorAll('#releaseMain [data-release="publication-result"]')].some(button=>button.textContent.includes(${JSON.stringify(name)}))`,name);
   const openResult = (key) => click(`#releaseMain [data-key=${JSON.stringify(key)}]`);
+  const rowAction = async (name,action) => {
+    const row = `[...document.querySelectorAll('.release-record')].find(row=>row.querySelector('strong').textContent===${JSON.stringify(name)})`;
+    const target = `${row}?.querySelector('[data-release="${action}"]')`;
+    await wait(target,`${name} ${action}`);
+    await js(`${target}.click()`);
+  };
+  const ask = text=>js(`(() => {const input=document.querySelector('#releaseQuestion');input.value=${JSON.stringify(text)};
+    input.dispatchEvent(new Event('input'));document.querySelector('#releaseQuestionSend').click()})()`);
 
   await wait('document.querySelector(\'[data-workspace-product="11"]\')','product catalog');
   await click('[data-page="release"]');
@@ -112,9 +132,12 @@ try {
   assert.equal(await js('document.querySelector("#releaseTabs, #releaseTerminal, #releaseDetailsButton")'),null);
 
   await click('[data-method="fixture-command"]');
+  assert(await js(`document.querySelector('[data-method="fixture-command"]').disabled && document.querySelector('.release-record').textContent.includes('待确认')`));
+  await click('dialog[open] [data-cancel]');
+  await wait(`!document.querySelector('[data-method="fixture-command"]').disabled && !document.querySelector('.release-record')`,'cancel removes preparation');
+  assert.equal((await command('publication.history')).length,0);
+  await click('[data-method="fixture-command"]');
   await js(`document.querySelector('dialog[open] input').value='1.2.3';document.querySelector('dialog[open] button[value=prepare]').click()`);
-  await wait(`document.querySelector('dialog[open] h2')?.textContent==='验收包'`,'command detail');
-  await closeRecord();
   await verifyResult('在 Finder 中显示');
   await openResult('artifact:fixture.pkg');
   await wait('document.querySelector("#releaseMain").textContent.includes("产物已核验")','artifact verified');
@@ -125,9 +148,10 @@ try {
   await wait('document.querySelector("#releaseError").textContent.includes("原路径未找到产物")','missing artifact');
 
   await click('[data-method="fixture-agent"]');
-  await wait(`document.querySelector('dialog[open] h2')?.textContent==='团队测试'`,'Agent detail');
-  await wait(`document.querySelector('dialog[open] [data-open-agent]')`,'Agent session available');
-  await click('dialog[open] [data-open-agent]');
+  assert(await js(`document.querySelector('.release-record').textContent.includes('准备中') && !document.querySelector('dialog[open]')`));
+  await rowAction('团队测试','publication-conversation');
+  await wait('document.querySelector("#releaseAgentTitle").textContent==="团队测试"','Agent side panel during startup');
+  allowAgentStart();
   await wait('document.querySelector("#releaseTranscript").textContent.includes("发布会话已执行")','Agent transcript');
   await click('#productWorkspaceDetailClose');
   await verifyResult('查看渠道记录');
@@ -140,13 +164,27 @@ try {
   await openResult(`preview:${previewUrl}`);
   await wait('document.querySelector("#releaseError").textContent.includes("本机预览不可达")','stopped preview');
 
+  await rowAction('验收包','publication-conversation');
+  await wait('document.querySelector("#releaseCommandLog").textContent.includes("PUBLICATION_42") && !document.querySelector("#releaseQuestion").disabled','command logs in sidebar');
+  assert.equal(analysisThreads.length,0);
+  await ask('这次运行的输出是什么？');
+  await wait('document.querySelector("#releaseTranscript").textContent.includes("已分析命令日志")','command analysis reply');
+  await click('#productWorkspaceDetailClose');
+  await rowAction('验收包','publication-conversation');
+  await wait('document.querySelector("#releaseTranscript").textContent.includes("这次运行的输出是什么？") && !document.querySelector("#releaseQuestionSend").hidden','same analysis conversation');
+  await wait('!document.querySelector("#releaseQuestionSend").classList.contains("hidden")','ready to continue analysis');
+  await ask('同一次运行继续分析。');
+  await wait('document.querySelector("#releaseTranscript").textContent.split("已分析命令日志").length === 3','analysis follow-up reply');
+  assert.deepEqual(analysisThreads,['analysis-fixture','analysis-fixture']);
+  await click('#productWorkspaceDetailClose');
+
   await click('[data-method="fixture-long"]');
-  await wait(`document.querySelector('dialog[open] [data-stop]')`,'stop action');
   await wait(`document.querySelector('#releaseMain [data-key="channel:https://example.invalid/long"]')`,'running command result');
-  await click('dialog[open] [data-stop]');
-  await wait(`document.querySelector('dialog[open] h2')?.textContent==='长时间运行'`,'stop detail');
-  await closeRecord();
+  await rowAction('长时间运行','publication-conversation');
+  await wait('!document.querySelector("#releaseStopRun").hidden','stop action');
+  await click('#releaseStopRun');
   await wait('document.querySelector("#releaseMain").textContent.includes("已停止")','stopped run');
+  await click('#productWorkspaceDetailClose');
   checks.push('command and Agent, artifact reveal, missing result, channel and local preview, stop and transcript');
 
   const run = await coordinator.projectTool('11',projects[0].local_project_path,{action:'start',id:'fixture-agent',revision:agentDefinition.revision});

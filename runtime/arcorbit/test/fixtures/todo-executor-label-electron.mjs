@@ -21,7 +21,7 @@ try {
     const options = () => [...document.querySelectorAll('[name="executor_id"] option')].map(o => ({ value: o.value, label: o.textContent }));
     await wait();
     click('[data-page="work"]'); await wait();
-    const scope = document.querySelector('#productScopeSelect'); scope.value = '11'; scope.dispatchEvent(new Event('change', { bubbles: true })); await wait();
+    click('[data-workspace-product="11"]'); await wait();
     click('[data-work-state="pending"]'); await wait();
     click('[data-platform-task-select="W-11"]'); await wait();
     const workExecutorCells = [...document.querySelectorAll('#platformWorkTable tbody tr')].map(row => ({ id: row.dataset.platformTaskSelect, label: row.lastElementChild.textContent }));

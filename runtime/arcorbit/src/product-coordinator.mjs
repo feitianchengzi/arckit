@@ -194,10 +194,10 @@ export function createProductCoordinator({ dataDir, privateRoot = dataDir, proto
       .map(p=>({...p,can_delete_draft:!deletions.has(p.id) && !draftDeleteBlock(p)}));
     const deleted_draft_ids=Object.entries(state.pending_editor_removals || {})
       .filter(([, owner]) => owner === scope).map(([id]) => id);
-    const selected=new Set((catalog.active_workset?.project_ids || []).map(String));
+    const visibleProjectIds=new Set((catalog.projects || []).map(project => String(project.id)));
     const records=[...formal.values()].filter(p=>p.scope===scope);
-    const ideas=[...local.filter(p=>p.kind!=='product'),...records.filter(p=>p.record.idea && selected.has(p.remote_project_id))];
-    const missing=(catalog.projects || []).filter(p=>selected.has(String(p.id)) && !p.local_project_path).map(p=>({project_id:String(p.id),name:p.name,message:'尚未关联本地目录，无法恢复仓库 Idea。'}));
+    const ideas=[...local.filter(p=>p.kind!=='product'),...records.filter(p=>p.record.idea && visibleProjectIds.has(p.remote_project_id))];
+    const missing=(catalog.projects || []).filter(p=>!p.local_project_path).map(p=>({project_id:String(p.id),name:p.name,message:'尚未关联本地目录，无法恢复仓库 Idea。'}));
     return {ideas,records:[...local,...records],deleted_draft_ids,projects:catalog.projects || [],organizations:catalog.organizations || [],members:catalog.project_members || [],user:catalog.user || null,errors:[...(catalog.errors || []),...recoveryErrors,...missing],generated_at:stamp()};
   }
   async function create(input={}) {

@@ -87,6 +87,7 @@ export function combineDesktopSetupReadiness(skills, codex) {
 function codexSetupSummary(snapshot = {}) {
   const installation = snapshot.installation || {};
   const authentication = snapshot.authentication || {};
+  if (snapshot.status === "checking" && !snapshot.operation) return "正在检测 Codex CLI 和登录状态…";
   if (!installation.available) {
     if (installation.state === "broken") return `Codex CLI 已找到但无法运行${installation.command ? `：${installation.command}` : ""}。`;
     if (installation.state === "check-failed") return "Codex CLI 检测未完成；请查看错误后重新检测。";

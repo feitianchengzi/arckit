@@ -1,7 +1,7 @@
 import {projectExecutorId} from '../project-executor.mjs';
 import {createDecisionStore} from '../auto/decision-store.mjs';
 import {autoControl,pendingAutoRequest,canDiscussExecution} from './auto-control.mjs';
-import {briefReadiness,briefSnapshot,briefVersion,AUTO_BRIEF_INSTRUCTIONS} from './brief-policy.mjs';
+import {briefReadiness,briefSnapshot,briefVersion,CHAT_CONTEXT_INSTRUCTIONS,CHAT_BRIEF_INSTRUCTIONS,AUTO_BRIEF_INSTRUCTIONS} from './brief-policy.mjs';
 import { workbenchAgentOptions } from './agent-bridge.mjs';
 import { workbenchTools } from './protocol.mjs';
 import { randomUUID, createHash } from 'node:crypto';
@@ -298,7 +298,7 @@ export function createProjectWorkbench({ dataDir, runManager, workSync, platform
     const binding=await runManager.getTaskThreadBinding(project.id,session.task_id);
     const agentEnvironment=await getAgentEnvironment({projectId:project.id,taskId:session.task_id,runId:`chat:${sessionId}`,mode:'chat',sessionId,requestId});
     const bridgeOptions=workbenchAgentOptions(agentEnvironment);
-    return { prompt:`${message}\n\nArcOrbit discussion context: use arcorbit_scene_read to read the current work item, scene and shared references. Read relevant referenced files yourself; inclusion is not evidence that a file has been read. Reports are Agent claims, not silently accepted facts. Scene state is not the Project/Case Ledger. Use arcorbit_scene_update for scene progress, not Ledger transitions or Case closure. For a Ledger workflow, follow its skill and trusted entrypoints. Discussion does not authorize automatic execution. When the current user explicitly asks to pause or stop this Auto, read the scene and call auto.pause or auto.stop with the execution ID and their instruction. Read auto_control and its waiting question. When the user authorizes the requested change in reply, reconcile the brief and use auto.request resume on the original execution. For ordinary questions answer in Chat. For a new Auto start quote the explicit user instruction. A waiting_turn receipt is not a running execution. Maintain task content as the effective work brief only when the user explicitly changes requirements; never promote unaccepted suggestions or add progress logs. Bind the latest content_version from scene.read when requesting Auto.`, options:{
+    return { prompt:`${message}\n\n${CHAT_CONTEXT_INSTRUCTIONS}\n当前关联待办 #${ctx.task.id}。\n${CHAT_BRIEF_INSTRUCTIONS}\n\nArcOrbit discussion context: use arcorbit_scene_read when you need the current work item, scene or shared references. Read relevant referenced files yourself; inclusion is not evidence that a file has been read. Reports are Agent claims, not silently accepted facts. Scene state is not the Project/Case Ledger. Use arcorbit_scene_update for scene progress, not Ledger transitions or Case closure. For a Ledger workflow, follow its skill and trusted entrypoints. Discussion does not authorize automatic execution. When the current user explicitly asks to pause or stop this Auto, read the scene and call auto.pause or auto.stop with the execution ID and their instruction. When a waiting Auto is relevant, read auto_control and its waiting question. When the user authorizes the requested change in reply, reconcile the brief and use auto.request resume on the original execution. For ordinary questions answer in Chat. For a new Auto start quote the explicit user instruction. A waiting_turn receipt is not a running execution. Bind the latest content_version from scene.read when requesting Auto.`, options:{
       threadConfig:bridgeOptions.threadConfig,extraEnvironment:agentEnvironment,sceneSkillBinding:await resolveSceneSkills(project.path), threadId:binding?.threadId || session.thread_id || '', dynamicTools:workbenchTools,
       dynamicToolProvider:async params=>{const latest=await taskContext(ctx.task.id);if(latest.scope!==ctx.scope||latest.local?.path!==project.path)throw new Error('账号或工作区已变化。');return invokeTool(ctx.task.id,params,{mode:'chat',sessionId,requestId});},
       onThreadBound:binding=>runManager.bindTaskThread(project.id,session.task_id,binding)
@@ -513,7 +513,9 @@ export function createProjectWorkbench({ dataDir, runManager, workSync, platform
         if(actor==='agent' && payload.content!==undefined && (!payload.expected || payload.expected.content!==task.content || payload.expected.state!==task.state))throw Error('待办版本已变化或缺少读取依据，请重新读取后修改。');
         const changes=actor==='agent'?{...(payload.expected?{expected:payload.expected}:{}),...(payload.content!==undefined?{content:payload.content}:{}),...(payload.priority!==undefined?{priority:payload.priority}:{})}:payload;
         if(changes.state==='accepted') throw new Error('请使用验收操作。');
-        await platform.executeAction('task.update',{...changes,task_id:task.id,expected_state:task.state});
+        const update={...changes,task_id:task.id,expected_state:task.state};
+        if(changes.expected) update.expected={...changes.expected,project_id:task.project_id};
+        await platform.executeAction('task.update',update);
         if(changes.content!==undefined && changes.content!==task.content) {scene.criteria=scene.criteria.map(c=>({...c,checked:false}));scene.goal_version=goalVersion(changes.content);(scene.content_history ||= []).push({before:task.content,after:changes.content,source:actor,message_id:grant.requestId||payload.message_id||'',reason:payload.reason||'',at:now()});}
       } else if(action==='task.subtask.create') {
         await platform.executeAction(action,{project_id:task.project_id,father_id:task.id,content:payload.content,executor_id:projectExecutorId(ctx.work,task.project_id),state:'pending_review'});

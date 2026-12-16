@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { productScope, scopedChatProjects, restoredSelection, syncSummary, createChatScopeController } from '../desktop/renderer/global-context.mjs';
 import { createChatStateCoordinator } from '../desktop/renderer/chat-state-coordinator.mjs';
 
-const platform={user:{id:'user'},active_workset:{id:'set',project_ids:['A','B','C']},projects:[{id:'A',local_project_id:'local-A'},{id:'B',local_project_id:'local-B'},{id:'C'}]};
+const platform={user:{id:'user'},projects:[{id:'A',local_project_id:'local-A'},{id:'B',local_project_id:'local-B'},{id:'C'}]};
 test('shared cooldown collapses duplicate projections and realtime errors without hiding unrelated failures', () => {
  const errors = ['97', '108'].flatMap(project_id => ['tasks', 'tags'].map(section => ({ project_id, section, code:'rate_limited', message:'请求过于频繁，正在等待同步恢复。', retry_at:1800000000000 })));
  const snapshot = { source_errors:errors, realtime:{ projects:{97:{state:'degraded',error:errors[0].message}} } };
@@ -15,12 +15,13 @@ test('shared cooldown collapses duplicate projections and realtime errors withou
  assert.equal(mixed.label, '部分同步失败'); assert.equal(mixed.errors.length, 2);
  assert.match(mixed.errors[1], /产品 108.*denied/);
 });
-test('product scope constrains local Chat workspaces and rejects another workset',()=>{
+test('product selection uses the visible catalog and Chat can use all bound projects',()=>{
  const locals=[{id:'local-A'},{id:'local-B'},{id:'unbound'}];
  assert.deepEqual(scopedChatProjects(locals,platform,productScope(platform,'A')).map(p=>p.id),['local-A']);
  assert.deepEqual(scopedChatProjects(locals,platform,productScope(platform,'C')),[]);
  assert.equal(productScope(platform,'removed').projectId,'all');
- assert.deepEqual(productScope({...platform,active_workset:{id:'empty',project_ids:[]}}).projectIds,[]);
+ assert.deepEqual(productScope({...platform,projects:[]}).projectIds,[]);
+ assert.deepEqual(scopedChatProjects(locals,platform,productScope(platform)).map(p=>p.id),['local-A','local-B']);
  assert.equal(restoredSelection([{id:'1'},{id:'2'}],'1','2'),'1');
  assert.equal(restoredSelection([{id:'2'}],'1','2'),'2');
 });
@@ -60,13 +61,13 @@ test('Chat restores per-scope sessions and unsent drafts without interrupting or
  assert.equal(coordinator.getState().draft,'B unsent');
 });
 
-test('global runtime navigation opens the target Chat within the existing workset and scope',async()=>{
+test('global runtime navigation opens the target Chat without changing product selection',async()=>{
  const {readFile}=await import('node:fs/promises'),{default:vm}=await import('node:vm');
  const source=await readFile(new URL('../desktop/renderer/renderer.js',import.meta.url),'utf8');
  const start=source.indexOf("document.getElementById('globalRuntimeObjects').addEventListener");
  const code=source.slice(start,source.indexOf("  document.getElementById('globalOpenAutomation')",start));
  let listener,request;const calls=[],menu={open:true};
- vm.runInNewContext(code,{document:{getElementById:id=>id==='globalRuntimeObjects'?{addEventListener:(_event,fn)=>listener=fn}:menu},runAction:fn=>(request=fn()),globalScope:()=>({key:'first:A'}),globalScopeEpoch:1,taskChatOpenVersion:0,changeGlobalScope:async(...args)=>calls.push(['scope',...args]),openWorkTaskChat:async (task,_draft,options)=>calls.push(['chat',task.id,task.project_id,options.direct,options.isCurrent()])});
+ vm.runInNewContext(code,{document:{getElementById:id=>id==='globalRuntimeObjects'?{addEventListener:(_event,fn)=>listener=fn}:menu},runAction:fn=>(request=fn()),chatAccountProjectScope:()=>({key:'first:A'}),taskChatOpenVersion:0,openWorkTaskChat:async (task,_draft,options)=>calls.push(['chat',task.id,task.project_id,options.direct,options.isCurrent()])});
  listener({target:{closest:()=>({dataset:{globalProject:'B',globalTask:'task-B'}})}});await request;
  assert.deepEqual(calls,[['chat','task-B','B',true,true]]);assert.equal(menu.open,false);
 });

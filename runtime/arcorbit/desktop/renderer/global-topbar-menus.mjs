@@ -1,9 +1,9 @@
-// Wide layouts expose the contents of the two responsive groups permanently.
+// Wide layouts expose the contents of the responsive controls permanently.
 // Only compact groups and the nested status popovers participate in dismissal.
 export function initializeGlobalTopbarMenus({document, matchMedia}) {
   const compact = matchMedia('(max-width: 760px)');
-  const groups = [...document.querySelectorAll('.global-scope-menu,.global-controls-menu')];
-  const menus = [...document.querySelectorAll('.global-status-menu,.global-controls-menu,.global-scope-menu')];
+  const groups = [...document.querySelectorAll('.global-controls-menu')];
+  const menus = [...document.querySelectorAll('.global-status-menu,.global-controls-menu')];
   const dismissible = menu => compact.matches || !groups.includes(menu);
   function syncLayout() {
     const focused = document.activeElement;

@@ -1,7 +1,5 @@
-import { snapshotFromStore } from './work-sync-coordinator.mjs';
+import { mapWithConcurrency, snapshotFromStore } from './work-sync-coordinator.mjs';
 import { matchesLocalTask } from './task-filter.mjs';
-import { randomUUID } from "node:crypto";
-import { normalizeWorkset } from "./desktop/desktop-store.mjs";
 import { normalizeWorkInspectorWidth } from "./desktop/work-inspector-preference.mjs";
 import { taskAttachmentHasObjectKey } from "./work-task-attachment-content.mjs";
 import { traceStallOperation } from "./desktop/stall-operations.mjs";
@@ -13,7 +11,6 @@ export function createPlatformCoordinator({ runManager, platformSource, workSync
   if (!runManager || !platformSource || !workSync || !automationCoordinator) {
     throw new TypeError("Platform coordinator requires run manager, platform source, Work Sync, and automation coordinator.");
   }
-  const reconcileWork = options => workSync.reconcileStatus ? workSync.reconcileStatus(options) : workSync.reconcile(options);
   const feedbackV2Health = new Map();
 
   function feedbackV2Enabled(projectId) {
@@ -81,8 +78,6 @@ export function createPlatformCoordinator({ runManager, platformSource, workSync
       capture("projects", () => platformSource.listProjects())
     ]);
     const platform = store.platform;
-    const worksetId = String(input.workset_id || platform.active_workset_id || "");
-    const activeWorkset = platform.worksets.find((item) => item.id === worksetId) || platform.worksets[0];
     const organizations = organizationsResult.value || [];
     const errors = [organizationsResult.error, participatingProjectsResult.error].filter(Boolean);
     errors.push(...(workProjection.errors || []).map((error) => ({ section: "tasks", ...error })));
@@ -135,23 +130,21 @@ export function createPlatformCoordinator({ runManager, platformSource, workSync
       ...organizationProjects,
       ...personalProjects
     ]);
-    const selectedIds = new Set(activeWorkset?.project_ids || []);
-    const selectedProjects = projectCatalog.filter((project) => selectedIds.has(String(project.id)));
     const automationProjects = new Map((automation.projects || []).map((project) => [String(project.id), project]));
     const bindingFactsById = localBindingFacts(store, automation);
 
     const governanceProjectMemberResults = governanceRequested
-      ? await Promise.all(projectCatalog.map((project) => {
+      ? await mapWithConcurrency(projectCatalog, 4, (project) => {
           const embedded = embeddedProjectMembers(project);
           return embedded.length > 0
             ? Promise.resolve({ value: embedded, error: null, projectId: String(project.id) })
             : capture("project_members", () => platformSource.listProjectMembers(String(project.id)), String(project.id));
-        }))
+        })
       : [];
     errors.push(...governanceProjectMemberResults.map((result) => result.error).filter(Boolean));
     const projectMembers = governanceProjectMemberResults.flatMap((result) => result.value || []);
 
-    const detailResults = await Promise.all(selectedProjects.map(async (project) => {
+    const detailResults = await mapWithConcurrency(projectCatalog, 4, async (project) => {
       const projectId = String(project.id);
       const embeddedMembers = projectMembers.filter((member) => String(member.project_id) === projectId);
       const taskFilters = input.task_filters || {};
@@ -185,9 +178,9 @@ export function createPlatformCoordinator({ runManager, platformSource, workSync
         feedbackManagement: feedback.management || unavailableFeedbackManagement(projectId),
         tags: tags.value || []
       };
-    }));
+    });
     const details = new Map(detailResults.map((item) => [item.projectId, item]));
-    const productWorkspaces = selectedProjects.map((project) => buildProductWorkspace({
+    const productWorkspaces = projectCatalog.map((project) => buildProductWorkspace({
       project,
       automationProject: automationProjects.get(String(project.id)),
       bindingFacts: bindingFactsById.get(String(project.id)),
@@ -214,8 +207,6 @@ export function createPlatformCoordinator({ runManager, platformSource, workSync
       generated_at: now(),
       source_status: deriveSourceStatus(automation.source_status, errors),
       user: automation.user,
-      worksets: platform.worksets,
-      active_workset: activeWorkset || null,
       ui_preferences: platform.ui_preferences,
       projects: projectCatalog.map((project) => projectProjection(project, automationProjects.get(String(project.id)), bindingFactsById.get(String(project.id)))),
       organizations: governanceRequested ? organizations : [],
@@ -270,12 +261,9 @@ export function createPlatformCoordinator({ runManager, platformSource, workSync
       stateView ? snapshotFromStore(stateView.state) : workSync.getSnapshot()
     ]);
     const platform = store.platform;
-    const worksetId = String(input.workset_id || platform.active_workset_id || "");
-    const activeWorkset = platform.worksets.find((item) => item.id === worksetId) || platform.worksets[0] || null;
-    const selectedIds = new Set(activeWorkset?.project_ids || []);
     const requestedProjectId = String(input.project_id || "all");
     const selectedProjects = (workProjection.project_catalog || []).filter((project) => (
-      selectedIds.has(String(project.id)) && (requestedProjectId === "all" || String(project.id) === requestedProjectId)
+      requestedProjectId === "all" || String(project.id) === requestedProjectId
     ));
     const taskFilters = {
       tree: true,
@@ -332,7 +320,6 @@ export function createPlatformCoordinator({ runManager, platformSource, workSync
       query_key: queryKey,
       generated_at: now(),
       source_status: workProjection.source_status,
-      active_workset: activeWorkset,
       projects: selectedProjects.map((project) => projectProjection(project)),
       product_workspaces: productWorkspaces,
       tasks: windowTasks,
@@ -342,68 +329,6 @@ export function createPlatformCoordinator({ runManager, platformSource, workSync
       window: { offset, limit, returned: matchedWindow.length, total: matchedTasks.length, has_more: offset + matchedWindow.length < matchedTasks.length },
       errors
     });
-  }
-
-  async function createWorkset(input = {}) {
-    const timestamp = now();
-    const workset = requireWorkset({
-      id: `WORKSET-${randomUUID()}`,
-      name: input.name,
-      project_ids: input.project_ids,
-      created_at: timestamp,
-      updated_at: timestamp
-    });
-    await runManager.updateDesktopStore((store) => {
-      store.platform.worksets.push(workset);
-      store.platform.active_workset_id = workset.id;
-      return store;
-    });
-    await reconcileWork({ dispatch: false, reason: "workset-created" });
-    return workset;
-  }
-
-  async function updateWorkset(input = {}) {
-    const id = requiredText(input.id, "Workset id", 120);
-    let updated;
-    await runManager.updateDesktopStore((store) => {
-      const index = store.platform.worksets.findIndex((item) => item.id === id);
-      if (index < 0) throw new Error(`Unknown workset: ${id}`);
-      updated = requireWorkset({
-        ...store.platform.worksets[index],
-        ...(input.name === undefined ? {} : { name: input.name }),
-        ...(input.project_ids === undefined ? {} : { project_ids: input.project_ids }),
-        updated_at: now()
-      });
-      store.platform.worksets[index] = updated;
-      return store;
-    });
-    await reconcileWork({ dispatch: false, reason: "workset-updated" });
-    return updated;
-  }
-
-  async function deleteWorkset(worksetId) {
-    const id = requiredText(worksetId, "Workset id", 120);
-    await runManager.updateDesktopStore((store) => {
-      if (store.platform.worksets.length <= 1) throw new Error("The last workset cannot be deleted.");
-      const index = store.platform.worksets.findIndex((item) => item.id === id);
-      if (index < 0) throw new Error(`Unknown workset: ${id}`);
-      store.platform.worksets.splice(index, 1);
-      if (store.platform.active_workset_id === id) store.platform.active_workset_id = store.platform.worksets[0].id;
-      return store;
-    });
-    await reconcileWork({ dispatch: false, reason: "workset-deleted" });
-    return { id, deleted: true };
-  }
-
-  async function setActiveWorkset(worksetId) {
-    const id = requiredText(worksetId, "Workset id", 120);
-    await runManager.updateDesktopStore((store) => {
-      if (!store.platform.worksets.some((item) => item.id === id)) throw new Error(`Unknown workset: ${id}`);
-      store.platform.active_workset_id = id;
-      return store;
-    });
-    await reconcileWork({ dispatch: false, reason: "workset-activated" });
-    return { id };
   }
 
   async function setWorkspacePreference(projectId, input = {}) {
@@ -606,14 +531,10 @@ export function createPlatformCoordinator({ runManager, platformSource, workSync
   async function replaceWorkTaskProject(input = {}) {
     const sourceTaskId = requiredText(input.source_task_id, "Source task id", 120);
     const targetProjectId = requiredText(input.target_project_id, "Target project id", 120);
-    const [store, projection] = await Promise.all([runManager.readDesktopStore(), workSync.getSnapshot()]);
+    const projection = await workSync.getSnapshot();
     const sourceTask = projection.tasks.find((task) => String(task.id) === sourceTaskId);
     if (!sourceTask) throw new Error(`Unknown source task: ${sourceTaskId}`);
     if (String(sourceTask.project_id) === targetProjectId) throw new Error("目标产品必须不同于当前产品。");
-    const activeWorkset = store.platform.worksets.find((item) => item.id === store.platform.active_workset_id) || store.platform.worksets[0];
-    if (!(activeWorkset?.project_ids || []).map(String).includes(targetProjectId)) {
-      throw new Error("目标产品不在当前产品集中。");
-    }
     if (!(projection.project_catalog || []).some((project) => String(project.id) === targetProjectId)) {
       throw new Error("目标产品当前不可写或已不可用。");
     }
@@ -851,10 +772,6 @@ export function createPlatformCoordinator({ runManager, platformSource, workSync
   return {
     getSnapshot,
     queryWork,
-    createWorkset,
-    updateWorkset,
-    deleteWorkset,
-    setActiveWorkset,
     setWorkspacePreference,
     setWorkInspectorWidth,
     executeAction,
@@ -1139,12 +1056,6 @@ function normalizeSections(value) {
 function deriveSourceStatus(automationStatus, errors) {
   if (["logged_out", "unauthenticated", "unconfigured"].includes(automationStatus)) return automationStatus;
   return errors.length > 0 ? "degraded" : "healthy";
-}
-
-function requireWorkset(value) {
-  const workset = normalizeWorkset(value);
-  if (!workset) throw new TypeError("Workset requires a non-empty name and id.");
-  return workset;
 }
 
 function requiredId(value, label) {

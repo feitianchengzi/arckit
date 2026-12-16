@@ -115,7 +115,7 @@ export function deriveTodayGuidance({ platform = {}, automation = {}, setup = {}
   const errors = platform.errors || [];
   const unknown = platform.source_status === "degraded" || platform.source_status === "error" || errors.length > 0 || ["error", "degraded"].includes(automation.source_status);
   if (unknown) return action("unknown", { title: "部分状态尚未确认", reason: "至少一个事实源读取失败；ArcOrbit 保留已知状态，不把未知解释为空队列或未准备。", action_id: "retry_refresh", action_label: "重新读取" });
-  if (!workspaces.length) return action("select_project", { title: "选择要推进的真实项目", reason: "当前 Workset 没有可访问产品；个人使用不要求先创建组织。", action_id: "manage_workset", action_label: "选择项目" });
+  if (!workspaces.length) return action("select_project", { title: "选择要推进的真实项目", reason: "当前账户没有可访问产品；个人使用不要求先创建组织。", action_id: "open_organization", action_label: "管理项目" });
 
   for (const workspace of workspaces) {
     const workspaceTasks = userTasks.filter((task) => text(task.project_id) === text(workspace.id));
@@ -125,7 +125,7 @@ export function deriveTodayGuidance({ platform = {}, automation = {}, setup = {}
     if (setup?.status !== "ready") return action("project_setup", { workspace, title: "恢复项目环境", reason: "本地目录已绑定，但 Setup Readiness 尚未通过。", action_id: "check_setup", action_label: "检查项目环境" });
     if (!workspace.participating) {
       if (!canManageProject(workspace)) return handoff("enable_project", workspace, { title: "需要项目管理员允许自动领取", reason: "当前角色不能扩大该项目的 Automation 参与范围。" });
-      return action("enable_project", { workspace, title: "允许项目自动领取", reason: "只授权当前项目，不修改 Workset、任务状态或全局总闸。", action_id: "enable_project", action_label: "允许此项目" });
+      return action("enable_project", { workspace, title: "允许项目自动领取", reason: "只授权当前项目，不修改任务状态或全局总闸。", action_id: "enable_project", action_label: "允许此项目" });
     }
     const reviewTask = workspaceTasks.find((task) => task.state === "pending_review");
     if (!workspaceTasks.some((task) => task.state === "pending") && reviewTask) {

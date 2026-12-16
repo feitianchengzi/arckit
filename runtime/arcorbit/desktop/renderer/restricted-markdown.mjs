@@ -26,8 +26,8 @@ export function parseWorkTaskReference(value = "") {
 
 export function resolveWorkTaskReference(value, platform = {}) {
   const target = parseWorkTaskReference(value);
-  const projectIds = new Set((platform.active_workset?.project_ids || []).map(String));
-  if (!projectIds.has(target.project_id)) throw new Error("引用产品不在当前产品集中。");
+  const projectIds = new Set((platform.projects || []).map(project => String(project.id)));
+  if (!projectIds.has(target.project_id)) throw new Error("当前账户无法访问引用产品。");
   const task = (platform.tasks || []).find((item) => String(item.project_id) === target.project_id && String(item.id) === target.task_id);
   if (!task) throw new Error("当前账户无法在该产品中找到引用的待办。");
   if (!WORK_TASK_STATES.has(task.state)) throw new Error("引用待办的状态不可识别。");

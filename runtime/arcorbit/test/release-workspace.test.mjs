@@ -159,3 +159,60 @@ test('stopping a published Agent run ends its own session and retains its report
  assert.equal(run.status,'stopped');
  assert.equal(run.results[0]?.verification,'reported');
 });
+
+test('confirmed page launch persists before preparation and allows a command with zero results',async t=>{
+ const f=await fixture(t);
+ let unblock;
+ const environment=new Promise(resolve=>{unblock=resolve;});
+ const c=createReleaseCoordinator({dataDir:join(f.dir,'state'),getPlatform:async()=>({projects:[
+  {id:'11',name:'A',local_project_path:f.root}
+ ]}),getAccountScope:async()=> 'user',getSettings:()=>environment,confirm:async()=>true});
+ t.after(()=>{unblock({});return c.close();});
+ const command=(action,input)=>c.command(action,{...input,project_id:'11'});
+ const definition={version:1,id:'script-only',name:'现有脚本',purpose:'运行项目已有命令',
+  executor:{kind:'command',command:'echo SCRIPT_ONLY'},completion:{kind:'execution'}};
+ const saved=await command('publication.save',{revision:null,definition});
+ const started=await command('publication.start',{id:definition.id,revision:saved.revision,background:true,request_id:'fixture-request'});
+ assert.equal(started.status,'starting');
+ const [pending]=await command('publication.history');
+ assert.equal(pending.id,started.id);
+ assert.equal(pending.request_id,'fixture-request');
+ assert.equal(pending.process_id,undefined);
+ unblock({});
+ let run;
+ for(let index=0;index<100;index++){
+  run=await command('publication.read',{id:started.id});
+  if(run.status==='completed')break;
+  await new Promise(resolve=>setTimeout(resolve,15));
+ }
+ assert.equal(run.status,'completed');
+ assert.deepEqual(run.results,[]);
+ assert.match(run.log,/SCRIPT_ONLY/);
+});
+
+test('changing the confirmed source during preparation records a failed run without launching the command',async t=>{
+ const f=await fixture(t);
+ let unblock;
+ const environment=new Promise(resolve=>{unblock=resolve;});
+ const c=createReleaseCoordinator({dataDir:join(f.dir,'state'),getPlatform:async()=>({projects:[
+  {id:'11',name:'A',local_project_path:f.root}
+ ]}),getAccountScope:async()=> 'user',getSettings:()=>environment,confirm:async()=>true});
+ t.after(()=>{unblock({});return c.close();});
+ const command=(action,input)=>c.command(action,{...input,project_id:'11'});
+ const definition={version:1,id:'stale-source',name:'工作区复核',purpose:'验证过期授权',
+  executor:{kind:'command',command:'echo should-not-launch'},completion:{kind:'execution'}};
+ const saved=await command('publication.save',{revision:null,definition});
+ const started=await command('publication.start',{id:definition.id,revision:saved.revision,background:true});
+ assert.equal(started.status,'starting');
+ await writeFile(join(f.root,'a.txt'),'changed after review');
+ unblock({});
+ let run;
+ for(let index=0;index<100;index++){
+  run=await command('publication.read',{id:started.id});
+  if(run.status==='failed')break;
+  await new Promise(resolve=>setTimeout(resolve,15));
+ }
+ assert.equal(run.status,'failed');
+ assert.match(run.message,/代码来源已变化/);
+ assert.equal(run.process_id,undefined);
+});

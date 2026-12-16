@@ -81,7 +81,7 @@ app.whenReady().then(async () => {
       ]);
       click('[data-work-state="pending"]');
       await wait(5);
-      document.querySelector('#worksetSelect').dispatchEvent(new Event('change'));
+      click('[data-workspace-product="11"]');
       await wait(140);
       await window.arckitDesktop.queueTestPlatformWorkQueries([
         { delay_ms: 120, tasks: [sameKeyTask('Post-clear latest')] }

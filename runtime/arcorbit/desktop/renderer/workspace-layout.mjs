@@ -1,3 +1,5 @@
+import { installSidebarResize, sidebarLimits } from './chat-resize.mjs';
+
 const tip = document.createElement('div');
 tip.className = 'navigation-tooltip'; tip.role = 'tooltip'; tip.id = 'navigationTooltip'; tip.hidden = true; document.body.append(tip);
 let timer;
@@ -39,12 +41,10 @@ document.addEventListener('keydown',e=>{
 matchMedia('(max-width:1100px)').addEventListener('change',()=>details(innerWidth>1100&&detailsDesktopOpen));
 details(innerWidth>1100);
 const handle=document.getElementById('chatDetailsResize'), view=document.getElementById('chatView');
-let width=320, drag;
-try { width=Number(localStorage.getItem('arcorbit.chat.detailsWidth'))||320; } catch {}
-const applyWidth=value=>{width=Math.max(240,Math.min(480,value));view.style.setProperty('--chat-details-width',`${width}px`);handle.setAttribute('aria-valuenow',String(width));handle.setAttribute('aria-valuemin','240');handle.setAttribute('aria-valuemax','480');};
+const { initial, min, max } = sidebarLimits.right;
+let width = initial;
+try { width=Number(localStorage.getItem('arcorbit.chat.detailsWidth'))||initial; } catch {}
+const applyWidth=value=>{width=Math.max(min,Math.min(max,value));view.style.setProperty('--chat-details-width',`${width}px`);handle.setAttribute('aria-valuenow',String(width));handle.setAttribute('aria-valuemin',String(min));handle.setAttribute('aria-valuemax',String(max));};
 const saveWidth=()=>{try{localStorage.setItem('arcorbit.chat.detailsWidth',String(width));}catch{}};
 applyWidth(width);
-handle.addEventListener('pointerdown',e=>{if(e.button!==0)return;e.preventDefault();drag={x:e.clientX,width};handle.setPointerCapture(e.pointerId);});
-handle.addEventListener('pointermove',e=>{if(drag)applyWidth(drag.width+drag.x-e.clientX);});
-for(const event of ['pointerup','pointercancel','lostpointercapture'])handle.addEventListener(event,()=>{drag=null;saveWidth();});
-handle.addEventListener('keydown',e=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(e.key))return;e.preventDefault();applyWidth(e.key==='Home'?240:e.key==='End'?480:width+(e.key==='ArrowLeft'?20:-20));saveWidth();});
+installSidebarResize(handle, { side: 'right', size: () => width, limits: () => ({ min, max }), resize: applyWidth, commit: saveWidth });

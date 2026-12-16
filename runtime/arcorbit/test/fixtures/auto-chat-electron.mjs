@@ -48,11 +48,7 @@ try {
     document.querySelector('[data-page="chat"]').click();
     await until(()=>!document.querySelector('#chatView').classList.contains('auto-chat'));
 
-    const set=document.querySelector('#worksetSelect');
-    const scope=document.querySelector('#productScopeSelect');
-    scope.value='11';
-    scope.dispatchEvent(new Event('change'));
-    await until(()=>scope.value==='11');
+    const selectedProduct=()=>document.querySelector('[data-workspace-product][aria-current=true]')?.dataset.workspaceProduct;
     const outside={task_id:'T-21',execution_id:'exec-outside',project_id:'21',phase:'running',task_title:'Outside Workset task'};
     await window.arckitDesktop.setTestActiveExecutions([outside,...rows]);
     await window.arckitDesktop.emitTestAutomationEvent();
@@ -71,7 +67,7 @@ try {
     }
     await new Promise(r=>setTimeout(r,80));
     const direct={
-      workset:set.value,scope:scope.value,title:document.querySelector('#chatTitle').textContent,
+      scope:selectedProduct(),title:document.querySelector('#chatTitle').textContent,
       project:document.querySelector('#chatWorkspaceFixedLabel').textContent,
       transcript:transcript.textContent.includes('Outside Workset transcript'),
       scopedList:!document.querySelector('[data-chat-project-group="local-21"]'),
@@ -132,8 +128,7 @@ try {
     }
     return {
       narrow:matchMedia('(max-width: 760px)').matches,
-      workset:document.querySelector('#worksetSelect').value,
-      scope:document.querySelector('#productScopeSelect').value,
+      scope:document.querySelector('[data-workspace-product][aria-current=true]')?.dataset.workspaceProduct,
       chatOverFile:transcript.textContent.includes('Outside Workset transcript') && !!fileTab() && !window.arcorbitChatFiles.fileActive(),
       chatUsable:!document.body.classList.contains('chat-sessions-open')
         && !document.querySelector('#chatView .chat-main').inert && !document.querySelector('#chatInput').disabled,
@@ -150,9 +145,9 @@ try {
   ]);
   assert.ok(calls.some(([name,input])=>name==='chatSnapshot' && input.session_id==='CHAT-T-21'));
   assert.equal(calls.some(([name])=>name==='setActiveWorkset'),false);
-  assert.deepEqual(narrowResult,{narrow:true,workset:'WORKSET-DEFAULT',scope:'all',chatOverFile:true,chatUsable:true});
+  assert.deepEqual(narrowResult,{narrow:true,scope:'all',chatOverFile:true,chatUsable:true});
   assert.deepEqual(result.direct,{
-    workset:'WORKSET-DEFAULT',scope:'11',title:'Outside Workset Chat',project:'Personal Lab Local',
+    scope:'all',title:'Outside Workset Chat',project:'Personal Lab Local',
     transcript:true,scopedList:true,menuClosed:true,standardChat:true
   });
 
@@ -172,10 +167,7 @@ try {
       id: 'CHAT-TRACKED-21', projectId: 'local-21', title: 'Tracked outside project',
       message: 'Tracked execution result', turn: { id, status, started_at: id === 'first' ? '2026-12-03T00:00:00Z' : '2026-12-04T00:00:00Z' },
     });
-    const scope = q('#productScopeSelect');
-    scope.value = '11';
-    scope.dispatchEvent(new Event('change'));
-    await until(() => scope.value === '11');
+    const selectedProduct = () => q('[data-workspace-product][aria-current=true]')?.dataset.workspaceProduct;
     await api.setTestRecoveryItems([]);
     await api.setTestActiveExecutions([]);
     await api.emitTestAutomationEvent();
@@ -193,7 +185,7 @@ try {
     if (panel.left < 0 || panel.right > innerWidth || panel.height < 30) throw Error('Execution list does not fit a compact window');
     row().querySelector('[data-execution-open]').click();
     await until(() => q('#chatTranscript').textContent.includes('Tracked execution result') && !q('#globalRuntimeMenu').open);
-    if (scope.value !== '11' || q('[data-chat-session-id="CHAT-TRACKED-21"]')) throw Error('Tracking navigation changed the project filter');
+    if (selectedProduct() !== 'all' || q('[data-chat-session-id="CHAT-TRACKED-21"]')) throw Error('Tracking navigation changed the project filter');
     if (!row()?.textContent.includes('已完成') || row().textContent.includes('待查看')) throw Error('Viewing removed or failed to acknowledge the result');
     q('#globalControlsMenu').open = true;
     q('#globalRuntimeMenu').open = true;

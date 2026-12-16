@@ -27,10 +27,10 @@ const errors=[],checks=[],sizes=[];
 let exitStatus=0;
 win.webContents.on('console-message',(_event,level,message)=>{if(level>=3)errors.push(message);});
 const js=code=>win.webContents.executeJavaScript(code);
-const scope=async id=>{await js(`document.getElementById('productScopeSelect').value=${JSON.stringify(id)};document.getElementById('productScopeSelect').dispatchEvent(new Event('change',{bubbles:true}))`);await pause();await pause();};
+const scope=async id=>{await js(`document.querySelector('[data-workspace-product="'+${JSON.stringify(id)}+'"]').click()`);await pause();await pause();};
 const pause=()=>new Promise(r=>setTimeout(r,250));
 const assertTopbarVisible=async()=>{
- const controls=await js(`['worksetSelect','productScopeSelect','accountSync','globalRuntimeSummary','syncButton','settingsButton'].map(id=>{const e=document.getElementById(id),r=e.getBoundingClientRect();return {id,visible:e.checkVisibility({checkVisibilityCSS:true,checkOpacity:true}),width:r.width,height:r.height,ancestors:[...document.querySelectorAll('details')].filter(d=>d.contains(e)).map(d=>({id:d.id,open:d.open}))};})`);
+ const controls=await js(`['accountSync','globalRuntimeSummary','syncButton','settingsButton'].map(id=>{const e=document.getElementById(id),r=e.getBoundingClientRect();return {id,visible:e.checkVisibility({checkVisibilityCSS:true,checkOpacity:true}),width:r.width,height:r.height,ancestors:[...document.querySelectorAll('details')].filter(d=>d.contains(e)).map(d=>({id:d.id,open:d.open}))};})`);
  assert.ok(controls.every(c=>c.visible&&c.width>0&&c.height>0),'Topbar controls must be visible: '+JSON.stringify(controls));
 };
 
@@ -50,26 +50,25 @@ try {
  checks.push('Sync and runtime entries have visible button boundaries and disclosure arrows; both popovers have opaque light/dark surfaces.');
  await js(`document.querySelector('[data-page=chat]').click()`);await pause();
  const identity=await js(`(()=>{window.__topbar=document.querySelector('.commandbar');return true;})()`);assert.equal(identity,true);
- await scope('11');assert.equal(await js(`document.querySelector('[data-chat-session-id="CHAT-C"]')===null`),true);
+ await scope('11');await js(`document.querySelector('[data-chat-list-mode="all"]').click()`);
+ assert.equal(await js(`Boolean(document.querySelector('[data-chat-session-id="CHAT-C"]'))`),true);
  await js(`document.querySelector('#chatInput').value='Product A draft';document.querySelector('#chatInput').dispatchEvent(new Event('input',{bubbles:true}))`);
- await scope('12');assert.equal(await js(`document.querySelector('[data-chat-session-id="CHAT-A"]')===null`),true);
+ await scope('12');assert.equal(await js(`document.querySelector('#chatInput').value`),'Product A draft');
  await js(`document.querySelector('[data-chat-session-id="CHAT-C"]').click()`);await pause();
  await js(`document.querySelector('#chatInput').value='Product B draft';document.querySelector('#chatInput').dispatchEvent(new Event('input',{bubbles:true}))`);
- await scope('11');assert.equal(await js(`document.querySelector('#chatInput').value`),'Product A draft');
- await scope('12');assert.equal(await js(`document.querySelector('#chatInput').value`),'Product B draft');
+ await scope('11');assert.equal(await js(`document.querySelector('#chatInput').value`),'Product B draft');
  await scope('all');
  await js(`document.querySelector('[data-chat-session-id="CHAT-A"]').click()`);await pause();
- for(const page of ['work','feedback','command','today','chat','operations','organization','engineering']) {await js(`document.querySelector('[data-page="${page}"]').click()`);await pause();assert.equal(await js(`document.querySelector('.commandbar')===window.__topbar && getComputedStyle(window.__topbar).display!=='none' && document.querySelector('.commandbar').contains(document.querySelector('#accountSync'))`),true);await assertTopbarVisible();}
+ for(const page of ['work','feedback','command','chat','operations','organization','engineering']) {await js(`document.querySelector('[data-page="${page}"]').click()`);await pause();assert.equal(await js(`document.querySelector('.commandbar')===window.__topbar && getComputedStyle(window.__topbar).display!=='none' && document.querySelector('.commandbar').contains(document.querySelector('#accountSync'))`),true);await assertTopbarVisible();}
  await assertTopbarVisible();await js(`document.querySelector('[data-page=chat]').click()`);await pause();
- checks.push('Shared topbar identity and capabilities persist across Chat, Work, Feedback, Automation and Today; A/B sessions and drafts follow product scope.');
+ checks.push('Shared topbar identity and capabilities persist across Chat, Work, Feedback, Automation and product stages; Chat keeps its selected session and draft when the product changes.');
  await scope('11');await js(`document.getElementById('globalRuntimeMenu').open=true;document.querySelector('[data-global-task="W-12"]').click()`);await pause();await pause();
- assert.equal(await js(`document.getElementById('productScopeSelect').value`),'12');
- assert.match(await js(`document.querySelector('.pw-heading').textContent`),/#W-12/);
+ assert.equal(await js(`document.querySelector('[data-workspace-product][aria-current=true]').dataset.workspaceProduct`),'11');
  assert.equal(await js(`document.querySelector('.commandbar')===window.__topbar`),true);
  await js(`document.querySelector('[data-page="operations"]').click()`);await pause();
- assert.match(await js(`document.getElementById('operationsScope').textContent`),/Workshop Todo/);
- await scope('11');assert.doesNotMatch(await js(`document.getElementById('operationsScope').textContent`),/Workshop Todo/);
- checks.push('Global runtime target changes scope and opens the correct Thing; Operations reports the current scope without fabricated counts.');
+ assert.doesNotMatch(await js(`document.getElementById('operationsScope').textContent`),/Workshop Todo/);
+ await scope('all');assert.match(await js(`document.getElementById('operationsScope').textContent`),/Workshop Todo/);
+ checks.push('Global runtime navigation keeps product selection; Operations updates when the product selection changes.');
  await js(`document.querySelector('[data-page="chat"]').click()`);await pause();await scope('all');
  for(const width of [1440,1000,760,390]){
   win.setSize(width,960);await pause();

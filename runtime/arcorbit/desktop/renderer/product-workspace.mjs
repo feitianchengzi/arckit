@@ -315,6 +315,11 @@ export function createProductWorkspace({ root, getProjects, getOrganizations, se
       groupsKey = key;
       selection = null;
       const fragment = document.createDocumentFragment();
+      const all = document.createElement('button');
+      all.type = 'button';
+      all.dataset.workspaceProduct = 'all';
+      all.textContent = '全部';
+      fragment.append(all);
       for (const [id, group] of groups) {
         const wrapper = document.createElement('section');
         wrapper.className = 'product-workspace-group';
@@ -339,8 +344,8 @@ export function createProductWorkspace({ root, getProjects, getOrganizations, se
       }
       if (!projects.length) {
         const empty = document.createElement('p');
-        empty.textContent = '当前产品集没有产品';
-        fragment.prepend(empty, newIdeaButton(''));
+        empty.textContent = '当前账户没有可见项目';
+        fragment.append(empty, newIdeaButton(''));
       }
       list.replaceChildren(fragment);
       const nextMenu = focusMenu && [...list.querySelectorAll('[data-idea-menu]')].find(button => button.dataset.ideaMenu === focusMenu);
@@ -360,7 +365,8 @@ export function createProductWorkspace({ root, getProjects, getOrganizations, se
         const selected = ideaId ? button.dataset.workspaceIdea === ideaId : button.dataset.workspaceProduct === currentId;
         if (selected) {
           button.setAttribute('aria-current', 'true');
-          button.closest('details').open = true;
+          const group = button.closest('details');
+          if (group) group.open = true;
         } else {
           button.removeAttribute('aria-current');
         }

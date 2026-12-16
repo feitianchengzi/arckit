@@ -26,6 +26,10 @@
 }
 .release-preview dialog label { display: block; margin-block: .75rem; }
 .release-preview section + section { margin-block-start: 1rem; }
+.release-preview:has([data-release-side]:not([hidden])) {
+  grid-template-columns: minmax(8rem, 10rem) minmax(0, 1fr) minmax(13rem, 28%);
+}
+[data-release-side] { border-inline-start: 1px solid var(--colors-ink-150); padding: .75rem; overflow-wrap: anywhere; }
 @media (max-width: 600px) {
-  .release-preview { grid-template-columns: minmax(0, 1fr); }
+  .release-preview, .release-preview:has([data-release-side]:not([hidden])) { grid-template-columns: minmax(0, 1fr); }
 }

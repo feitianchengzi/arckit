@@ -41,7 +41,7 @@ app.whenReady().then(async()=>{
  const toggle=()=>js(`document.querySelector('[data-task-create-reuse]').click()`);
  const enabled=()=>js(`document.querySelector('[data-task-create-reuse]').checked`);
  const submit=async()=>{await js(`document.getElementById('platformActionForm').requestSubmit()`);await pause();await pause();};
- const scope=async value=>{await js(`document.getElementById('productScopeSelect').value=${JSON.stringify(value)};document.getElementById('productScopeSelect').dispatchEvent(new Event('change',{bubbles:true}))`);await pause();await pause();};
+ const scope=async value=>{await js(`document.querySelector('[data-workspace-product="'+${JSON.stringify(value)}+'"]').click()`);await pause();await pause();};
  const sync=async()=>{await click('syncButton');await pause();await pause();};
  const page=async name=>{await js(`document.querySelector('[data-page="${name}"]').click()`);await pause();};
  const stored=()=>js(`Object.fromEntries(Object.entries(localStorage).filter(([key])=>key.startsWith('arcorbit:task-creation-settings:')).map(([key,value])=>[key,JSON.parse(value)]))`);

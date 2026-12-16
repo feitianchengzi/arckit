@@ -122,7 +122,7 @@ test('deletion rechecks live intake and protects a newly associated Idea',async 
  await assert.rejects(c.command('deleteDraft',{id:p.id}),/尚未关联/);
 });
 
-test('formal Idea moves to arckit/product and survives loss of the temporary store, recovered only from selected bound directories',async t=>{
+test('formal Idea moves to arckit/product and survives loss of the temporary store, recovered from visible bound directories',async t=>{
  const f=await fixture(t);const c=f.coordinator;const p=await c.command('create',{material_path:f.material});
  await c.command('save',{id:p.id,revision:0,patch:{vision:'Make product work understandable'}});
  const a=await approve(c,p.id,intakePlan());const done=await c.command('execute',{id:p.id,approved_digest:a.approved_digest});
@@ -133,7 +133,7 @@ test('formal Idea moves to arckit/product and survives loss of the temporary sto
  await c.close();await rm(join(f.root,'app','products.json'));
  const fresh=createProductCoordinator(f.options);t.after(()=>fresh.close());
  let restored=await fresh.refresh();assert.equal(restored.ideas.length,1);assert.equal(restored.ideas[0].id,p.id);assert.equal(restored.ideas[0].record.status,null);
- f.platform.active_workset.project_ids=[];restored=await fresh.refresh();assert.equal(restored.ideas.length,0);assert.equal(restored.records.length,1);
+ f.platform.active_workset.project_ids=[];restored=await fresh.refresh();assert.equal(restored.ideas.length,1);assert.equal(restored.records.length,1);
  f.platform.active_workset.project_ids=['p1'];f.platform.projects[0].local_project_path=join(f.root,'missing');restored=await fresh.refresh();assert.equal(restored.ideas.length,0);assert.ok(restored.errors.some(e=>e.project_id==='p1'));
 });
 

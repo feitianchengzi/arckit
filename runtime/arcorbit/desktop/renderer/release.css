@@ -87,6 +87,12 @@
 .release-inspector > header { padding: 12px 14px 4px; overflow-wrap: anywhere; }
 .release-transcript { flex: 1; min-height: 0; overflow: auto; padding: 8px 14px; }
 
+#releaseCommandContext, .release-ask { padding: 8px 14px; overflow-wrap: anywhere; }
+#releaseCommandContext pre { max-height: 25vh; overflow: auto; white-space: pre-wrap; }
+.release-ask { border-top: 1px solid var(--semantic-divider); }
+.release-ask textarea { box-sizing: border-box; width: 100%; min-height: 56px; }
+.release-ask small { color: var(--semantic-muted); }
+
 .release-dialog {
   width: min(580px, calc(100vw - 28px));
   max-height: calc(100vh - 40px);

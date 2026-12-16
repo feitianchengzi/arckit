@@ -372,7 +372,7 @@ test("desktop store preserves bounded task replacement recovery state across res
   assert.equal(store.platform.task_sync.task_replacements["1:T-1"].error.length, 1000);
 });
 
-test("desktop store migrates v9 bindings into a local workset without changing automation participation", () => {
+test("desktop store preserves v9 bindings and automation participation", () => {
   const store = normalizeStore({
     version: 9,
     automation: {
@@ -382,8 +382,8 @@ test("desktop store migrates v9 bindings into a local workset without changing a
   });
 
   assert.equal(store.version, DESKTOP_STORE_VERSION);
-  assert.equal(store.platform.active_workset_id, "WORKSET-DEFAULT");
-  assert.deepEqual(store.platform.worksets[0].project_ids, ["3", "12"]);
+  assert.equal(store.platform.worksets, undefined);
+  assert.deepEqual(store.automation.project_bindings, { "12": "LOCAL-12", "3": "LOCAL-3" });
   assert.deepEqual(store.automation.project_participation, { "12": true, "3": false });
 
   const normalizedAgain = normalizeStore(store);
@@ -422,7 +422,7 @@ test("desktop store v16 preserves user control facts and invalidates only derive
   });
 
   assert.equal(legacy.version, DESKTOP_STORE_VERSION);
-  assert.deepEqual(legacy.platform.worksets[0].project_ids, ["12"]);
+  assert.equal(legacy.platform.worksets, undefined);
   assert.deepEqual(legacy.automation.project_bindings, { "12": "LOCAL-1" });
   assert.deepEqual(legacy.automation.project_participation, { "12": true });
   assert.equal(legacy.sessions["LOCAL-1"][0].id, "SESSION-1");
@@ -471,7 +471,7 @@ test("desktop store migrates v14 Work Inspector width into a normalized global U
   assert.deepEqual(normalizeStore(migrated).platform, migrated.platform);
 });
 
-test("desktop store persists an independent Today project scope and migrates legacy users from the active Workset", () => {
+test("desktop store keeps explicit Today preferences independent of retired scope settings", () => {
   const migrated = normalizeStore({
     version: 17,
     platform: { worksets: [{ id: "WORKSET-DEFAULT", name: "Main", project_ids: ["a", "b"] }], active_workset_id: "WORKSET-DEFAULT" }
@@ -485,7 +485,7 @@ test("desktop store persists an independent Today project scope and migrates leg
     }
   });
 
-  assert.deepEqual(migrated.platform.today_project_ids, ["a", "b"]);
+  assert.deepEqual(migrated.platform.today_project_ids, []);
   assert.deepEqual(explicit.platform.today_project_ids, ["b", "c"]);
   assert.deepEqual(explicit.platform.ui_preferences.today, { selected_project_id: "b", selected_mode: "configuration", selected_item_id: "configuration:b", drafts: { "configuration:b": "keep me" } });
   assert.deepEqual(normalizeStore(explicit).platform.today_project_ids, ["b", "c"]);

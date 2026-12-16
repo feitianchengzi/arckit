@@ -167,10 +167,6 @@ contextBridge.exposeInMainWorld("arckitDesktop", {
   resolveAutomationRecovery: (input) => ipcRenderer.invoke("arckit:automation-recovery", input),
   platformSnapshot: (input) => ipcRenderer.invoke("arckit:platform-snapshot", input),
   platformWorkQuery: (input) => ipcRenderer.invoke("arckit:platform-work-query", input),
-  createWorkset: (input) => ipcRenderer.invoke("arckit:platform-workset-create", input),
-  updateWorkset: (input) => ipcRenderer.invoke("arckit:platform-workset-update", input),
-  deleteWorkset: (worksetId) => ipcRenderer.invoke("arckit:platform-workset-delete", worksetId),
-  setActiveWorkset: (worksetId) => ipcRenderer.invoke("arckit:platform-workset-active", worksetId),
   setWorkspacePreference: (projectId, input) => (
     ipcRenderer.invoke("arckit:platform-workspace-preference", projectId, input)
   ),

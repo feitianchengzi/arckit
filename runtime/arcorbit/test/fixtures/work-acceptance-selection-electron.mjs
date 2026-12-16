@@ -74,9 +74,8 @@ app.whenReady().then(async () => {
       ]);
       document.querySelector('[data-page="work"]').click();
       document.querySelector('[data-work-state="completed"]').click();
-      await waitFor(() => document.querySelector('#productScopeSelect option[value="11"]'), 'ArcOrbit product scope');
-      document.querySelector('#productScopeSelect').value = '11';
-      document.querySelector('#productScopeSelect').dispatchEvent(new Event('change', { bubbles: true }));
+      await waitFor(() => document.querySelector('[data-workspace-product="11"]'), 'ArcOrbit product scope');
+      click('[data-workspace-product="11"]');
       await waitFor(() => document.querySelectorAll('[data-platform-task-select]').length === 3, 'three completed rows');
       document.querySelector('[data-platform-task-select="completed-oldest"]').click();
       await waitFor(() => document.querySelector('#platformWorkInspector h2')?.textContent === '待办 completed-oldest', 'oldest selection');
@@ -108,7 +107,7 @@ app.whenReady().then(async () => {
         await waitFor(() => document.querySelector('[data-product-work="11"]'), 'Today product card');
         document.querySelector('[data-product-work="11"]').click();
         await waitFor(() => (
-          document.querySelector('#productScopeSelect').value === '11'
+          Boolean(document.querySelector('[data-workspace-product="11"][aria-current="true"]'))
           && document.querySelector('#platformWorkTable tr.selected')?.dataset.platformTaskSelect === 'completed-newest'
         ), 'Today product selection');
         productSelection = document.querySelector('#platformWorkTable tr.selected')?.dataset.platformTaskSelect || '';
@@ -125,7 +124,7 @@ app.whenReady().then(async () => {
         await window.arckitDesktop.setTestTaskReplacementScenario('success');
         document.querySelector('[data-platform-task-replacement-retry="11:W-11"]').click();
         await waitFor(() => (
-          document.querySelector('#productScopeSelect').value === '12'
+          Boolean(document.querySelector('[data-workspace-product="12"][aria-current="true"]'))
           && document.querySelector('[data-platform-task-select="W-12-NEW"]')
           && document.querySelector('#platformWorkTable tr.selected')?.dataset.platformTaskSelect === 'W-12-NEW'
         ), 'replacement target scope');

@@ -32,6 +32,7 @@ export function createWorkSyncCoordinator({
   let completedReconcileGeneration = 0;
   let pendingReconcileDispatch = false;
   let pendingAllProjects = false;
+  let pendingCatalogReconcile = false;
   const pendingProjectIds = new Set();
   const pendingReconcileReasons = new Set();
   let sessionEpoch = 0;
@@ -139,6 +140,7 @@ export function createWorkSyncCoordinator({
     requestedReconcileGeneration += 1;
     pendingReconcileDispatch ||= dispatch;
     pendingAllProjects ||= allProjects;
+    pendingCatalogReconcile ||= !projectIds.length;
     for (const id of projectIds) pendingProjectIds.add(String(id));
     pendingReconcileReasons.add(reason);
     if (!reconcilePromise) {
@@ -149,8 +151,9 @@ export function createWorkSyncCoordinator({
           const nextDispatch = pendingReconcileDispatch;
           const nextReason = [...pendingReconcileReasons].join(",") || "reconcile";
           const nextAllProjects = pendingAllProjects;
-          const nextProjectIds = [...pendingProjectIds];
+          const nextProjectIds = pendingCatalogReconcile ? [] : [...pendingProjectIds];
           pendingAllProjects = false;
+          pendingCatalogReconcile = false;
           pendingProjectIds.clear();
           pendingReconcileDispatch = false;
           pendingReconcileReasons.clear();
@@ -207,10 +210,9 @@ export function createWorkSyncCoordinator({
         }
         const { user, projects } = directoryCache;
         if (epoch !== sessionEpoch) return;
-        const store = await readState();
         const accessibleProjectIds = new Set(projects.map((project) => String(project.id)));
-        const projectIds = allProjects ? [...accessibleProjectIds]
-          : [...new Set(additionalProjectIds.length ? additionalProjectIds : demandedProjectIds(store, projects))].filter((id) => accessibleProjectIds.has(id));
+        const projectIds = !allProjects && additionalProjectIds.length
+          ? [...new Set(additionalProjectIds)].filter(id => accessibleProjectIds.has(id)) : [...accessibleProjectIds];
         const results = await mapWithConcurrency(projectIds, 4, async (projectId) => loadProject(projectId, projects));
         if (epoch !== sessionEpoch) return;
         const accessibleIds = new Set(projects.map((project) => String(project.id)));
@@ -264,7 +266,7 @@ export function createWorkSyncCoordinator({
               project.error = error.message;
             }
           }
-          sync.rehydration_required = demandedProjectIds(store, projects).some(id => sync.projects[id]?.trusted !== true)
+          sync.rehydration_required = projects.some(project => sync.projects[String(project.id)]?.trusted !== true)
             || sync.errors.some(error => error.section === "tasks");
         });
         emit("work.changed", { reason, projectIds, dispatch });
@@ -308,7 +310,7 @@ export function createWorkSyncCoordinator({
       try {
         loaded = await loadProject(id, sync.project_catalog, tasksOnly, tagsOnly);
         if (epoch !== sessionEpoch) return;
-        await patchTaskSync((next, currentStore) => {
+        await patchTaskSync(next => {
           if (!isCurrentLoad(loaded)) return;
           if (loaded.taskError) throw loaded.taskError;
           commitLoadedProject(next, loaded);
@@ -324,8 +326,7 @@ export function createWorkSyncCoordinator({
             next.projects[id].error = remainingError.message;
           }
           next.source_status = next.errors.length > 0 ? "degraded" : "healthy";
-          next.rehydration_required = demandedProjectIds(currentStore, next.project_catalog)
-            .some((projectId) => next.projects[projectId]?.trusted !== true);
+          next.rehydration_required = next.project_catalog.some(project => next.projects[String(project.id)]?.trusted !== true);
         });
         emit("work.changed", { reason, projectIds: [id], projectScoped: true });
         // Realtime recovery may advance its cursor only after every requested
@@ -694,7 +695,7 @@ export function createWorkSyncCoordinator({
 
   async function realtimeProjectIds() {
     const store = await readState();
-    return demandedProjectIds(store, store.platform.task_sync.project_catalog);
+    return store.platform.task_sync.project_catalog.map(project => String(project.id)).sort(compareScalarIds);
   }
 
   async function loadProject(projectId, projects, tasksOnly = false, tagsOnly = false) {
@@ -883,12 +884,9 @@ function lazySnapshotFromStore(store, { automationOnly = false } = {}) {
   const sync = store?.platform?.task_sync || {};
   const projectRecords = memo(() => Object.values(sync.projects || {}));
   const records = memo(() => automationOnly ? projectRecords().filter((item) => item.trusted) : projectRecords());
-  const catalogIndex = memo(() => new Map((sync.project_catalog || []).map((project) => [String(project.id), project])));
-  const demandedIds = memo(() => new Set(demandedProjectIds(store, sync.project_catalog || [])));
-  const catalogProjects = memo(() => (sync.project_catalog || []).filter((project) => demandedIds().has(String(project.id))));
   const projects = memo(() => (sync.project_catalog || []).length > 0
-    ? catalogProjects()
-    : records().map((item) => item.project || catalogIndex().get(String(item.project?.id || ""))).filter(Boolean));
+    ? sync.project_catalog
+    : records().map(item => item.project).filter(Boolean));
   const tasks = memo(() => records().flatMap((item) => automationOnly
     ? item.tasks.filter((task) => isCurrentExecutorTask(task, item.project, sync.user))
     : item.tasks));
@@ -926,21 +924,6 @@ function memo(compute) {
     if (!ready) { value = compute(); ready = true; }
     return value;
   };
-}
-
-function demandedProjectIds(store, accessibleProjects) {
-  const accessible = new Set((accessibleProjects || []).map((project) => String(project.id)));
-  const platform = store.platform || {};
-  const activeWorkset = (platform.worksets || []).find((item) => item.id === platform.active_workset_id) || platform.worksets?.[0];
-  const ids = new Set([...(activeWorkset?.project_ids || []).map(String), ...Object.values(store.automation?.requested_tasks || {}).map(String)]);
-  for (const [projectId, participating] of Object.entries(store.automation?.project_participation || {})) {
-    if (participating) ids.add(String(projectId));
-  }
-  for (const execution of Object.values(store.automation?.active_executions || {})) {
-    if (execution?.project_id) ids.add(String(execution.project_id));
-  }
-  if (store.automation?.active_task?.project_id) ids.add(String(store.automation.active_task.project_id));
-  return [...ids].filter((projectId) => accessible.has(projectId)).sort(compareScalarIds);
 }
 
 function commitProject(sync, project, tasks, tags, { trusted, timestamp }) {
@@ -1070,7 +1053,7 @@ function requiredId(value, label) {
   return id;
 }
 
-async function mapWithConcurrency(values, limit, mapper) {
+export async function mapWithConcurrency(values, limit, mapper) {
   const result = new Array(values.length);
   let index = 0;
   async function worker() {

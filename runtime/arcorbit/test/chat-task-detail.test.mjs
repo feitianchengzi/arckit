@@ -18,7 +18,9 @@ function fixture(){
   chatWorkSurface:{paintSidebars(){}},renderAutoChat(){},
   consultationSurface:{mountTaskLinks:(target,task)=>{target.mountedTask=task.id;}},taskInspectorRenders:new WeakMap(),chatTaskPanelMode:'detail',chatTaskDetailOwner:'',chatTaskDetailStatus:'idle',chatTaskDetailError:'',chatGitSurface:{render:()=>{}},
   selectedChatSession:()=>session,refreshSnapshot:()=>deferred?new Promise((resolve,reject)=>{deferred.resolve=resolve;deferred.reject=reject}):Promise.resolve(),
-  chatStateCoordinator:{flushDraft:async()=>calls.push('flush'),selectSession:async id=>calls.push(['select',id])},api:{chatNativeOpen:async input=>{calls.push(input);return {session_id:'s1'}}},
+  chatStateCoordinator:{flushDraft:async()=>calls.push('flush')},
+  arcorbitChatFiles:{chats:{openSession:async id=>calls.push(['openSession',id])},sync(){}},
+  api:{chatNativeOpen:async input=>{calls.push(input);return {session_id:'s1'}}},
   showPage:page=>{state.page=page},setChatSessionsOpen:value=>calls.push(['drawer',value]),
   escapeHtml:v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;'),
   projectName:()=> 'Project',canManagePlatformTask:()=>true,deriveWorkEligibilityGuidance:()=>({title:'Ready',reason:'Ready',tone:'info'}),projectCurrentUserExecutorId:()=>1,workInspectorActions:()=>[],workInspectorRuntimeSummary:()=> 'None',
@@ -31,10 +33,11 @@ function fixture(){
 }
 test('Work opens the bound task in Chat using its own workspace; missing binding keeps the current page',async()=>{
  const h=fixture();h.state.page='work';await h.context.openWorkTaskChat(h.task);
- assert.deepEqual(h.calls.map(x=>JSON.parse(JSON.stringify(x))),['flush',{project_id:'local',task_id:'1'},['select','s1'],['drawer',true]]);
+ assert.deepEqual(h.calls.map(x=>JSON.parse(JSON.stringify(x))),['flush',{project_id:'local',task_id:'1'},['openSession','s1'],['drawer',true]]);
  assert.equal(h.state.page,'chat');assert.equal(h.context.chatTaskPanelMode,'detail');
- h.state.page='work';h.state.platform.product_workspaces=[];
+ h.state.page='work';h.state.platform.product_workspaces=[];h.calls.length=0;
  await assert.rejects(h.context.openWorkTaskChat(h.task),/绑定本地工作区/);assert.equal(h.state.page,'work');
+ assert.deepEqual(h.calls,[]);
 });
 test('both hosts share task details and retain editors while mounting their contextual sections',async()=>{
  const h=fixture();h.context.renderPlatformWorkInspector(h.task);h.context.renderChatTaskPanel();await tick();

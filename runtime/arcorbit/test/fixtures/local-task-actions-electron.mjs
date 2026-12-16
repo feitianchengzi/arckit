@@ -31,8 +31,7 @@ app.whenReady().then(async () => {
       const click = (selector) => document.querySelector(selector).click();
       const wait = (duration = 80) => new Promise((resolve) => setTimeout(resolve, duration));
       click('[data-page="work"]'); await wait();
-      document.querySelector('#productScopeSelect').value = '11';
-      document.querySelector('#productScopeSelect').dispatchEvent(new Event('change', { bubbles: true })); await wait();
+      click('[data-workspace-product="11"]'); await wait();
       click('#createTaskButton'); await wait();
       document.querySelector('[name="content"]').value = 'Immediate local pending review';
       document.querySelector('[name="executor_id"]').value = '7';

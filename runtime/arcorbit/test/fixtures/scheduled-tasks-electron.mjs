@@ -149,11 +149,7 @@ async function wait(expression) {
 const click = selector => run(`document.querySelector(${JSON.stringify(selector)}).click()`);
 const chatRow = sessionId => `[data-chat-session-id="${sessionId}"]`;
 const hasRow = sessionId => `Boolean(document.querySelector(${JSON.stringify(chatRow(sessionId))}))`;
-const changeScope = projectId => run(`(() => {
-  const select = document.querySelector('#productScopeSelect');
-  select.value = ${JSON.stringify(projectId)};
-  select.dispatchEvent(new Event('change', {bubbles:true}));
-})()`);
+const changeScope = projectId => click(`[data-workspace-product="${projectId}"]`);
 const image = async name => {
   if (evidence) {
     await new Promise(resolve => setTimeout(resolve, 220));
@@ -197,7 +193,7 @@ try {
   const saved = (await service.snapshot(account)).plans[0];
   assert.equal(saved.definition.workspace_id, project.workspace_id);
   await click('[data-workspace-product="12"]');
-  await wait('document.getElementById("productScopeSelect").value === "12" && !document.querySelector(".scheduled-plan")');
+  await wait('Boolean(document.querySelector(\'[data-workspace-product="12"][aria-current="true"]\')) && !document.querySelector(".scheduled-plan")');
   await click('[data-workspace-product="11"]');
   await wait('document.querySelector(".scheduled-plan")?.textContent.includes("反馈摘要")');
   await click('[data-action=enable]');
@@ -238,9 +234,9 @@ try {
   await wait(hasRow(autoSession.id));
   assert.equal(await run(`document.querySelector(${JSON.stringify(chatRow(runningScheduled.session_id))}).classList.contains('is-active')`),true);
   await changeScope('11');
-  await wait(`${hasRow(runningScheduled.session_id)} && !${hasRow(autoSession.id)}`);
+  await wait(`${hasRow(autoSession.id)} && ${hasRow(runningScheduled.session_id)}`);
   await changeScope('12');
-  await wait(`${hasRow(autoSession.id)} && !${hasRow(runningScheduled.session_id)}`);
+  await wait(`${hasRow(autoSession.id)} && ${hasRow(runningScheduled.session_id)}`);
   await click(chatRow(autoSession.id));
   await wait('document.querySelector("#chatTranscript").textContent.includes("后台执行中的目标")');
   await changeScope('all');

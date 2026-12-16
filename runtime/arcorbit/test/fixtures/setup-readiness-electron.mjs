@@ -118,7 +118,7 @@ const codexSetupManager = createCodexSetupManager({
 });
 
 function standaloneInstallation() {
-  return { available: true, command: "/fixture/.local/bin/codex", pathEntries: ["/fixture/.local/bin"], provenance: "standalone", summary: "codex fixture" };
+  return { available: true, version: "0.1.0", command: "/fixture/.local/bin/codex", pathEntries: ["/fixture/.local/bin"], provenance: "standalone", summary: "codex fixture" };
 }
 
 function processResult(exitCode, stdout = "") {
@@ -171,6 +171,7 @@ registerCodexSetupIpc({
   confirmAction: async () => true,
   createConfirmationId: () => `fixture-confirmation-${++confirmationSequence}`
 });
+ipcMain.on("arckit:appearance-initial", event => { event.returnValue = { preference: "system", resolved: "light" }; });
 ipcMain.handle("arckit:setup-status", async () => combineSetup());
 ipcMain.handle("arckit:setup-check", async () => checkCombinedSetup());
 
@@ -379,6 +380,7 @@ app.whenReady().then(async () => {
       console.error = () => {};
       window.confirm = () => true;
       const wait = () => new Promise((resolve) => setTimeout(resolve, 120));
+      const startupCodex = document.querySelector("#codexSetupStatus").textContent;
       await window.arckitDesktop.emitSetupScenario('codex-selection');
       await wait();
       const codexMethodDefaultCount = document.querySelectorAll('input[name="codexAuthMethod"]:checked').length;
@@ -471,7 +473,7 @@ app.whenReady().then(async () => {
       await wait();
       const calls = await window.arckitDesktop.getTestCalls();
       return {
-        codexMethodDefaultCount,
+        startupCodex, codexMethodDefaultCount,
         codexFlowDefaultCount,
         codexInitialLoginDisabled,
         codexDeviceHidden,

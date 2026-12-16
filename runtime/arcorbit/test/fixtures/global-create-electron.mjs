@@ -34,7 +34,7 @@ app.whenReady().then(async()=>{
  const page=async name=>{await js(`document.querySelector('[data-page="${name}"]').click()`);await pause();};
  try{
   await win.loadFile(join(here,'../../desktop/renderer/index.html'));await pause();await pause();
-  await js(`document.getElementById('productScopeSelect').value='11';document.getElementById('productScopeSelect').dispatchEvent(new Event('change',{bubbles:true}))`);await pause();
+  await js(`document.querySelector('[data-workspace-product="'+'11'+'"]').click()`);await pause();
   const pages=['chat','work','feedback','command','operations','organization','engineering','product','idea','release'];
   for(const name of pages){
    await page(name);const before=await js(`document.querySelector('[data-page-view].is-active')?.id`);
@@ -64,7 +64,7 @@ app.whenReady().then(async()=>{
   await page('work');await click('createTaskButton');await pause();await fill();await submit();await pause();await pause();
   assert.equal(await visible(),false);assert.equal(await js('document.activeElement.id'),'createTaskButton');
   assert.equal(await js(`document.querySelector('[data-page-view].is-active').id`),'workView');
-  await js(`document.getElementById('productScopeSelect').value='all';document.getElementById('productScopeSelect').dispatchEvent(new Event('change',{bubbles:true}))`);await pause();await open();await fill();
+  await js(`document.querySelector('[data-workspace-product="'+'all'+'"]').click()`);await pause();await open();await fill();
   assert.equal(await js(`document.querySelectorAll('#platformActionFields [name=project_id] option').length`),2);
   assert.equal(await js(`document.querySelector('#platformActionFields [name=project_id]').value`),'11');
   await js(`document.querySelector('#platformActionFields [name=executor_id]').value='7';document.querySelector('#platformActionFields [name=priority]').value='1';document.querySelector('#platformActionFields [name=project_id]').value='12';document.querySelector('#platformActionFields [name=project_id]').dispatchEvent(new Event('change',{bubbles:true}));`);

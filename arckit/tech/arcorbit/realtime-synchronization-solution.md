@@ -65,13 +65,7 @@ Website 不把事件 payload 直接写入 Query cache。连接重建会先完成
 
 Electron main 进程的 Workshop Authenticated Service 向 Work Sync 和 Realtime Adapter 提供受控连接凭据与 token 刷新结果，不向 Renderer 或 Automation 暴露 token。Work Sync 独占同步范围计算、连接管理、REST 对账、任务 mutation 和本地投影提交；Realtime Adapter 只管理连接、游标、补取和失效信号，不调用 Automation。
 
-同步项目集合是以下本地需求的并集：
-
-- 当前 active Workset 中由 Work 页面观察的全部可访问项目；
-- `automation.project_participation=true` 的项目；
-- 所有当前活动执行所属项目。
-
-Workset 切换只改变第一组观察范围，不取消 Automation 已授权项目的后台同步资格。Automation participation 和 active executions 只作为 Work Sync 的本地需求输入，Automation 不创建连接、不读取 REST，也不推进游标。登录代际、项目权限或需求集合变化时，Work Sync 确定性增删项目连接并清理失去资格的本地投影。
+后台对账与订阅覆盖当前账号 Project Catalog 中的可访问项目，单项目失效或显式定向刷新继续只重读涉及的分区。批量对账以最多四项目并发执行。登录代际或项目权限变化时，Work Sync 更新订阅并清理失去访问权限的投影。Automation 基于独立的参与授权和 Task Readiness 计算执行资格。
 
 每个项目保存：
 
@@ -94,7 +88,7 @@ Work Sync 按登录 session epoch 和 project id 维护唯一的本地 Task Proj
 项目状态分为三层，三层使用同一个规范化 `project_id`，但生命周期和可信门禁彼此独立：
 
 - Project Catalog 层保存当前登录身份可访问的远端项目身份，是 Today、Work、Automation 项目绑定和 Organization 的唯一项目集合来源。
-- Workspace Control 层保存 Workset、本地 project binding、Automation participation 及执行关联。这些用户控制事实跨覆盖安装保留，不由远端明细同步成功与否创建或删除。
+- Workspace Control 层保存本地 project binding、Automation participation 及执行关联。这些用户控制事实跨覆盖安装保留，不由远端明细同步成功与否创建或删除。
 - Task Readiness 层保存按项目分区的任务、标签、实时状态、游标、错误和登录代际，是可以从 Workshop 重建的派生状态。只有当前登录代际已确认的任务分区进入 Automation 候选；Task Readiness 缺失或降级不删除 Catalog 或 Workspace Control 项目。
 
 Work Sync snapshot 先从 Project Catalog 构造完整项目集合，再把现有 Task Readiness 叠加到对应项目。`automationOnly` 只过滤任务事实和执行资格，不过滤项目身份。首次项目明细读取失败时，snapshot 仍包含项目和结构化错误；Renderer 因而显示不可执行的降级项目，而不是把错误解释为空项目集合。
@@ -113,11 +107,11 @@ Task Projection Store 可以保留 UI 最近成功数据并标记 stale，但只
 
 ## 覆盖安装与确定性 Rehydration
 
-Desktop Store 使用显式 schema version 区分持久控制事实与可重建派生事实。当前 `v16` normalization 对任意较旧 store 设置 `rehydration_required` 并撤销旧项目分区的 `trusted`，同时保留本地 projects、Worksets、project bindings、participation、sessions、threads、Runs、active executions 和 recovery；旧 Automation snapshot、旧 Task Readiness、连接状态、游标聚合和健康摘要不作为升级后的可执行授权。
+Desktop Store 使用显式 schema version 区分持久控制事实与可重建派生事实。当前 `v16` normalization 对任意较旧 store 设置 `rehydration_required` 并撤销旧项目分区的 `trusted`，同时保留本地 projects、project bindings、participation、sessions、threads、Runs、active executions 和 recovery；旧 Automation snapshot、旧 Task Readiness、连接状态、游标聚合和健康摘要不作为升级后的可执行授权。
 
-应用启动在 Automation dispatch 之前执行同一条 coordinated rehydration：规范化 store，确认登录身份，fresh-read Project Catalog，按 active Workset、participation 和 active executions 的需求并集对账项目，再原子发布当前登录代际的 Task Readiness。历史 store 是否经历中间版本不改变该路径；迁移不依赖来源版本逐跳执行，也不要求用户退出登录或删除 user data。
+应用启动在 Automation dispatch 之前执行同一条 coordinated rehydration：规范化 store，确认登录身份，fresh-read Project Catalog，按 Project Catalog 对账可访问项目，再原子发布当前登录代际的 Task Readiness。历史 store 是否经历中间版本不改变该路径；迁移不依赖来源版本逐跳执行，也不要求用户退出登录或删除 user data。
 
-需求集合在一次 reconcile 进行中发生变化时，Work Sync 记录比该轮输入更新的 demand generation，并在当前轮结束后立即执行后续轮；调用者不会因为复用旧 in-flight promise 而把新增 Workset 项目永久留在未对账状态。成功 rehydration 复用原有 binding 和 participation；失败 rehydration 保留这些控制事实，发布项目级恢复状态并关闭该项目的新领取。
+需求集合在一次 reconcile 进行中发生变化时，Work Sync 记录比该轮输入更新的 demand generation，并在当前轮结束后立即执行后续轮；调用者不会因为复用旧 in-flight promise 而遗漏后续目录范围或定向项目请求。成功 rehydration 复用原有 binding 和 participation；失败 rehydration 保留这些控制事实，发布项目级恢复状态并关闭该项目的新领取。
 
 ## Automation Coordinator
 
@@ -166,13 +160,13 @@ Renderer 对 `work.sync`、`work.syncing` 只合并已有的同步健康并更�
 - WebSocket 测试覆盖成员握手、心跳、慢客户端关闭、成员撤销和项目删除。
 - 补取接口覆盖顺序、分页、重复请求、无权限、低水位过期、未来游标过期，以及跨项目合法全局游标不被误判。
 - Website 测试覆盖断线期间事件、重连补取、重复/乱序事件、过期及未来游标全量失效、旧握手分类与旧模式读取 cursor 前短路。
-- ArcOrbit 测试覆盖 Workset 与 Automation 本地需求并集的订阅调整、退避、token 代际、项目去抖刷新、现代 cursor checkpoint、未来 cursor 重置、旧握手识别、歧义握手关闭、无 ID 通知刷新以及旧模式不读写 cursor。
+- ArcOrbit 测试覆盖 按当前账号项目目录订阅和调整、退避、token 代际、项目去抖刷新、现代 cursor checkpoint、未来 cursor 重置、旧握手识别、歧义握手关闭、无 ID 通知刷新以及旧模式不读写 cursor。
 - Store migration 与启动测试从受支持历史 fixture 直接覆盖安装到当前 schema，证明控制事实无损、旧派生授权失效、Project Catalog fresh-read、需求项目自动 rehydrate，且 Automation 只在当前代际任务确认后恢复领取。
-- Work Sync 测试覆盖 reconcile 期间新增 Workset 项目的 demand generation 补跑、首次任务读取失败仍发布项目身份、标签单独失败仍发布可信任务、单项目失败不阻塞健康项目，以及恢复成功后既有 binding/participation 无需用户操作重新生效。
+- Work Sync 测试覆盖 reconcile 期间追加项目目录对账的后续代际处理、首次任务读取失败仍发布项目身份、标签单独失败仍发布可信任务、单项目失败不阻塞健康项目，以及恢复成功后既有 binding/participation 无需用户操作重新生效。
 - Work 测试证明七状态和多维筛选只读取本地 Task Projection Store，切换查询不调用 Workshop；WebSocket 失效、显式刷新和周期对账才触发受控远端读取。
 - Desktop main 与 Renderer 验证不存在一分钟同步计时器，Work-owned 十五分钟对账、生命周期同步和显式“立即同步”入口可用。
 - Automation 测试证明 Coordinator 没有 Workshop Task Source 或 Realtime Adapter 依赖，只响应 Work 发布的本地状态变化，并把状态动作提交给 Work；用户修改活动任务或验收问题来源状态时会安全停止对应 Runtime 并生成外部变化恢复。
-- Work 测试证明新建和编辑提供完整七状态，Inspector 不提供任意状态 Picker 而按当前状态呈现有限动作；Inspector 状态动作使用 Platform Coordinator/Work Sync 的 `task.update`，Automation 上下文只控制查看运行或审查结果。编辑可从当前产品集选择目标产品并清空旧产品关联字段，同产品编辑保持单次 update mutation。
+- Work 测试证明新建和编辑提供完整七状态，Inspector 不提供任意状态 Picker 而按当前状态呈现有限动作；Inspector 状态动作使用 Platform Coordinator/Work Sync 的 `task.update`，Automation 上下文只控制查看运行或审查结果。编辑可从当前账号可见且可写的项目选择目标并清空旧产品关联字段，同产品编辑保持单次 update mutation。
 - ArcOrbit 测试证明跨产品替换严格先创建后删除，创建失败不调用删除，删除失败持久化双 Task 恢复记录并可重试或接受保留两份；新 Task 不继承评论附件与执行关联，两个项目分别对账，源删除会安全停止活动 execution。
 - Automation 测试证明本地状态变化、重连、全量对账和启动恢复都不能解除目标 lane 的 `awaiting_human`，只有指向同一 `execution_id` 的显式 intervention 能继续任务，其他 workspace lane 可以继续运行。
 - 真实链路验收至少包含一次 Workshop mutation、WebSocket 通知、Work Sync 本地投影提交、Automation 候选变化和失败不推进本地状态，并保留可诊断事件证据。
