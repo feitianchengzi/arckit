@@ -97,8 +97,10 @@ describe('consultation history continuity', () => {
     const { rerender } = render(<AgentChatPanel standalone />); await screen.findByText('已有咨询记录')
     rerender(<AgentChatPanel standalone submittedConversationId="first" />)
     await waitFor(() => expect(api.getStandaloneAgentConversations).toHaveBeenCalledTimes(2))
+    expect(screen.getByRole('button', { name: '新咨询' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: '咨询历史' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: '测试发送' })).toBeEnabled()
     await openHistory(); expect(rows()).toHaveLength(0)
-    expect(screen.getByRole('button', { name: '测试发送' })).toBeDisabled()
     expect(screen.getByText('暂无咨询历史。开始提问后会保留在这里。')).toBeInTheDocument()
   })
   it('loads history summaries by page without reading every conversation body', async () => {

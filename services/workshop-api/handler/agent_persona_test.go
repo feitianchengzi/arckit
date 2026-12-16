@@ -40,6 +40,11 @@ func TestGetSystemPromptUsesArcOrbitPersona(t *testing.T) {
 	if strings.Contains(prompt, "专业的技术支持助手") {
 		t.Error("系统提示不得停留在无平台归属的通用助手口径")
 	}
+	for _, stale := range []string{"search_customer_code", "search_customer_docs", "search_product_knowledge", "工具调用"} {
+		if strings.Contains(prompt, stale) {
+			t.Errorf("system prompt claims an unconfigured capability: %q", stale)
+		}
+	}
 }
 
 func TestBuildArcOrbitAgentPromptInjectsPersonaFirst(t *testing.T) {

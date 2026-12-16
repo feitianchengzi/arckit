@@ -56,13 +56,39 @@ func TestClarificationUnknownsDoNotInventCoreFacts(t *testing.T) {
 }
 
 func TestClarificationMissingFactsOverrideModelClaimOfCompleteness(t *testing.T) {
-	r := &AgentResponse{Content: "信息已收齐，马上提交", Confidence: 0.99, NeedCollect: true}
+	r := &AgentResponse{Content: "信息已收齐，马上提交", Confidence: 0.99, NeedCollect: true, Resolution: "feedback_requested"}
 	applyClarification(r, nil)
 	if strings.Contains(r.Content, "信息已收齐") || strings.Contains(r.Content, "马上提交") || !strings.Contains(r.Content, "尚未创建反馈") {
 		t.Fatalf("model completeness claim leaked despite missing fields: %s", r.Content)
 	}
 	if len(r.Clarification.Questions) > 2 || r.Clarification.ReadyToConfirm {
 		t.Fatal("must keep bounded questions and collecting status")
+	}
+}
+
+func TestUnavailableAgentReplyDoesNotBecomeFeedbackIntake(t *testing.T) {
+	response := &AgentResponse{Content: arcOrbitAgentUnavailableReply(), Confidence: 0, NeedCollect: true}
+	applyClarification(response, nil)
+	if response.NeedCollect || response.Clarification != nil || response.Structured != nil {
+		t.Fatalf("service failure entered feedback collection: %+v", response)
+	}
+	if !strings.Contains(response.Content, "服务暂时不可用") {
+		t.Fatalf("service failure explanation was replaced: %q", response.Content)
+	}
+}
+
+func TestUnresolvedProductQuestionDoesNotBecomeFeedbackIntake(t *testing.T) {
+	for _, response := range []*AgentResponse{
+		{Content: "暂时没有找到项目删除的依据，请告知你的账号权限", Confidence: 0.5, NeedCollect: true, Resolution: "unresolved"},
+		{Content: "暂时没有找到项目删除的依据，请告知你的账号权限", Confidence: defaultAgentConfidence, NeedCollect: true},
+	} {
+		applyClarification(response, nil)
+		if response.NeedCollect || response.Clarification != nil || response.Structured != nil {
+			t.Fatalf("ordinary product question entered feedback collection: %+v", response)
+		}
+		if !strings.Contains(response.Content, "项目删除") {
+			t.Fatalf("answer was unexpectedly replaced: %q", response.Content)
+		}
 	}
 }
 
@@ -140,10 +166,24 @@ func TestPersonaNeverClaimsSubmissionBeforeConfirmation(t *testing.T) {
 
 func TestHighConfidenceDoesNotDiscardGroundedUnresolvedReport(t *testing.T) {
 	history := []AgentMessageRecord{{SenderType: "customer", Content: "在订单列表点导出无反应，我想下载CSV。"}}
-	response := &AgentResponse{Content: "文档未说明按钮无反应的原因，需要补充排查信息。", Confidence: 0.88, Structured: &AgentStructuredSummary{Position: "订单列表", Phenomenon: "点导出无反应", Expect: "下载CSV"}}
+	response := &AgentResponse{Content: "文档未说明按钮无反应的原因，需要补充排查信息。", Confidence: 0.88, Structured: &AgentStructuredSummary{RequestType: "bug", Position: "订单列表", Phenomenon: "点导出无反应", Expect: "下载CSV", Evidence: map[string]string{"phenomenon": "点导出无反应", "request_type": "在订单列表点导出无反应，我想下载CSV。"}}}
 	applyClarification(response, history)
 	if response.Clarification == nil || !response.NeedCollect || response.Structured.Phenomenon != "点导出无反应" {
 		t.Fatalf("confidence about missing docs must not discard customer report: %+v", response)
+	}
+}
+
+func TestQuestionOrUnsupportedSummaryCannotOpenFeedbackDraft(t *testing.T) {
+	history := []AgentMessageRecord{{SenderType: "customer", Content: "项目怎么删除？"}}
+	for _, summary := range []*AgentStructuredSummary{
+		{RequestType: "question", Phenomenon: "删除项目", Expect: "知道删除步骤", Evidence: map[string]string{"phenomenon": "项目怎么删除？"}},
+		{RequestType: "feature", Phenomenon: "删除项目", Expect: "知道删除步骤", Evidence: map[string]string{"phenomenon": "项目怎么删除？"}},
+	} {
+		response := &AgentResponse{Content: "请补充信息", Confidence: .99, NeedCollect: true, Structured: summary}
+		applyClarification(response, history)
+		if response.NeedCollect || response.Clarification != nil {
+			t.Fatalf("question or unsupported feature summary opened feedback intake: %+v", response)
+		}
 	}
 }
 
