@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 
 
 DEPLOYMENT_STATUS = {
+    "manual-api": "Workshop API 需要手动部署",
     "starting": "开始部署",
     "success": "部署成功",
     "failure": "部署失败",
@@ -49,8 +50,16 @@ def format_message(status: str, test: bool) -> str:
         f"提交　{os.environ['GITHUB_SHA'][:12]}",
         f"运行　{run_url}（第 {os.environ['GITHUB_RUN_ATTEMPT']} 次）",
         f"北京时间　{beijing_time}",
-        "应用　" + "、".join(name for name, _ in targets),
     ]
+    if status == "manual-api":
+        before = os.environ["BEFORE_SHA"]
+        lines.extend([
+            f"变更　{repository_url}/compare/{before}...{os.environ['GITHUB_SHA']}",
+            "请在人工发布前核对目标提交和数据库迁移。此通知不会触发后端部署。",
+            "部署命令　cd services/workshop-api && ./deploy.sh prod",
+        ])
+        return "\n".join(lines)
+    lines.append("应用　" + "、".join(name for name, _ in targets))
     if status != "starting":
         for name, result in targets:
             upload_status = UPLOAD_STATUS.get(os.environ.get(result), "未执行")
