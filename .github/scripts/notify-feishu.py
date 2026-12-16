@@ -21,7 +21,13 @@ UPLOAD_STATUS = {
     "failure": "上传失败",
     "cancelled": "已取消",
 }
+API_STATUS = {
+    "success": "已部署并通过健康检查",
+    "failure": "部署失败",
+    "cancelled": "已取消",
+}
 APPLICATIONS = (
+    ("DEPLOY_API", "Workshop API", "API_DEPLOY_RESULT"),
     ("DEPLOY_SDK", "Feedback SDK", "SDK_UPLOAD_RESULT"),
     ("DEPLOY_TODO", "Todo Web", "TODO_UPLOAD_RESULT"),
     ("DEPLOY_CONSOLE", "Feedback Console", "CONSOLE_UPLOAD_RESULT"),
@@ -53,10 +59,11 @@ def format_message(status: str, test: bool) -> str:
     ]
     if status != "starting":
         for name, result in targets:
-            upload_status = UPLOAD_STATUS.get(os.environ.get(result), "未执行")
+            statuses = API_STATUS if result == "API_DEPLOY_RESULT" else UPLOAD_STATUS
+            outcome = statuses.get(os.environ.get(result), "未执行")
             if test:
-                upload_status = f"模拟{upload_status}"
-            lines.append(f"{name}　{upload_status}")
+                outcome = f"模拟{outcome}"
+            lines.append(f"{name}　{outcome}")
     return "\n".join(lines)
 
 

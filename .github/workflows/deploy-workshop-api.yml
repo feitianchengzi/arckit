@@ -1,0 +1,109 @@
+name: Deploy Workshop API
+
+on:
+  pull_request:
+    branches: [release/v0.1.0]
+    paths:
+      - 'services/workshop-api/**'
+      - '!services/workshop-api/**/*.md'
+      - '.github/workflows/deploy-workshop-api.yml'
+      - '.github/scripts/notify-feishu.py'
+  push:
+    branches: [release/v0.1.0]
+    paths:
+      - 'services/workshop-api/**/*.go'
+      - '!services/workshop-api/**/*_test.go'
+      - 'services/workshop-api/go.mod'
+      - 'services/workshop-api/go.sum'
+      - 'services/workshop-api/database/migrations/**'
+      - 'services/workshop-api/deploy/Dockerfile'
+      - 'services/workshop-api/.dockerignore'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  queue: max
+
+jobs:
+  validate:
+    name: Validate Workshop API
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: workshop-tests
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    defaults:
+      run:
+        working-directory: services/workshop-api
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: services/workshop-api/go.mod
+          cache-dependency-path: services/workshop-api/go.sum
+      - name: Run unit and PostgreSQL tests
+        env:
+          WORKSHOP_TEST_POSTGRES_DSN: host=127.0.0.1 port=${{ job.services.postgres.ports['5432'] }} user=postgres password=workshop-tests dbname=postgres sslmode=disable
+        run: go test -count=1 ./...
+      - name: Check deployment and rollback
+        run: |
+          bash deploy/prod/remote-deploy_test.sh
+          bash deploy/prod/actions/receiver_test.sh
+      - name: Check production image on PR
+        if: github.event_name == 'pull_request'
+        run: docker build --platform linux/amd64 --file deploy/Dockerfile .
+
+  deploy:
+    name: Deploy Workshop API to production
+    if: github.event_name == 'push' && !github.event.deleted && github.ref == 'refs/heads/release/v0.1.0'
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    environment: production
+    env:
+      DEPLOY_API: 'true'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Notify Feishu of deployment
+        id: notify_start
+        continue-on-error: true
+        env:
+          FEISHU_WEBHOOK_URL: ${{ secrets.FEISHU_WEBHOOK_URL }}
+          FEISHU_SIGNING_SECRET: ${{ secrets.FEISHU_SIGNING_SECRET }}
+        run: python3 .github/scripts/notify-feishu.py starting
+      - name: Build production image
+        working-directory: services/workshop-api
+        run: |
+          docker build --platform linux/amd64 --file deploy/Dockerfile \
+            --build-arg SOURCE_COMMIT="$GITHUB_SHA" --build-arg SOURCE_DIRTY=false \
+            --tag "todo-service:$GITHUB_SHA" .
+      - name: Transfer image and wait for a healthy service
+        id: deploy_api
+        env:
+          WORKSHOP_SSH_HOST: ${{ secrets.WORKSHOP_SSH_HOST }}
+          WORKSHOP_SSH_PORT: ${{ secrets.WORKSHOP_SSH_PORT }}
+          WORKSHOP_SSH_USER: ${{ secrets.WORKSHOP_SSH_USER }}
+          WORKSHOP_SSH_KNOWN_HOSTS: ${{ secrets.WORKSHOP_SSH_KNOWN_HOSTS }}
+          WORKSHOP_SSH_PRIVATE_KEY: ${{ secrets.WORKSHOP_SSH_PRIVATE_KEY }}
+        run: bash services/workshop-api/deploy/prod/actions/send.sh
+      - name: Notify Feishu of deployment result
+        if: ${{ !cancelled() && steps.notify_start.outcome != 'skipped' }}
+        continue-on-error: true
+        env:
+          FEISHU_WEBHOOK_URL: ${{ secrets.FEISHU_WEBHOOK_URL }}
+          FEISHU_SIGNING_SECRET: ${{ secrets.FEISHU_SIGNING_SECRET }}
+          API_DEPLOY_RESULT: ${{ steps.deploy_api.outcome }}
+        run: python3 .github/scripts/notify-feishu.py "${{ job.status }}"
