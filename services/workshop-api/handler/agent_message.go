@@ -33,7 +33,7 @@ type AgentMessageResponse struct {
 	SenderType        string        `json:"sender_type"`
 	ToolCalls         []ToolCall    `json:"tool_calls,omitempty"`
 	Confidence        float64       `json:"confidence"`
-	// NeedCollect 置信度低于阈值（PRD F-03 低置信），提示客户端可升级人工流转。
+	// NeedCollect 表示本轮进入反馈信息整理流程；置信度低本身不触发反馈采集。
 	NeedCollect bool `json:"need_collect,omitempty"`
 	// Structured 低置信时由 Agent 总结的问题结构（PRD F-01 三字段），供客户端预填反馈表单。
 	// 解析失败或 Agent 不可用时为 nil，客户端应退回提问原文。
