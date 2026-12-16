@@ -85,6 +85,7 @@ func openFeedbackWorkflowPostgres(t *testing.T) *gorm.DB {
 		&models.FeedbackConclusion{},
 		&models.FeedbackConclusionResponse{},
 		&models.SupportTurn{},
+		&models.AgentTurn{},
 		&AgentConversation{},
 		&AgentMessageRecord{},
 	); err != nil {
