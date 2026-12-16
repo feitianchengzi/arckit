@@ -5,6 +5,7 @@ import { FeedbackManagementDialog } from '@/components/features/FeedbackManageme
 import { useProject } from '@/hooks/useProjects'
 import { decodeProjectId } from '@/lib/utils/projectRouting'
 import { useOrganizationStore } from '@/store/organizationStore'
+import type { ProjectMember } from '@/types'
 
 export default function FeedbackProjectDetailPage() {
   const navigate = useNavigate()
@@ -51,6 +52,7 @@ export default function FeedbackProjectDetailPage() {
           onClose={() => {}}
           projectId={projectId}
           projectName={project.name}
+          projectRole={project.members?.find((member: ProjectMember) => member.is_me)?.role}
           embedded
           onOpenMembers={() => navigate(membersPath)}
           onOpenSettings={() => navigate(settingsPath)}

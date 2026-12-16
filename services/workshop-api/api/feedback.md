@@ -521,7 +521,7 @@ GET /workshop/v2/apikey/feedbacks/:id/attachments/:attachment_id/oss/credentials
 
 **认证级别**: `user`
 
-**权限要求**: 项目成员可流转。`apikey` 不允许调用。
+**权限要求**: 项目所有者（`owner`）或管理员（`admin`）可流转。普通项目成员或使用 API Key 调用时返回 403。
 
 **请求体参数**:
 
@@ -589,7 +589,7 @@ GET /workshop/v2/user/tasks/attachments/:id/oss/credentials?object_key={object_k
 
 **认证级别**: `user`
 
-**权限要求**: 项目成员可操作；`apikey` 不允许变更反馈受理决定。
+**权限要求**: 项目所有者（`owner`）或管理员（`admin`）可操作。普通项目成员或使用 API Key 调用时返回 403。
 
 **行为说明**:
 
@@ -617,6 +617,6 @@ GET /workshop/v2/user/tasks/attachments/:id/oss/credentials?object_key={object_k
 
 **错误响应**:
 
-- `403 Forbidden`: 当前用户不是项目成员，或使用 API Key 调用。
+- `403 Forbidden`: 当前用户缺少项目所有者或管理员权限，或使用 API Key 调用。
 - `404 Not Found`: 反馈不存在。
 - `409 Conflict`: 反馈不是 `ignored`，或已经流转为待办。

@@ -181,7 +181,12 @@ export function CreateTaskDialog({
       // 关闭对话框
       onClose()
     } catch (err: any) {
-      setError(err.response?.data?.message || '创建失败，请重试')
+      const data = err?.response?.data
+      const message = data?.error?.message || data?.message
+      const fallback = onCreate && err?.response?.status === 403
+        ? '无权流转此反馈，请联系项目管理员或所有者'
+        : '创建失败，请重试'
+      setError(typeof message === 'string' && message.trim() ? message : fallback)
     }
   }
   
