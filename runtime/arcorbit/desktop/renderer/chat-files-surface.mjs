@@ -1,3 +1,4 @@
+import { renderRestrictedMarkdown } from './restricted-markdown.mjs';
 import { createChatPageTabs } from './chat-page-tabs.mjs';
 import { createChatFilesState, fileParent, fileName, fileDirty, fileFocusFallback } from './chat-files-state.mjs';
 import { createFileDialog, fileEscape as esc } from './chat-files-dialog.mjs';
@@ -23,7 +24,13 @@ export function createChatFilesSurface({api, coordinator, getOwner, isVisible, g
   });
   const chats=createChatPageTabs({coordinator,getTitle:getChatTitle,canOpen:canOpenChatPage,changed:()=>{render();onChatChanged();}});
   const tabs = document.createElement('div'); tabs.className = 'chat-file-tabs'; tabs.setAttribute('role','tablist'); tabs.setAttribute('aria-label','Chat 和文件'); main.prepend(tabs);
-  const pane = document.createElement('section'); pane.className = 'chat-file-pane'; pane.innerHTML = `<div class="chat-file-tools"><strong></strong>${button('save','保存')}${button('reload','重新读取')}${button('disk','查看磁盘')}${button('copy-draft','复制草稿')}${button('reveal','在系统中显示')}${button('editor-retry','重试编辑器')}</div><p class="chat-file-status" role="status"></p><div class="chat-file-editor"></div>`; main.append(pane);
+  const pane = document.createElement('section'); pane.className = 'chat-file-pane'; pane.innerHTML = `<div class="chat-file-tools"><strong></strong>${button('save','保存')}${button('wrap','自动换行')}${button('preview','预览')}${button('open-system','用系统打开')}${button('reload','重新读取')}${button('disk','查看磁盘')}${button('copy-draft','复制草稿')}${button('reveal','在系统中显示')}${button('editor-retry','重试编辑器')}</div><p class="chat-file-status" role="status"></p><div class="chat-file-editor"></div>`; main.append(pane);
+  const preview = document.createElement('article');
+  preview.className = 'chat-file-preview task-markdown';
+  preview.hidden = true;
+  pane.append(preview);
+  const tool = name => pane.querySelector(`[data-chat-file="${name}"]`);
+  let wrap = false, previewTab, previewText;
   const externalHost=document.createElement('section');externalHost.className='chat-git-document';externalHost.hidden=true;pane.append(externalHost);
   externalHost.addEventListener('click',e=>{const doc=active()?.external;if(doc)void doc.onClick?.(e);});
   const menu = document.createElement('div'); menu.className = 'chat-file-menu'; menu.hidden = true; menu.role = 'menu'; document.body.append(menu);
@@ -96,16 +103,34 @@ export function createChatFilesSurface({api, coordinator, getOwner, isVisible, g
     pane.hidden=!t; main.classList.toggle('has-chat-file',Boolean(t));
     if(!t&&isVisible())setChatSuspended(false);
     if(editor&&attached!==t){if(attached&&!attached.model?.isDisposed())attached.view=editor.saveViewState();editor.setModel(null);attached=null;}
+    const markdown = t?.text != null && /\.md$/i.test(t.path);
+    const showingPreview = Boolean(markdown && t.preview);
+    preview.hidden = !showingPreview;
+    if (showingPreview && (previewTab !== t || previewText !== t.text)) {
+      preview.innerHTML = t.text.trim() ? renderRestrictedMarkdown(t.text) : '';
+      if (previewTab !== t) preview.scrollTop = 0;
+      previewTab = t;
+      previewText = t.text;
+    } else if (!showingPreview && previewTab) {
+      preview.replaceChildren();
+      previewTab = previewText = null;
+    }
     externalHost.hidden=!t?.external;
     for(const node of pane.querySelectorAll('.chat-file-tools,.chat-file-status'))node.hidden=Boolean(t?.external);
     if(t?.external){pane.querySelector('.chat-file-editor').hidden=true;const html=t.external.render();if(externalHost.dataset.key!==t.path||externalHost.innerHTML!==html){const scroll=externalHost.dataset.key===t.path?externalHost.scrollTop:0;externalHost.innerHTML=html;externalHost.dataset.key=t.path;externalHost.scrollTop=scroll;}return;}
     if(t){pane.querySelector('strong').textContent=t.path;pane.querySelector('.chat-file-status').textContent=t.error||(t.unsupported?(t.unsupported+(t.target?' 目标：'+t.target:'')):'')||(t.saving?'正在保存…':fileDirty(t)?'未保存':'已保存');
+      tool('wrap').hidden = t.text == null || showingPreview;
+      tool('wrap').setAttribute('aria-pressed', String(wrap));
+      tool('preview').hidden = !markdown;
+      tool('preview').textContent = showingPreview ? '返回编辑' : '预览';
+      tool('open-system').hidden = !(t.kind === 'file' && t.unsupported && t.text == null);
+      tool('open-system').disabled = s.invalid;
       pane.querySelector('[data-chat-file="save"]').disabled=t.text==null||Boolean(t.saving)||s.invalid;
       pane.querySelector('[data-chat-file="reload"]').disabled=Boolean(t.saving)||s.invalid;
       pane.querySelector('[data-chat-file="editor-retry"]').hidden=!t.editorFailed;
       pane.querySelector('[data-chat-file="copy-draft"]').disabled=t.text==null;
       if(t.model&&monacoApi&&t.model.getLanguageId()!==language(t.path))monacoApi.editor.setModelLanguage(t.model,language(t.path));
-      const host=pane.querySelector('.chat-file-editor');host.hidden=t.text==null;
+      const host=pane.querySelector('.chat-file-editor');host.hidden=t.text==null||showingPreview;
       if(t.text!=null&&!t.editorLoading&&!t.editorFailed&&attached!==t)void attach(s,t);
     }
   }
@@ -116,7 +141,7 @@ export function createChatFilesSurface({api, coordinator, getOwner, isVisible, g
       monacoApi=monaco;
       if(token!==editorRequest||active()!==t||model.current()!==s)return;
       const theme=()=>monaco.editor.setTheme(document.documentElement.dataset.theme==='dark'?'vs-dark':'vs'); theme();
-      if(!editor){editor=monaco.editor.create(pane.querySelector('.chat-file-editor'),{model:null,automaticLayout:true,minimap:{enabled:false},fontSize:13,scrollBeyondLastLine:false});window.addEventListener('arcorbit:appearance',theme);editor.addCommand(monaco.KeyMod.CtrlCmd|monaco.KeyCode.KeyS,()=>void run('save'));}
+      if(!editor){editor=monaco.editor.create(pane.querySelector('.chat-file-editor'),{model:null,automaticLayout:true,wordWrap:wrap?'on':'off',minimap:{enabled:false},fontSize:13,scrollBeyondLastLine:false});window.addEventListener('arcorbit:appearance',theme);editor.addCommand(monaco.KeyMod.CtrlCmd|monaco.KeyCode.KeyS,()=>void run('save'));}
       if(!t.model){t.model=monaco.editor.createModel(t.text,language(t.path),monaco.Uri.parse(`arcorbit-chat://workspace/${s.workspace}/${encodeURIComponent(t.id)}/${t.path.split('/').map(encodeURIComponent).join('/')}`));t.subscription=t.model.onDidChangeContent(()=>{t.text=t.model.getValue();model.changed();});}
       editor.setModel(t.model);attached=t;if(t.view)editor.restoreViewState(t.view);editor.layout();
     }catch(e){t.editorFailed=true;t.error='编辑器加载失败：'+e.message;}
@@ -161,6 +186,19 @@ export function createChatFilesSurface({api, coordinator, getOwner, isVisible, g
     }
     if(name==='refresh'){await model.select(getOwner(),true);if(model.current()===s&&!s.invalid)await model.refresh(s);return;}
     if(name==='load'||name==='more')return model.list(s,path,name==='more');
+    if (name === 'wrap') {
+      wrap = !wrap;
+      editor?.updateOptions({wordWrap: wrap ? 'on' : 'off'});
+      render();
+      return;
+    }
+    if (name === 'preview') {
+      t.preview = !t.preview;
+      render();
+      if (!t.preview && attached === t) { editor.layout(); editor.focus(); }
+      return;
+    }
+    if (name === 'open-system') return model.command(s, name, {path:t.path});
     if(name==='save')return t?.external?undefined:model.save(s,t);
     if(name==='editor-retry'){if(t){t.error='';t.editorFailed=false;await attach(s,t);render();}return;}
     if(name==='close'){if(t.saving)await t.saving;return confirmDirty(s,[t],'关闭文件？',async()=>{assertOwner(s);model.close(s,t);});}

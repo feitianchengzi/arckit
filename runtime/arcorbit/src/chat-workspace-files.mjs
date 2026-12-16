@@ -78,7 +78,7 @@ async function absent(path) {
   try { await lstat(path); } catch (error) { if (error.code === 'ENOENT') return; throw error; }
   throw Error('目标已存在，不能覆盖。');
 }
-export async function performChatFile(root, action, input, { assertCurrent, trashItem, revealItem } = {}) {
+export async function performChatFile(root, action, input, { assertCurrent, trashItem, revealItem, confirmOpen, openItem } = {}) {
   const check = assertCurrent || (async () => {});
   await check();
   const name = chatRelative(input.path ?? '', ['list', 'create-file', 'create-directory', 'reveal'].includes(action));
@@ -94,6 +94,23 @@ export async function performChatFile(root, action, input, { assertCurrent, tras
     if (offset && input.directory_revision !== revision) throw Error('目录已变化，请刷新后重新加载。');
     await check();
     return { entries: entries.slice(offset, offset + limit), directory_revision: revision, next_offset: offset + limit < entries.length ? offset + limit : null, total: entries.length };
+  }
+  if (action === 'open-system') {
+    const inspect = async () => {
+      const file = await performChatFile(root, 'read', {path:name}, {assertCurrent});
+      if (file.kind !== 'file' || !file.unsupported) throw Error('仅可用系统打开无法编辑的普通文件。');
+      const path = await locate(root, name);
+      const stat = await lstat(path);
+      if (!stat.isFile()) throw Error('文件不可用。');
+      return {path, identity:[stat.dev,stat.ino,stat.ctimeMs].join(':')};
+    };
+    const before = await inspect();
+    if (!await confirmOpen(before.path)) return {path:name, opened:false};
+    const current = await inspect();
+    if (current.identity !== before.identity) throw Error('文件已变化，请重新打开。');
+    await check();
+    await openItem(current.path);
+    return {path:name, opened:true};
   }
   if (action === 'read') {
     const path = await locate(root, name, { leafLink: true }), stat = await lstat(path);

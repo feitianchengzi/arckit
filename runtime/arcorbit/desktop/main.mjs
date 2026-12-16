@@ -428,6 +428,11 @@ app.whenReady().then(async () => {
   });
   chatFiles=createChatFiles({runManager,getAccountScope:workbenchAccountScope,
     authorizeSession:(session,context)=>chatNative.authorizeSession(session,context),
+    confirmOpen:async path=>(await dialog.showMessageBox(mainWindow,{
+      type:'question',message:'用系统默认应用打开文件？',detail:path+'\n请仅打开来源可信的文件。',
+      buttons:['取消','打开'],defaultId:0,cancelId:0
+    })).response===1,
+    openItem:async path=>{const error=await shell.openPath(path);if(error)throw Error(error);},
     trashItem:path=>shell.trashItem(path),revealItem:path=>shell.showItemInFolder(path)});
   chatFiles.onEvent(event => {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('arckit:chat-files-event', event);

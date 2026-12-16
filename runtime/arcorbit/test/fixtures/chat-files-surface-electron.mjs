@@ -16,14 +16,15 @@ app.whenReady().then(async()=>{
   const renderer=dirname(fileURLToPath(new URL('../../desktop/renderer/index.html',import.meta.url)));
   const original=await readFile(join(renderer,'index.html'),'utf8');
   const css=[...original.matchAll(/<link rel="stylesheet"[^>]+>/g)].map(x=>x[0]).join('\n');
-  const chat=original.slice(original.indexOf('<section id="chatView"'),original.indexOf('<section id="productView"')).replace('class="app-view"','class="app-view is-active"');
+  const chat=original.slice(original.indexOf('<section id="chatView"'),original.indexOf('<section id="productDetailView"')).replace('class="app-view"','class="app-view is-active"');
   await writeFile(join(base,'ui.html'),`<!doctype html><html data-theme="light"><head><meta charset="utf-8"><base href="${pathToFileURL(renderer+'/').href}">${css}</head><body class="chat-active" style="display:block;height:100vh;overflow:hidden">${chat}</body></html>`);
   const root=join(base,'project');await mkdir(root);await mkdir(join(base,'other'));await mkdir(join(base,'trash'));await mkdir(join(root,'.git'));await mkdir(join(root,'src'));await mkdir(join(root,'many'));
+  await writeFile(join(root,'note.MD'),'# Saved');
   await writeFile(join(root,'.env'),'KEY=example');await writeFile(join(root,'src','app.js'),'const answer = 1;\n');await writeFile(join(root,'a.js'),'let a = 1;\n');await writeFile(join(root,'bad.bin'),Buffer.from([0,1]));
   for(let i=0;i<105;i++)await writeFile(join(root,'many',`item-${i}`),'');
   const store={projects:[{id:'p',name:'Project',path:root},{id:'q',name:'Other',path:join(base,'other')}],sessions:{p:[{id:'s',kind:'chat',project_id:'p'}]}};
-  let account='account',metadataFails=false;const drafts=[],revealed=[];
-  files=createChatFiles({runManager:{readDesktopChatMetadata:async()=>{if(metadataFails)throw Error('temporary fixture context error');return store;}},getAccountScope:async()=>account,authorizeSession:async()=>true,trashItem:path=>rename(path,join(base,'trash',path.split('/').at(-1))),revealItem:async path=>{revealed.push(path);}});
+  let account='account',metadataFails=false;const drafts=[],revealed=[],opened=[];
+  files=createChatFiles({runManager:{readDesktopChatMetadata:async()=>{if(metadataFails)throw Error('temporary fixture context error');return store;}},getAccountScope:async()=>account,authorizeSession:async()=>true,trashItem:path=>rename(path,join(base,'trash',path.split('/').at(-1))),confirmOpen:async()=>true,openItem:async path=>opened.push(path),revealItem:async path=>{revealed.push(path);}});
   files.onEvent(event=>{if(win&&!win.isDestroyed())win.webContents.send('arckit:chat-files-event',event);});
   registerChatFilesIpc({ipcMain,files,assertMainRenderer:e=>{if(e.sender!==win.webContents)throw Error('wrong sender');}});
   ipcMain.on('arckit:appearance-initial',e=>{e.returnValue={preference:'light',resolved:'light',revision:0};});
@@ -57,6 +58,35 @@ app.whenReady().then(async()=>{
     document.getElementById('chatInput').value='前 后';
   })()`);
   await waitFor('Boolean(document.querySelector("[data-file-row]"))');
+  if(process.env.ARCORBIT_EDITOR_ATTACH_SCENARIO==='file-modes'){
+    await action('open','note.MD');
+    for(let i=0;i<100&&!releaseVendor;i++)await pause();
+    releaseVendor();
+    await waitFor('fixture.surface.editor()?.getValue()==="# Saved"');
+    await action('wrap');
+    assert.equal(await run('fixture.surface.editor().getRawOptions().wordWrap'),'on');
+    await edit('# Draft\n\n**bold** <script>alert(1)</script>');
+    await action('preview');
+    assert(await run('document.querySelector(".chat-file-editor").hidden'));
+    assert.equal(await run('document.querySelector(".chat-file-preview h2").textContent'),'Draft');
+    assert.equal(await run('document.querySelector(".chat-file-preview strong").textContent'),'bold');
+    assert(await run('!document.querySelector(".chat-file-preview script")'));
+    await shot('markdown');
+    await action('preview');
+    assert.match(await run('fixture.surface.editor().getValue()'),/^# Draft/);
+    assert.equal(await readFile(join(root,'note.MD'),'utf8'),'# Saved');
+    await action('wrap');
+    assert.equal(await run('fixture.surface.editor().getRawOptions().wordWrap'),'off');
+    await action('save');
+    checks.push('wrap on/off and escaped Markdown draft preview preserve unsaved text');
+    await action('open','bad.bin');assert.equal(await run('document.querySelector(".chat-file-tools [data-chat-file=save]").disabled'),true);
+    await action('open-system');
+    assert.deepEqual(opened,[join(await realpath(root),'bad.bin')]);
+    checks.push('unsupported regular file reaches system adapter');
+    assert.deepEqual(errors,[]);assert.deepEqual(requests,[]);
+    result={ok:true,checks,errors,requests};
+    return;
+  }
   await run(`(()=>{const s=fixture.surface.model.current();fixture.gitState={project_id:'p',workspace:s.workspace,version:1,value:{kind:'repository',files:[{path:'src/app.js',index:'M',working_dir:'M'},{path:'.env',index:'?',working_dir:'?'},{path:'src/deleted.js',index:' ',working_dir:'D'}],conflicted:[]}};fixture.surface.sync()})()`);await pause();
   assert.equal(await run('document.querySelector("[data-file-row=\\".env\\"] .chat-file-git").textContent'),'?');
   assert.equal(await run('document.querySelector("[data-file-row=\\"src\\"] .chat-file-git").textContent'),'M');
@@ -112,7 +142,9 @@ app.whenReady().then(async()=>{
   await run('document.getElementById("chatInput").setSelectionRange(1,1);document.getElementById("chatInput").dispatchEvent(new Event("select"))');await menu('.env');await action('reference','.env','.chat-file-menu');assert.equal(await run('fixture.coordinator.getState().draft'),'前 .env 后');assert.equal(drafts.at(-1).text,'前 .env 后');checks.push('relative path inserted at cursor through production draft persistence');
   await run(`fixture.surface.model.openFile(fixture.surface.model.current(),'a.js').then(()=>undefined)`);
   for(let i=0;i<100&&!releaseVendor;i++)await pause();assert(releaseVendor,'cold vendor request intercepted');
+  await action('retain','a.js');
   await run(`fixture.surface.model.openFile(fixture.surface.model.current(),'src/app.js').then(()=>undefined)`);
+  await action('retain','src/app.js');
   await run(`fixture.surface.model.openFile(fixture.surface.model.current(),'a.js').then(()=>undefined)`);
   if(process.env.ARCORBIT_EDITOR_ATTACH_SCENARIO==='close-switch'){
     await action('close','a.js');
@@ -130,7 +162,7 @@ app.whenReady().then(async()=>{
   }
   releaseVendor();await waitFor('fixture.surface.editor()?.getModel()?.getValue()==="let a = 1;\\n"');
   assert(await run(`(()=>{const main=document.querySelector('.chat-main'),tabs=document.querySelector('.chat-file-tabs'),pane=document.querySelector('.chat-file-pane'),tree=document.getElementById('chatFilesTree');return tabs.parentElement===main&&main.firstElementChild===tabs&&pane.parentElement===main&&tree.parentElement.id==='chatDetailsPanel'&&pane.getBoundingClientRect().height>300&&tabs.getBoundingClientRect().bottom<=pane.getBoundingClientRect().top;})()`));
-  await action('chat');
+  await click('[data-chat-file=chat-page]');
   assert(await run(`!document.querySelector('.chat-main').classList.contains('has-chat-file')&&document.querySelector('.chat-file-pane').hidden`));
   await action('tab','a.js');
   assert(await run(`document.querySelector('.chat-main').classList.contains('has-chat-file')&&!document.querySelector('.chat-file-pane').hidden`));
@@ -147,12 +179,12 @@ app.whenReady().then(async()=>{
   await run(`fixture.messages.push({id:'background-new',role:'assistant',kind:'text',content:'New background answer',status:'completed'});fixture.conversation.render({contextId:'s',messages:fixture.messages});`);await pause();
   await run(`fixture.conversation.render({contextId:'other-session',messages:[{id:'other',role:'assistant',kind:'text',content:'Other session'}]});`);await pause();
   await run(`fixture.conversation.render({contextId:'s',messages:fixture.messages});`);await pause();
-  await action('chat');await pause();
+  await click('[data-chat-file=chat-page]');await pause();
   assert(await run(`Math.abs(document.getElementById('chatTranscript').scrollTop-fixture.readingTop)<5&&!fixture.conversation.isFollowingLatest()`),'hidden Chat preserves reading position');
   checks.push('reading position retained across file Tab and background messages');
   await run('fixture.conversation.scrollToLatest()');await pause();await action('tab','a.js');
-  assert.equal(await run('getComputedStyle(document.getElementById("chatTranscript")).display'),'none');
-  await run(`fixture.messages.push({id:'latest-hidden',role:'assistant',kind:'text',content:'Newest answer '.repeat(100),status:'completed'});fixture.conversation.render({contextId:'s',messages:fixture.messages});`);await pause();await action('chat');await pause();
+  assert.equal(await run('getComputedStyle(document.getElementById("chatTranscript").closest(".chat-message-area")).display'),'none');
+  await run(`fixture.messages.push({id:'latest-hidden',role:'assistant',kind:'text',content:'Newest answer '.repeat(100),status:'completed'});fixture.conversation.render({contextId:'s',messages:fixture.messages});`);await pause();await click('[data-chat-file=chat-page]');await pause();
   assert(await run(`(()=>{const el=document.getElementById('chatTranscript');return el.scrollHeight-el.scrollTop-el.clientHeight<5&&fixture.conversation.isFollowingLatest()})()`),'follow latest restored after hidden update');
   checks.push('follow latest retained across hidden Chat updates');
   await action('tab','a.js');await edit('let unsaved = 2;');
@@ -173,6 +205,7 @@ app.whenReady().then(async()=>{
   await action('reload');await click('.chat-file-dialog [data-choice="0"]');assert.equal(await run('fixture.surface.editor().getValue()'),'external');checks.push('real Monaco models, view preservation, dirty close cancel, save and conflict reload');
   await action('open','src/app.js');await edit('rename draft');await menu('src');await action('rename','src','.chat-file-menu');await run('document.querySelector(".chat-file-dialog input").value="renamed"');await click('.chat-file-dialog [data-choice="0"]');assert.equal(await run('fixture.surface.editor().getValue()'),'rename draft');assert.equal(await run('fixture.surface.model.current().active'),'renamed/app.js');
   await action('save');assert.equal(await readFile(join(root,'renamed','app.js'),'utf8'),'rename draft');checks.push('directory rename preserves active resource and draft');
+  await action('retain','renamed/app.js');
   await run('fixture.owner={project_id:"q"};fixture.surface.sync()');await waitFor('fixture.surface.model.current()?.project_id==="q"');assert.equal(await run('fixture.surface.model.current().tabs.length'),0);
   await run('fixture.owner={session_id:"s",project_id:"p"};fixture.surface.sync()');await waitFor('fixture.surface.model.current()?.project_id==="p"');await edit('background draft');
   await run('fixture.conversation.render({contextId:"s",messages:[{id:"m",role:"assistant",kind:"text",content:"Background answer",status:"completed"}]});fixture.surface.sync()');assert.equal(await run('fixture.surface.editor().getValue()'),'background draft');checks.push('project isolation and background conversation rendering preserve file model');

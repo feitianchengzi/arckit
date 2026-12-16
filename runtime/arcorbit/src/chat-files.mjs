@@ -3,8 +3,8 @@ import { findSessionById } from './desktop/desktop-store.mjs';
 import { chatDirectory, chatRoot, chatWorkspaceToken, performChatFile } from './chat-workspace-files.mjs';
 import { createChatFilesObserver } from './chat-files-observer.mjs';
 
-const actions = new Set(['context', 'observe', 'release', 'list', 'read', 'save', 'create-file', 'create-directory', 'rename', 'trash', 'reveal']);
-export function createChatFiles({ runManager, getAccountScope, authorizeSession, trashItem, revealItem,
+const actions = new Set(['context', 'observe', 'release', 'list', 'read', 'save', 'create-file', 'create-directory', 'rename', 'trash', 'reveal', 'open-system']);
+export function createChatFiles({ runManager, getAccountScope, authorizeSession, trashItem, revealItem, confirmOpen, openItem,
   observer = createChatFilesObserver() }) {
   const queues = new Map(), events = new EventEmitter();
   let binding = null;
@@ -48,7 +48,7 @@ export function createChatFiles({ runManager, getAccountScope, authorizeSession,
     // Serialize all requests per real root, including callers from different sessions.
     const pending = (queues.get(initial.root) || Promise.resolve()).catch(() => {}).then(async () => {
       await assertCurrent();
-      const result = await performChatFile(initial.root, action, input, { assertCurrent, trashItem, revealItem });
+      const result = await performChatFile(initial.root, action, input, { assertCurrent, trashItem, revealItem, confirmOpen, openItem });
       return { ...result, workspace: initial.workspace };
     });
     queues.set(initial.root, pending);

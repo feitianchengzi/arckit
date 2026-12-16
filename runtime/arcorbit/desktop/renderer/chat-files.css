@@ -52,3 +52,7 @@
 
 #chatView .chat-workspace-picker { display:flex; align-items:center; gap:8px; padding:8px; min-width:0; }
 #chatView .chat-workspace-picker select { flex:1; min-width:0; max-width:100%; color:var(--semantic-text); background:var(--semantic-surface); border:1px solid var(--semantic-control-border); border-radius:6px; padding:6px; }
+
+.chat-file-tools button[hidden], .chat-file-preview[hidden] { display:none !important; }
+.chat-file-tools button[aria-pressed="true"] { box-shadow:inset 0 0 0 1px currentColor; }
+.chat-file-preview { flex:1; min-height:0; overflow:auto; padding:16px 22px; overflow-wrap:anywhere; user-select:text; }

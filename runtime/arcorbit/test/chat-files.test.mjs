@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, writeFile, readFile, readdir, symlink, lstat, chmod, re
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createChatFiles } from '../src/chat-files.mjs';
-import { MAX_CHAT_FILE } from '../src/chat-workspace-files.mjs';
+import { MAX_CHAT_FILE, performChatFile } from '../src/chat-workspace-files.mjs';
 import { listWorkspaceFiles } from '../src/release/workspace-files.mjs';
 
 async function fixture(t) {
@@ -121,4 +121,23 @@ test('ownership changing while queued or immediately before mutation cancels wri
   f.metadataHook(async count => { if (count === 4) f.setAccount('different'); });
   await assert.rejects(f.call('save', { path: 'text', text: 'bad', revision: original.revision }), /账号/);
   assert.equal(await readFile(join(f.root, 'text'), 'utf8'), 'original'); assert.deepEqual(await readdir(f.root), ['text']);
+});
+
+test('system open requires unsupported regular file and rechecks after confirmation', async t => {
+  const {root} = await fixture(t);
+  await writeFile(join(root,'note.md'),'# note');
+  await writeFile(join(root,'data.bin'),Buffer.from([0,1]));
+  await symlink('data.bin',join(root,'alias'));
+  const opened = [];
+  const open = (path, confirmOpen = async()=>true) => performChatFile(root,'open-system',{path},{
+    confirmOpen, openItem: async file => opened.push(file)
+  });
+  for (const path of ['note.md','alias','../data.bin']) await assert.rejects(open(path));
+  assert.equal((await open('data.bin', async()=>false)).opened,false);
+  await assert.rejects(open('data.bin', async()=>{
+    await rename(join(root,'data.bin'),join(root,'old'));
+    await symlink('old',join(root,'data.bin'));
+    return true;
+  }));
+  assert.deepEqual(opened,[]);
 });
