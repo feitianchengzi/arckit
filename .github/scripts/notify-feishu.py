@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 
 
 DEPLOYMENT_STATUS = {
+    "manual-api": "Workshop API 需要手动部署",
     "starting": "开始部署",
     "success": "部署成功",
     "failure": "部署失败",
@@ -21,13 +22,7 @@ UPLOAD_STATUS = {
     "failure": "上传失败",
     "cancelled": "已取消",
 }
-API_STATUS = {
-    "success": "已部署并通过健康检查",
-    "failure": "部署失败",
-    "cancelled": "已取消",
-}
 APPLICATIONS = (
-    ("DEPLOY_API", "Workshop API", "API_DEPLOY_RESULT"),
     ("DEPLOY_SDK", "Feedback SDK", "SDK_UPLOAD_RESULT"),
     ("DEPLOY_TODO", "Todo Web", "TODO_UPLOAD_RESULT"),
     ("DEPLOY_CONSOLE", "Feedback Console", "CONSOLE_UPLOAD_RESULT"),
@@ -55,15 +50,22 @@ def format_message(status: str, test: bool) -> str:
         f"提交　{os.environ['GITHUB_SHA'][:12]}",
         f"运行　{run_url}（第 {os.environ['GITHUB_RUN_ATTEMPT']} 次）",
         f"北京时间　{beijing_time}",
-        "应用　" + "、".join(name for name, _ in targets),
     ]
+    if status == "manual-api":
+        before = os.environ["BEFORE_SHA"]
+        lines.extend([
+            f"变更　{repository_url}/compare/{before}...{os.environ['GITHUB_SHA']}",
+            "请在人工发布前核对目标提交和数据库迁移。此通知不会触发后端部署。",
+            "部署命令　cd services/workshop-api && ./deploy.sh prod",
+        ])
+        return "\n".join(lines)
+    lines.append("应用　" + "、".join(name for name, _ in targets))
     if status != "starting":
         for name, result in targets:
-            statuses = API_STATUS if result == "API_DEPLOY_RESULT" else UPLOAD_STATUS
-            outcome = statuses.get(os.environ.get(result), "未执行")
+            upload_status = UPLOAD_STATUS.get(os.environ.get(result), "未执行")
             if test:
-                outcome = f"模拟{outcome}"
-            lines.append(f"{name}　{outcome}")
+                upload_status = f"模拟{upload_status}"
+            lines.append(f"{name}　{upload_status}")
     return "\n".join(lines)
 
 

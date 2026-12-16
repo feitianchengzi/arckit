@@ -1,0 +1,97 @@
+name: Workshop API checks and manual deployment reminder
+
+on:
+  pull_request:
+    branches: [release/v0.1.0]
+    paths:
+      - 'services/workshop-api/**'
+      - '!services/workshop-api/**/*.md'
+      - '.github/workflows/workshop-api.yml'
+      - '.github/scripts/workshop-api-changes.py'
+      - '.github/scripts/test_workshop_reminder.py'
+      - '.github/scripts/notify-feishu.py'
+  push:
+    branches: [release/v0.1.0]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  queue: max
+
+jobs:
+  validate:
+    name: Validate Workshop API
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: workshop-tests
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    defaults:
+      run:
+        working-directory: services/workshop-api
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test change selection and Feishu messages offline
+        working-directory: .github/scripts
+        run: python3 -m unittest test_workshop_reminder
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: services/workshop-api/go.mod
+          cache-dependency-path: services/workshop-api/go.sum
+      - name: Run unit and PostgreSQL tests
+        env:
+          WORKSHOP_TEST_POSTGRES_DSN: host=127.0.0.1 port=${{ job.services.postgres.ports['5432'] }} user=postgres password=workshop-tests dbname=postgres sslmode=disable
+        run: go test -count=1 ./...
+      - name: Check manual deployment and rollback with fake Docker
+        run: bash deploy/prod/remote-deploy_test.sh
+      - name: Check production image on PR
+        run: docker build --platform linux/amd64 --file deploy/Dockerfile .
+
+  changes:
+    name: Check for Workshop API changes
+    if: github.event_name == 'push' && !github.event.deleted && !github.event.created
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      manual: ${{ steps.detect.outputs.manual }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: detect
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+        run: python3 .github/scripts/workshop-api-changes.py >> "$GITHUB_OUTPUT"
+
+  remind:
+    name: Remind operators to deploy Workshop API manually
+    needs: changes
+    if: needs.changes.outputs.manual == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment:
+      name: production
+      deployment: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Send one manual deployment reminder to Feishu
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+          FEISHU_WEBHOOK_URL: ${{ secrets.FEISHU_WEBHOOK_URL }}
+          FEISHU_SIGNING_SECRET: ${{ secrets.FEISHU_SIGNING_SECRET }}
+        run: python3 .github/scripts/notify-feishu.py manual-api
