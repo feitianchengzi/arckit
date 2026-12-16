@@ -27,7 +27,10 @@ vi.mock('@/components/features', () => ({ TagSelector: () => null, PrioritySelec
 vi.mock('./FeedbackConversationPanel', () => ({ FeedbackConversationPanel: () => null }))
 vi.mock('./FeedbackSubscriptionMenu', () => ({ FeedbackSubscriptionMenu: () => null }))
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.clearAllMocks()
+})
 
 const props = { projectId: '17', open: true, embedded: true, onClose: vi.fn() }
 
@@ -38,18 +41,21 @@ it('explains the project role required to convert or ignore feedback', async () 
   expect(screen.queryByRole('button', { name: '忽略' })).toBeNull()
 })
 
-it('shows the API denial if the project role changed after the page loaded', async () => {
+it.each([
+  [403, 'FEEDBACK_NO_PERMISSION', '需要项目管理员或所有者确认', '需要项目管理员或所有者确认'],
+  [401, 'MISSING_JWT_TOKEN', '缺少有效的JWT token', '缺少登录凭证，请重新登录后再试'],
+])('explains a %i %s denial without retrying the mutation', async (status, code, message, expected) => {
   vi.stubGlobal('ResizeObserver', class {
     observe() {}
     unobserve() {}
     disconnect() {}
   })
   convertToTask.mockRejectedValueOnce({
-    response: { status: 403, data: { code: 'FEEDBACK_NO_PERMISSION', error: { message: '需要项目管理员或所有者确认' } } },
+    response: { status, data: { code, error: { message } } },
   })
   render(<FeedbackManagementDialog {...props} projectRole="admin" />)
   fireEvent.click(await screen.findByRole('button', { name: '流转待办' }))
   fireEvent.click(await screen.findByRole('button', { name: '创建待办' }))
-  expect(await screen.findByText('需要项目管理员或所有者确认')).toBeInTheDocument()
+  expect(await screen.findByText(expected)).toBeInTheDocument()
   expect(convertToTask).toHaveBeenCalledTimes(1)
 })

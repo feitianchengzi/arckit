@@ -1,3 +1,4 @@
+import { getApiErrorMessage } from '@/lib/api/interceptors/response'
 import { feedbackSearchOptions } from '@/domain/feedbackSearch'
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import clsx from 'clsx'
@@ -694,7 +695,7 @@ export function FeedbackManagementDialog({
 			showGlobalToast('反馈已标记为暂不处理', 'success', 2200)
 			await refetch()
 		} catch (err: any) {
-			showGlobalToast(err?.response?.data?.error?.message || err?.response?.data?.message || err?.message || '忽略反馈失败', 'error', 2600)
+			showGlobalToast(getApiErrorMessage(err, err?.message || '忽略反馈失败'), 'error', 2600)
 		} finally {
 			setIgnoringId(null)
 		}
