@@ -53,7 +53,11 @@ receiver="$host/actions/receiver.sh"
 digest=$(cat actions/receiver.sh remote-deploy.sh docker-compose.prod.yml | sha256sum | cut -d' ' -f1)
 if SSH_ORIGINAL_COMMAND="deploy $GITHUB_SHA $digest extra" bash "$receiver"; then exit 1; fi
 if printf broken | SSH_ORIGINAL_COMMAND="deploy $GITHUB_SHA $digest" bash "$receiver"; then exit 1; fi
-[[ ! -e $FAKE_DOCKER_LOG ]]
+# Preflight may query Compose. Rejected input must never reach image load or cutover.
+if [[ -f $FAKE_DOCKER_LOG ]] && grep -Eq '^(load |run |tag |compose .* up )' "$FAKE_DOCKER_LOG"; then
+  echo "Rejected payload reached the deployment engine" >&2
+  exit 1
+fi
 bash actions/send.sh
 grep -Fq "todo-service:$GITHUB_SHA ./todo migrate" "$FAKE_DOCKER_LOG"
 if FAKE_MIGRATION_FAIL=1 bash actions/send.sh; then exit 1; fi
