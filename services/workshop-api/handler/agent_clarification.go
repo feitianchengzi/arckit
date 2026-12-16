@@ -164,13 +164,28 @@ func mergeClarification(previous *AgentClarification, candidate *AgentStructured
 }
 func applyClarification(response *AgentResponse, history []AgentMessageRecord) {
 	previous := latestClarification(history)
+	// An unavailable inference service is not an intake result. Preserve its
+	// explicit failure message and let the customer retry or start another chat.
+	if strings.Contains(response.Content, "智能客服服务暂时不可用") {
+		response.NeedCollect = false
+		response.Structured = nil
+		return
+	}
 	if previous == nil && response.Resolution == "answered" && !response.NeedCollect {
 		response.Structured = nil
 		return
 	}
 	candidate := mergeClarification(nil, response.Structured, history)
-	groundedReport := candidate.Summary.Phenomenon != "" && (candidate.Summary.Expect != "" || candidate.Summary.RequestType == "bug" || candidate.Summary.RequestType == "feature")
-	if previous == nil && !groundedReport && !response.NeedCollect && !shouldMarkAgentMessageUnresolved(response.Confidence, response.Content) {
+	groundedReport := (candidate.Summary.RequestType == "bug" || candidate.Summary.RequestType == "feature") &&
+		candidate.Summary.Phenomenon != "" && customerEvidence(history, candidate.Summary.Evidence["phenomenon"]) &&
+		(candidate.Summary.RequestType == "bug" || candidate.Summary.Expect != "")
+	// Ordinary product questions should remain questions when evidence is
+	// incomplete. Only an explicit feedback request, an existing draft, or a
+	// grounded bug/feature report should open the feedback collection flow.
+	if previous == nil && !groundedReport && response.Resolution != "feedback_requested" {
+		// Confidence defaults low when the model omits its marker. That can mark
+		// a reply unresolved, but must not turn an ordinary question into intake.
+		response.NeedCollect = false
 		response.Structured = nil
 		return
 	}

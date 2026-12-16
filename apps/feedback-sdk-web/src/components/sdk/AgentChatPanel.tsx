@@ -231,6 +231,10 @@ export const AgentChatPanel = forwardRef<AgentChatPanelHandle, AgentChatPanelPro
     setActiveConsultation(draftScope, '')
     linkedIds.current.add(submittedConversationId)
     setConversations((list) => list.filter((conv) => conv.id !== submittedConversationId))
+    // Submission closes this consultation. Move the mounted panel to a fresh
+    // draft immediately so the linked conversation's disabled composer cannot
+    // leave the customer stuck on a read only screen.
+    beginNew()
     void refreshHistory()
   }, [submittedConversationId, refreshHistory, draftScope])
   useEffect(() => {

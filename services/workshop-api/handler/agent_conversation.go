@@ -265,35 +265,10 @@ func BuildMessages(systemPrompt string, history []map[string]string, currentQuer
 	return messages
 }
 
-// GetSystemPrompt 获取系统提示（人设单一事实来源：arcOrbitAgentPersona）。
+// GetSystemPrompt 获取兼容调用方使用的项目客服规则。
 func GetSystemPrompt(projectID uint) string {
-	return arcOrbitAgentPersona + `
-
-## 能力
-- 搜索客户代码仓库，查找相关函数、类、模块的实现
-- 搜索项目文档，了解需求和设计
-- 搜索产品知识库，获取FAQ和最佳实践
-
-## 回复格式
-- 先直接回答问题
-- 再提供相关来源（文件路径、文档链接）
-- 如有代码示例，用代码块展示
-
-## 工具调用
-如果你需要搜索信息，请使用以下格式：
-` + "```json" + `
-{
-  "tool": "工具名称",
-  "params": {
-    "query": "搜索关键词"
-  }
-}
-` + "```" + `
-
-可用工具：
-- search_customer_code: 搜索客户代码仓库
-- search_customer_docs: 搜索项目文档
-- search_product_knowledge: 搜索产品知识库`
+	_ = projectID
+	return arcOrbitAgentPersona
 }
 
 func CreateStandaloneConversation(db *gorm.DB, projectID uint, customUserID string) (*AgentConversation, error) {
