@@ -79,7 +79,7 @@ func buildAgentQueryWithConfidenceInstruction(query string) string {
 {"position":"","phenomenon":"","expect":"","reproduction_steps":"","environment":"","impact":"","frequency":"","request_type":"","business_goal":"","workaround":"","target_users":"","current_workflow":"","pain_points":"","expected_benefit":"","constraints":"","evidence":{},"unknown_fields":[]}
 [/summary]
 5. 信息足以整理时请用户检查摘要并通过界面确认；不能代替用户确认。每轮最多问两个相关缺失字段。bug 与 feature 使用各自相关字段，不要对普通咨询追问故障复现或环境。JSON 必须合法。
-6. 在置信度标注前另起一行输出 [resolution:answered]、[resolution:unresolved] 或 [resolution:feedback_requested]。answered 表示已依据资料回答；unresolved 表示普通咨询仍缺依据，不触发反馈草稿；feedback_requested 仅用于用户确有反馈意图且进入整理流程的情况。已有反馈草稿的后续补充保持 feedback_requested。`
+6. 在置信度标注前另起一行输出 [resolution:answered]、[resolution:unresolved] 或 [resolution:feedback_requested]。answered 表示已依据资料回答；unresolved 表示普通咨询仍缺依据，不触发反馈草稿；feedback_requested 仅用于用户确有反馈意图且进入整理流程的情况。已有反馈草稿的后续补充保持 feedback_requested。若本轮是独立且已解答的使用咨询，使用 answered，保留本轮答案。`
 }
 
 var agentResolutionMarkerRe = regexp.MustCompile(`\[resolution:([^\]]*)\]`)
