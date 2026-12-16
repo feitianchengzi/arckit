@@ -18,13 +18,16 @@ test('input outbox persists before sending, deduplicates retries, queues turn ga
   const dir=await mkdtemp(join(tmpdir(),'arcorbit-input-'));const file=join(dir,'inputs.json');const sent=[];
   const queue=createRunInputQueue({file,send:packet=>sent.push(packet)});
   try {
-    await queue.enqueue({client_request_id:'a',content:'first'});
+    await queue.enqueue({client_request_id:'a',content:'first',source:'task_chat'});
     assert.equal(sent.length,0);assert.equal(JSON.parse(await readFile(file))[0].delivery_status,'queued');
     await queue.turn('turn-1');assert.equal(sent.length,1);
     await queue.enqueue({client_request_id:'a',content:'first'});assert.equal(sent.length,1);
     await queue.acknowledge({request_id:'a',status:'queued'});
     await queue.turn('turn-2');assert.equal(sent.length,2);
     await queue.acknowledge({request_id:'a',status:'delivered'});
+    assert.deepEqual(queue.currentChatInstruction(),{message_id:'a',content:'first'});
+    await queue.turn('turn-3');
+    assert.equal(queue.currentChatInstruction(),null);
     assert.equal(queue.messages()[0].delivery_status,'delivered');
     await queue.enqueue({client_request_id:'b',content:'uncertain'});
     assert.equal((await readRunInputs(file))[1].delivery_status,'unknown');
@@ -52,11 +55,46 @@ test('task routing supplements the owned Auto run, pauses exact execution, and p
 
 test('real adapter transport releases the writer before another adapter resumes the same thread',async()=>{
  const dir=await mkdtemp(join(tmpdir(),'arcorbit-writer-')),script=join(dir,'codex'),lock=join(dir,'writer');
- await writeFile(script,`#!${process.execPath}\nconst fs=require('fs'),rl=require('readline').createInterface({input:process.stdin});const lock=${JSON.stringify(lock)};let owned=false;const send=x=>console.log(JSON.stringify(x));process.on('SIGTERM',()=>setTimeout(()=>{if(owned)fs.unlinkSync(lock);process.exit(0)},100));rl.on('line',line=>{const m=JSON.parse(line);if(!m.id)return;let result={};if(m.method==='thread/start'||m.method==='thread/resume'){try{fs.writeFileSync(lock,'writer',{flag:'wx'});owned=true;}catch{send({id:m.id,error:{message:'already has an active writer'}});return;}result={thread:{id:'one-thread'}};}if(m.method==='turn/start'){result={turn:{id:'turn'}};send({method:'turn/started',params:{threadId:'one-thread',turn:{id:'turn'}}});}send({id:m.id,result});if(m.method==='turn/start')setTimeout(()=>send({method:'turn/completed',params:{threadId:'one-thread',turn:{id:'turn',status:'completed'}}}),10);});`,{mode:0o755});
+ await writeFile(script,`#!${process.execPath}
+const fs = require('fs');
+const rl = require('readline').createInterface({input:process.stdin});
+const lock = ${JSON.stringify(lock)};
+const send = message => console.log(JSON.stringify(message));
+function hasWriter() {
+  if (!fs.existsSync(lock)) return false;
+  const pid = Number(fs.readFileSync(lock, 'utf8'));
+  try { process.kill(pid, 0); return true; }
+  catch (error) { if (error.code !== 'ESRCH') throw error; return false; }
+}
+rl.on('line', line => {
+  const message = JSON.parse(line);
+  if (!message.id) return;
+  let result = {};
+  if (message.method === 'thread/start' || message.method === 'thread/resume') {
+    if (hasWriter()) {
+      send({id:message.id,error:{message:'already has an active writer'}});
+      return;
+    }
+    fs.writeFileSync(lock, String(process.pid));
+    result = {thread:{id:'one-thread'}};
+  }
+  if (message.method === 'turn/start') {
+    result = {turn:{id:'turn'}};
+    send({method:'turn/started',params:{threadId:'one-thread',turn:{id:'turn'}}});
+  }
+  send({id:message.id,result});
+  if (message.method === 'turn/start') setTimeout(() => {
+    send({method:'turn/completed',params:{threadId:'one-thread',turn:{id:'turn',status:'completed'}}});
+  }, 10);
+});`,{mode:0o755});
  const first=createCodexAppServerAdapter(),second=createCodexAppServerAdapter();
  try{
   for await(const e of first.runTurn({projectRoot:dir,prompt:'discussion',options:{codexBin:script,resultKind:'chat'}})){}
-  const closing=first.close();assert.equal(await readFile(lock,'utf8'),'writer');await closing;
+  const writer = Number(await readFile(lock,'utf8'));
+  assert.ok(writer > 0);
+  assert.doesNotThrow(() => process.kill(writer, 0));
+  await first.close();
+  assert.throws(() => process.kill(writer, 0), {code:'ESRCH'});
   let resumed=false;
   for await(const e of second.runTurn({projectRoot:dir,prompt:'auto',options:{codexBin:script,threadId:'one-thread',resultKind:'chat'}})){if(e.type==='codex.thread.resume.completed')resumed=true;}
   assert.equal(resumed,true);
@@ -70,4 +108,12 @@ test('a supplement retry after Auto finishes never becomes a second Chat turn', 
   assert.equal(await service.send({session_id:'S',client_request_id:'accepted',text:'same'}),true);
   await assert.rejects(service.send({session_id:'S',client_request_id:'accepted',text:'different'}),/不同内容/);
   assert.equal(await service.send({session_id:'S',client_request_id:'new',text:'discussion'}),false);
+});
+
+test('cancelled execution remains resumable conversation history after restart, without projecting it as live',async()=>{
+ const session={id:'S',project_id:'P',task_id:'T',status:'completed'};
+ const store={sessions:{P:[session]},automation:{active_executions:{},stopped_executions:[{execution_id:'E',task_id:'T',local_project_id:'P',phase:'cancelled',stopped_at:'2026-11-17T08:00:00Z'}]}};
+ const service=createTaskConversation({runManager:{readDesktopChatMetadata:async()=>store,taskConversationRun:()=>null,taskConversationHistory:async()=>[]}});
+ const s=await service.snapshot({sessions:[{...session}],selected_session_id:'S',messages:[]});
+ assert.equal(s.sessions[0].status,'completed');assert.equal(s.sessions[0].execution.resumable,true);assert.equal(s.sessions[0].execution.status,'cancelled');
 });

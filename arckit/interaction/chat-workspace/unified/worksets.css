@@ -123,3 +123,21 @@
     flex-wrap: wrap !important;
   }
 }
+.unified-navigation .chat-workrow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+}
+.workrow-status {
+  display: flex;
+  gap: 4px;
+  color: var(--semantic-muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.workrow-status span + span {
+  padding-inline-start: 4px;
+  border-inline-start: 1px solid var(--semantic-divider);
+  color: var(--semantic-text);
+}

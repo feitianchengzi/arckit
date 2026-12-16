@@ -23,13 +23,15 @@ description: "在 Arckit 项目中开始、恢复与持续推进已授权事项�
 
 Host 提供自动续轮、拒绝恢复或完成后的新发现时，读取 [references/runtime-host-boundary.md](references/runtime-host-boundary.md)。该 reference 只解释执行上下文与方法的衔接，不替代正常 Loop。
 
+Host 提供 `auto` 上下文时，先读 [Auto 宿主接入](references/auto-host.md)：回合内调用可信脚本，持久化绑定与交接，final 使用自然语言。Loop 结束不要求结束 Chat turn。
+
 ## 状态驱动 Loop
 
-### 1. 恢复全部相关信息
+### 1. 建立或恢复执行上下文
 
-Case 是本次目标及其已知义务；Gap 是其中尚未成立的具体结果；Loop 是围绕一个 Gap 取得证据、提交状态并重新选择的一轮。先理解结果，再填写协议。
+Case 是本次目标及其已知义务；Gap 是其中尚未成立的具体结果；Loop 是 Agent 围绕该结果持续行动、吸收反馈，直到形成结论或需要重新决定的过程。Chat turn、工具调用和进展保存都不自动结束 Loop。首次进入或恢复时读取 [round-boundary-contract.md](references/round-boundary-contract.md) 的“执行连续性与保存边界”；已有上下文可信且相关判断仍成立时连续推进，不从本节重新走一遍。
 
-**取得可信快照。** 每轮只接受 ledger capability 产出的 `arckit-ledger-snapshot/v1`。Runtime 未提供时，Agent 从已安装的 `arckit-development-ledger` manifest 解析同一个 `loop_snapshot` entrypoint 并自行调用；普通文件读取和 writeback 返回值都不能冒充 fresh snapshot。
+**取得可信快照。** 新建选择、恢复执行、已知外部状态变化或提交冲突时，从可信状态重新判断；同一 Loop 内的连续动作不逐次获取全量快照。正式提交后的独立 fresh-read 仍按第 6 节执行。只接受 ledger capability 产出的 `arckit-ledger-snapshot/v1`。Runtime 未提供时，Agent 从已安装的 `arckit-development-ledger` manifest 解析同一个 `loop_snapshot` entrypoint 并自行调用；普通文件读取和 writeback 返回值都不能冒充 fresh snapshot。
 
 **检查可用性。** fresh canonical state 不可用且 ledger compatibility probe 报告协议不一致时，先进入协议恢复模式；此时不得创建、选择或推进普通 Case Gap。恢复规则按需读取 [references/protocol-compatibility-recovery.md](references/protocol-compatibility-recovery.md)。 `unavailable` 时暂停普通 Loop；协议恢复由同一 Agent 完成语义 reconciliation，trusted ledger 原子验收成功后重新调用 snapshot，再从原始用户事项判断。
 
@@ -37,9 +39,9 @@ Case 是本次目标及其已知义务；Gap 是其中尚未成立的具体结�
 
 **读取场景契约。** 读取 snapshot.state_definition.definition 的事实分类、选择规则、完成规则、实现判断指引和状态来源；首次使用该场景时，按定义指引读取随包概念示例。结合项目确认维护对象、实现载体、生效方式及验证方式，不按文件扩展名推断事实角色。稳定上下文在 Case 中保存一次，后续确认仍适用后引用；变化时更新，未知时说明缺口。定义缺失或不可用时先恢复可信能力。
 
-**恢复状态与证据。** `available` 时读取用户当前增量、fresh Project/Iteration、全部 active Cases、场景定义、当前决策、不变量与 candidate catalog，再读取完成判断所需的持久事实载体和工作区证据。
+**恢复状态与证据。** 建立或恢复上下文且 `available` 时读取用户当前增量、fresh Project/Iteration、全部 active Cases、场景定义、当前决策、不变量与 candidate catalog，再读取完成判断所需的持久事实载体和工作区证据。
 
-- 当前软件适配器的 Project `project-state-record/v5` 给出领域决策清单、当前决策、不变量和推进上下文。Agent 必须逐项理解它们，但不会为每项制造过场 gap。
+- 当前软件适配器的 Project `project-state-record/v5` 给出领域决策清单、当前决策、不变量和推进上下文。Agent 必须理解其责任；已读且仍有效的定义和材料可复用，新增代码、证据或授权可能要求重审旧判断，不以版本未变推断结论仍成立。
 - 所有 active Case 使用 `development-case-record/v5`。Case 只记录实际相关的 facts、targeted impacts、dynamic gaps、问题、handoff 和 completion review。
 
 额外读取可以支持当前 Gap 的调查、实现与验证；新候选必须先通过原任务范围判断。正向轮次见 [references/controller-conversation-protocol.md](references/controller-conversation-protocol.md)，输入边界见 [references/controller-input-boundary.md](references/controller-input-boundary.md)。
@@ -50,7 +52,7 @@ Case 是本次目标及其已知义务；Gap 是其中尚未成立的具体结�
 
 ### 3. 动态选择下一 Gap
 
-**识别相关义务。** 选择 Gap 前读取 [references/gap-reasoning.md](references/gap-reasoning.md)，从原任务、用户增量、相关预期、当前事实、执行反馈、依赖与外部条件综合发现问题。同时逐项读取当前 Project invariant catalog 的 applies_when、must_hold、evidence_expectation 与 priority，理解后显式说明各项在本 Case 的适用对象、依据和未决问题，作为选题依据之一。Applicability 包括尚未调查的必要预期与缺失，不从 planned transition 或准备修改哪些内容倒推。维度的数量、内容和证据责任完全来自动态读取的定义；required 表示必须考虑，不表示本轮清零或固定排序。
+**识别相关义务。** 首次选择或需要重新界定 Gap 时读取 [references/gap-reasoning.md](references/gap-reasoning.md)，从原任务、用户增量、相关预期、当前事实、执行反馈、依赖与外部条件综合发现问题。结合当前 Project invariant catalog 的 applies_when、must_hold、evidence_expectation 与 priority，理解后显式说明各项在本 Case 的适用对象、依据和未决问题，作为选题依据之一。Applicability 包括尚未调查的必要预期与缺失，不从 planned transition 或准备修改哪些内容倒推。维度的数量、内容和证据责任完全来自动态读取的定义；required 表示必须考虑，不表示本轮清零或固定排序。
 
 Invariant 不规定工作类型、skill、路径或执行顺序，也不等于必须更新某个载体。实际相关的长期判断不能静默遗漏：已有事实充分时显式确认，事实域无关时说明依据，相关但未解决时如实标记并由开放 Gap 承接，不为了让所有判断变成 upheld 而补做独立决策。
 
@@ -75,15 +77,11 @@ Invariant 不规定工作类型、skill、路径或执行顺序，也不等于�
 
 ### 4. 同一 Agent 完成一个 Gap
 
-**工作到当前结果成立或需要重新决定。** 围绕 selected Gap 的结果动态使用必要 skills/tools。调查、比较、试验可用于证明当前结果；证据足够时验收，未足够则保留 partial。若需要另行选择的独立结果或重要决定首次具备条件，或新证据使已接受预期、关键前提、责任或验收边界需要重定，保存当前证据及义务，提交并 fresh-read 重选。同一验收内的动作依赖就绪、约束内的方法调整与常规排障可继续；独立因果问题按场景规则处理。不因探索标签自动换 Gap，也不以实验存在宣称正式兑现；关键前置缺失仍先取得依据。
+**持续行动并吸收反馈。** 围绕 selected Gap 动态选择 skills/tools；连续性、过程保存与提交边界统一遵循 round-boundary-contract。新证据改变关键前提或验收时重审受影响主张，按 gap-reasoning 处理依赖与义务；同一结果内的方法调整与常规排障可继续。
 
 专业 skills 是独立可复用能力，不是不变量的一一对应执行模块。Agent 依据当前目标选择并读取其方法，在授权与 selected Gap 边界内使用；专业 skill 包含的后续流程不自动扩大本轮目标。若其必要步骤与当前边界冲突，显式报告冲突和剩余义务，不能静默越界或跳过方法门禁。
 
-**处理新事实。** 新事实用于理解、解决或验证当前选中的缺口时，可以在本轮继续使用；暴露另一个独立缺口时，只记录事实与必要候选，不顺带解决。当前缺口解决后提交并 fresh-read，再独立选择下一 Gap；需要用户决定时交接人工。
-
-新证据涉及已有主张时，按 gap-reasoning 核对具体主张及其条件，区分用户目标与 Agent 补充的决定。说明哪些仍成立、哪些需调整、哪些尚未知，并重审依赖它们的 Gap 资格；“目标没变”不能替代这项核对。
-
-若新事实证明既有 Gap 过宽或前提失效，按 gap-reasoning 的重新界定规则保留未完成义务，通过可信接口记录取消/替代后 fresh-read 重选；不把取消宣称为完成，不为续轮换号。
+**处理新事实与边界变化。** 按 gap-reasoning 的“执行中重新判断”判断新信息服务当前结果、暴露独立缺口或超出授权。需要重新界定时保留旧义务、通过可信接口记录关系后重选，不把取消当完成。
 
 **维护已建立的结论。** 全面理解相关事实与判断不变量，不等于本轮补齐全部预期事实。只建立解决 selected Gap 所需的新结论；同一有界结论集合可以同步多个事实载体；相关低风险结论可以共同建立，独立重要决策与场景规定不可合并的结论必须分开。
 
@@ -93,14 +91,14 @@ Invariant 不规定工作类型、skill、路径或执行顺序，也不等于�
 
 ### 5. 提交 Transition
 
-**普通 Gap 提交。** 未完成验收时如实提交 `round_outcome: partial` 和已有证据，普通 Gap 的 resolution 为 `null`，保留原 Gap；不得为满足校验而虚报完成或制造替代 Gap。写回成功不等于原任务有进展：交接中说明实际消除的障碍或新增的验收证据，以及距原任务完成还缺什么。
+**普通 Gap 提交。** 先依 round-boundary-contract 判断是否到了事实提交或重判边界。同一结果下仍可连续工作的修改、测试和常规排障，不因取得一点进展就提交 partial。确有需要接受的部分事实、重新决策或持久义务时，可提交 `round_outcome: partial` 和证据，普通 Gap 的 resolution 为 `null`，保留未完成义务；不为减少轮数延迟必要的事实提交，也不为保存过程而制造替代 Gap。写回成功不等于原任务有进展：交接中说明实际消除的障碍或新增的验收证据，以及距原任务完成还缺什么。
 
-声明完成前，按 gap-reasoning 将原 Gap 与历轮保留的义务对照本轮验收和证据；验收变化须说明原义务如何处置，不能只证明最新清单。义务未闭合则保留 partial 或按重新界定规则处理。Completion Review 同样复核这一对应关系，不以普通 Gap 已关闭替代判断。
+声明完成前，按 gap-reasoning 的“完成前核对既有义务”核对原目标、历轮义务与实际证据；不以最新验收清单替代原要求。
 
 **选择提交接口。** Agent 不直接手改 ledger；只向 trusted entrypoint 提交 Case control、Case transition 或 handoff。
 
 - Host 声明 `arckit-semantic-case-command/v1` output 时，读取 [references/semantic-command-handoff.md](references/semantic-command-handoff.md)，提交 snapshot-bound 语义命令：Agent 显式声明候选比较、事实、Gap、影响、Project decision/invariant 判断及其关系，使用 typed stable refs 与 command-local handles，不生成 canonical id/revision、selected Gap 副本、反向索引或内部 Transition。Trusted Ledger 独占确定性物化和原子提交。
-- Direct Agent 未获得该 output contract 时，按 [references/closeout-handoff.md](references/closeout-handoff.md) 使用 canonical `arckit-case-transition/v8` 入口。
+- Direct/Auto 脚本调用优先使用 Ledger manifest 的 `case_command`，先读该包 `references/case-command-cli.md`，按明确 Case/候选/结论选择准备语义草稿、填写判断并 validate/apply。可信包未提供此入口或显式要求 v8 时，按 [references/closeout-handoff.md](references/closeout-handoff.md) 使用兼容入口。
 
 两种 transport 都只承载同一个 Agent 语义主张；软件定义决策在被真正澄清的当轮就进入 Project State。
 
@@ -108,9 +106,9 @@ Invariant 不规定工作类型、skill、路径或执行顺序，也不等于�
 
 ### 6. 自动续轮
 
-每次交接前读取 [references/round-boundary-contract.md](references/round-boundary-contract.md) 的“进展判断与执行交接”，结合原任务、当前证据和历史观察判断实际推进、必要准备或重复工作，明确下一责任与理由。进展判断属于 Agent；Runtime 不按轮数、写回、Gap 变化或缺失字段替代判断。
+交接时按已读取的 [references/round-boundary-contract.md](references/round-boundary-contract.md) 的“进展判断与执行交接”，结合原任务、当前证据和历史观察判断实际推进、必要准备或重复工作，明确下一责任与理由。进展判断属于 Agent；Runtime 不按轮数、写回、Gap 变化或缺失字段替代判断。
 
-Transition 接受后结束本轮。未验收完成时保留 selected Gap，不为续轮另造 Gap；后续选择仍须重新判断原任务范围与当前优先级。
+Transition 接受后结束本轮 Loop；授权仍有效且可推进时在同一 Chat turn fresh-read 后继续。未验收完成时保留 selected Gap，不为续轮另造 Gap；后续选择仍须重新判断原任务范围与当前优先级。
 
 Ledger 写回成功后，先向用户展示其 `arckit-round-closeout/v2`：实际接受的 facts/impacts/gaps/Project changes、完整 invariant judgments、结果 revision 和证据；该 receipt 不包含下一 candidate。随后用 receipt 的 post-commit token 单独调用 `loop_snapshot`，展示 fresh-read receipt 后才可独立判断下一 Gap。Runtime 也必须按同一顺序透传这两个 receipt，不重新组装语义。其余续轮和停止规则见 [references/round-boundary-contract.md](references/round-boundary-contract.md)。
 

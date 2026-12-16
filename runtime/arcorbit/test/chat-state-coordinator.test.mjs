@@ -39,6 +39,7 @@ test("Chat state keeps Composer configuration with a new draft, workspace change
   await coordinator.initialize(snapshotFor());
   await coordinator.newDraft("P-1", { model: "chat-model", reasoning_effort: "max" });
   assert.deepEqual(creates.at(-1), {
+    auto_associate_task:true,
     session_id: "",
     project_id: "P-1",
     text: "",
@@ -49,6 +50,7 @@ test("Chat state keeps Composer configuration with a new draft, workspace change
   coordinator.setDraft("Keep this draft");
   await coordinator.changeDraftWorkspace("P-2");
   assert.deepEqual(creates.at(-1), {
+    auto_associate_task:true,
     session_id: "",
     project_id: "P-2",
     text: "Keep this draft",
@@ -58,6 +60,7 @@ test("Chat state keeps Composer configuration with a new draft, workspace change
 
   await coordinator.send();
   assert.deepEqual(sends.at(-1), {
+    auto_associate_task:true,
     session_id: "",
     project_id: "P-2",
     text: "Keep this draft",
@@ -75,4 +78,31 @@ test('native context follows draft ownership, clears foreign references and rest
  c.setNativeContext({capability:{id:'create',kind:'native',label:'创建待办'},refs:[{kind:'task',id:'1',project_id:'P',label:'todo'}]});c.setDraft('keep');await c.selectSession('B');assert.equal(c.getState().native_context.capability,null);await c.selectSession('A');assert.equal(c.getState().native_context.refs[0].id,'1');
  await assert.rejects(c.send(),/offline/);assert.equal(sent.native_context.refs[0].id,'1');assert.equal(c.getState().draft,'keep');assert.equal(c.getState().native_context.capability.id,'create');
  await c.newDraft('P');c.setDraft('new');c.setNativeContext({capability:{id:'create',kind:'native',label:'创建待办'},refs:[{kind:'task',id:'1',project_id:'P'}]});await c.changeDraftWorkspace('Q');assert.equal(c.getState().draft,'new');assert.deepEqual(c.getState().native_context.refs,[]);assert.equal(c.getState().native_context.capability.id,'create');await c.clearScopeSelection();assert.equal(c.getState().native_context.capability,null);
+});
+
+test('association opt-out survives refresh and failed send, while new draft resets default',async()=>{
+ let saved={project_id:'P',text:'temporary',auto_associate_task:false},sent;
+ const snap=()=>({projects:[{id:'P'}],sessions:[],selected_session_id:'',messages:[],draft:{...saved}});
+ const api={chatSnapshot:async()=>snap(),createChat:async p=>{saved={...p};return snap()},selectChat:async()=>snap(),sendChatMessage:async p=>{sent=p;throw Error('offline')},deleteChat:async()=>{},renameChat:async()=>{},interruptChat:async()=>{},decideChatApproval:async()=>{}};
+ const c=createChatStateCoordinator({api,createRequestId:()=> 'association-retry',setTimer:()=>1,clearTimer:()=>{}});
+ await c.initialize(snap());assert.equal(c.getState().auto_associate_task,false);
+ await c.refresh();assert.equal(c.getState().auto_associate_task,false);
+ await assert.rejects(c.send(),/offline/);assert.equal(sent.auto_associate_task,false);assert.equal(c.getState().auto_associate_task,false);
+ await c.newDraft('P');assert.equal(c.getState().auto_associate_task,true);assert.equal(saved.auto_associate_task,true);
+});
+
+test('explicit Auto accepts an empty draft and leaves the ordinary sending preference intact', async()=>{
+ const sends=[],creates=[];
+ const snapshot=p=>({projects:[{id:'P1'},{id:'P2'}],sessions:[],selected_session_id:'',draft:{project_id:'P1',...p}});
+ let saved=snapshot({}),fail=true;
+ const api={createChat:async p=>{creates.push(p);return saved=snapshot(p)},sendChatMessage:async p=>{sends.push(p);if(fail)throw Error('offline');return snapshot(p)},chatSnapshot:async()=>saved};
+ for(const key of ['selectChat','deleteChat','renameChat','interruptChat','decideChatApproval'])api[key]=async()=>saved;
+ const c=createChatStateCoordinator({api,createRequestId:()=> 'auto-send',setTimer:()=>1,clearTimer(){}});
+ await c.initialize(saved);c.setAutoAssociateTask(false);c.setDraft('goal');await c.changeDraftWorkspace('P2');
+ await assert.rejects(c.send({start_auto:true}),/offline/);assert.equal(c.getState().draft,'goal');
+ assert.equal(creates.at(-1).start_auto,undefined);assert.equal(c.getState().auto_associate_task,false);
+ c.setDraft('');fail=false;await c.send({start_auto:true});
+ assert.equal(sends.at(-1).start_auto,true);assert.equal(sends.at(-1).text,'');assert.equal(sends.at(-1).auto_associate_task,false);
+ c.setDraft('ordinary');await c.send();
+ assert.equal(sends.at(-1).start_auto,undefined);assert.equal(sends.at(-1).auto_associate_task,false);
 });

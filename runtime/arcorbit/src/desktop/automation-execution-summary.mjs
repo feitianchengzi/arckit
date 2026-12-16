@@ -7,7 +7,12 @@ export function summarizeAutomationExecution(runs = [], { now = Date.now() } = {
   const startedAt = firstDate(orderedRuns.map((run) => run.started_at || run.activity?.started_at));
   const active = orderedRuns.some((run) => !TERMINAL_RUN_STATUSES.has(String(run.status || run.activity?.status || "running").toLowerCase()));
   const finishedAt = active ? "" : lastDate(orderedRuns.map((run) => run.finished_at || run.activity?.finished_at));
-  const gapRounds = orderedRuns.flatMap((run) => projectedGapRounds(run)).sort(compareGapRounds);
+  const seenRounds = new Set();
+  const gapRounds = orderedRuns.flatMap((run) => projectedGapRounds(run)).filter(round => {
+    if (!round.round_id) return true;
+    if (seenRounds.has(round.round_id)) return false;
+    seenRounds.add(round.round_id); return true;
+  }).sort(compareGapRounds);
   const endMs = finishedAt ? timestamp(finishedAt) : Number(now);
   const startMs = timestamp(startedAt);
   return {
@@ -50,6 +55,7 @@ function projectedGapRounds(run) {
 
 function normalizeRound(run, round, projectionSource) {
   return {
+    round_id: String(round.round_id || ""),
     run_id: String(run.id || ""),
     round_index: Number(round.round_index || 0),
     case_id: String(round.case_id || ""),

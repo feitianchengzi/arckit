@@ -26,7 +26,7 @@ export function createWorkbenchAgentBridge({ coordinator, getAccountScope, tools
             if(request.method==='initialize')result={protocolVersion:['2024-11-05','2025-03-26','2025-06-18'].includes(request.params?.protocolVersion)?request.params.protocolVersion:'2025-03-26',capabilities:{tools:{}},serverInfo:{name:'arcorbit_workbench',version:'1.0.0'},instructions};
             else if(request.method==='tools/list')result={tools};
             else if(request.method==='tools/call') {
-              try {const value=await coordinator.invokeTool(grant.taskId,{tool:request.params?.name,arguments:request.params?.arguments||{}});result={content:[{type:'text',text:JSON.stringify(value)}]};}
+              try {const value=await coordinator.invokeTool(grant.taskId,{tool:request.params?.name,arguments:request.params?.arguments||{}},grant);result={content:[{type:'text',text:JSON.stringify(value)}]};}
               catch(error){result={isError:true,content:[{type:'text',text:error.message}]};}
             } else if(request.method==='resources/list')result={resources:[]};
             else if(request.method==='resources/templates/list')result={resourceTemplates:[]};
@@ -35,7 +35,7 @@ export function createWorkbenchAgentBridge({ coordinator, getAccountScope, tools
             else {res.end(JSON.stringify({jsonrpc:'2.0',id:request.id,error:{code:-32601,message:'Method not found'}}));return;}
             res.end(JSON.stringify({jsonrpc:'2.0',id:request.id,result}));
           } else {
-            const result=await coordinator.invokeTool(grant.taskId,request);
+            const result=await coordinator.invokeTool(grant.taskId,request,grant);
             res.end(JSON.stringify({ok:true,result}));
           }
         }catch(error){res.statusCode=400;res.end(JSON.stringify({ok:false,error:error.message}));}

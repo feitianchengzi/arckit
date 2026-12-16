@@ -84,7 +84,7 @@
     else
       tasks = tasks.filter(
         (t) =>
-          (s.listFilter === "archived" ? t.archived : !t.archived) &&
+          !t.unassociated && (s.listFilter === "archived" ? t.archived : !t.archived) &&
           (!s.listFilter ||
             ["all", "archived"].includes(s.listFilter) ||
             (s.listFilter === "mine" && t.owner === "我") ||
@@ -103,7 +103,7 @@
       tasks
         .map(
           (t) =>
-            `<button class="workrow ${s.selected === t.id ? "selected" : ""}" data-act="select" data-id="${t.id}" aria-label="${e(t.title)}，${e(M.status(t))}" title="${e(t.title)}"><span class="marquee-window"><strong class="marquee-text">${e(t.title)}</strong></span><small><span>#${t.id} · ${e(t.owner)}</span><span>${e(t.archived ? "已归档" : M.status(t))}</span></small></button>`,
+            `<button class="workrow ${s.selected === t.id ? "selected" : ""}" data-act="select" data-id="${t.id}" aria-label="${e(t.title)}，${e(M.status(t))}" title="${e(t.title)}"><span class="marquee-window"><strong class="marquee-text">${e(t.title)}</strong></span><small><span>${t.unassociated ? "未关联待办" : "#" + t.id + " · " + e(t.owner)}</span><span>${e(t.unassociated ? "对话" : t.archived ? "已归档" : M.status(t))}</span></small></button>`,
         )
         .join("") ||
       `<p class="muted list-empty">${s.listMode === "chat" ? "暂无匹配的对话" : "暂无匹配的待办"}</p>`;

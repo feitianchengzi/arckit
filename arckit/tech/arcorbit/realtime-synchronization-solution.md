@@ -53,6 +53,8 @@ Workshop PostgreSQL 保存 `project_events`：
 
 服务端在 `project_member.deleted` 事件提交后先向目标用户的现有连接投递该撤销事件，再从项目房间移除该用户连接；`project.deleted` 会在事件投递后关闭整个项目房间。成员变化的 subject 身份来自事件记录，不从自由 JSON 文本推断。
 
+同事协同使用账号级 WebSocket `GET /workshop/v1/user/task-consultations/ws` 和重放接口 `GET /workshop/v1/user/task-consultations/events`。`consultation_events` 独立于项目事件日志，与协同 mutation 同事务写入，按认证账号和当前项目成员关系读取。Workshop Broker 复用 PostgreSQL LISTEN 连接接收独立通知频道，按账号房间投递，并为两条日志分别维护游标和三十天保留窗口。ArcOrbit 通过同一个重连与重放实现维护独立的收件箱游标，作用域包括 Workshop 服务和账号。
+
 ## Website 消费
 
 Website 保留项目页面的一项目一连接模型。页面在 `system.connected` 后从项目级本地游标补取事件；没有游标或游标过期时使项目相关查询全部失效。实时事件与补取事件按 ID 去重，300 毫秒窗口继续合并 React Query invalidation。网络恢复、页面重新可见或访问 token 临近刷新窗口时主动重建连接。

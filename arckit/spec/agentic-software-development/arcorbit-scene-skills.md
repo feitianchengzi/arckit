@@ -20,7 +20,7 @@ Setup Readiness 负责内置 Skills 的首次安装、更新、内容漂移恢�
 
 `arcforge-on-demand` 是 ArcForge Provider 随 ArcOrbit 提供的内置入口，默认直接发现，可以停用，不能设置为按需加载自身。该入口只在用户显式调用或宿主程序显式配置调用时工作；可见、已安装或位于按需集合均不构成调用授权。
 
-Automation 固定直接发现官方 `using-arckit`，不能停用或替换。Chat 可独立配置该官方核心。所有场景拒绝第三方同名核心覆盖，但该保护不把用户同名目录纳入 Engineering 管理。
+Automation 按所选 Auto 能力锁定其声明的依赖为直接发现；默认 Arckit Auto 需要官方 `using-arckit` 与 `arckit-development-ledger`，不能单独停用或替换。Chat 可独立配置该官方核心。所有场景拒绝第三方同名核心覆盖，但该保护不把用户同名目录纳入 Engineering 管理。
 
 ## 页面与操作
 
@@ -55,6 +55,10 @@ Chat 在下一条消息边界读取新的内置 Skill 配置，必要时重建 a
 - snapshot、计数、搜索、筛选和错误信息只包含可信 `builtin:*` Skills。
 - Renderer 即使收到混合来源 payload 也只投影内置 Skills；直接 IPC 写入非内置 id 被拒绝。
 - 页面不存在本地导入、第三方替换、来源筛选或用户 Skill 删除入口。
-- Chat 与 Automation 分别保存内置使用方式；Automation 核心始终锁定，恢复默认只影响内置配置。
+- Chat 与 Automation 分别保存内置使用方式；Automation 所选 Auto 能力声明的依赖始终锁定，恢复默认只影响内置配置。
 - 无内置同名冲突的用户级和项目级 Skills 保持 Codex 原生可用性；同名副本只受运行信任边界的线程级抑制，Engineering 操作不修改其全局配置或文件。
 - 紧凑列表、摘要计数、搜索、状态筛选、键盘焦点、窄窗口布局、加载和失败恢复具有行为级验证。
+
+## Auto 能力选择
+
+Automation 场景提供 Auto 能力选择，默认 Arckit Auto，使用 using-arckit 与 arckit-development-ledger。可选项来自受信配置目录，保存受 revision 保护，不授权执行。依赖缺失时拒绝保存或启动；当前运行固定已选配置，后续任务使用新配置。

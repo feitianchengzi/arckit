@@ -18,4 +18,8 @@ test("State Kernel isolates 50 MB history and passes the three-lane 30-minute eq
   assert.ok(result.streaming.equivalent_logical_core_cpu_percent < 20);
   assert.ok(result.streaming.event_loop_p99_ms < 50);
   assert.ok(result.streaming.heap_delta_bytes < 64 * 1024 * 1024);
+  for (const reads of result.workbench_reads) {
+    assert.ok(reads.scoped.next_event_loop_turn_p95_ms < reads.full_snapshot.next_event_loop_turn_p95_ms);
+    assert.ok(reads.scoped.next_event_loop_turn_p95_ms < 100);
+  }
 });

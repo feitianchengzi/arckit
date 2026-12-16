@@ -100,7 +100,7 @@ export function createCodexAppServerAdapter(adapterOptions = {}) {
 
       try {
         if (!client) {
-          client = createClient(projectRoot, effectiveOptions);
+          client = createClient(projectRoot, { ...effectiveOptions, env: effectiveOptions.resolveProcessEnvironment ? await effectiveOptions.resolveProcessEnvironment() : effectiveOptions.env });
           initializedProjectRoot = resolve(projectRoot);
           client.onNotification((message) => {
             rememberTokenUsage(message, latestUsageByThread);

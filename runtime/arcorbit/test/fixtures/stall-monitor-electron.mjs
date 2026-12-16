@@ -21,7 +21,7 @@ try {
   const directory = join(base, 'stalls');
   monitor = createStallMonitor({ directory, version: app.getVersion(), getMetrics: () => app.getAppMetrics(), timing: { thresholdMs: 1000, tickMs: 100, recoveryMs: 500 } });
   ipcMain.on('arckit:appearance-initial', event => { event.returnValue = { preference: 'light', resolved: 'light' }; });
-  ipcMain.on('arckit:stall-heartbeat', (_event, active) => monitor.rendererBeat(active));
+  ipcMain.on('arckit:stall-heartbeat', (_event, active, sentAt, longestTask) => monitor.rendererBeat(active, sentAt, longestTask));
   win = new BrowserWindow({ show: true, width: 500, height: 300, webPreferences: { backgroundThrottling: false, preload: join(here, '../../desktop/preload.cjs'), contextIsolation: true } });
   await win.loadURL('data:text/html,<title>Stall heartbeat test</title><p>Diagnostic integration test</p>');
   await pause(1200);
@@ -31,6 +31,7 @@ try {
   const mainFiles = (await readdir(directory)).filter(name => name.endsWith('.json'));
   const mainRecord = JSON.parse(await readFile(join(directory, mainFiles[0]), 'utf8'));
   assert.equal(mainRecord.source, 'main');
+  assert.ok(mainRecord.max_main_tick_gap_ms >= 1500);
   assert.equal(mainRecord.cpu_profile.status, 'captured', JSON.stringify(mainRecord.cpu_profile));
   assert.ok(mainRecord.cpu_profile.top.some(x=>x.stack.some(frame=>frame.fn==='simulatedElectronMainWork')), JSON.stringify(mainRecord.cpu_profile));
   assert.ok(Date.parse(mainRecord.metrics_after.at) >= Date.parse(mainRecord.recovered_at));
@@ -42,6 +43,10 @@ try {
   let reports;
   await until(async () => { reports = await monitor.pending(); return reports.length > 0; });
   assert.equal(reports[0].source, 'renderer');
+  const rendererRecord = JSON.parse(reports[0].content);
+  assert.ok(rendererRecord.max_renderer_tick_gap_ms >= 1500);
+  assert.ok(rendererRecord.max_main_tick_gap_ms < 1000);
+  assert.ok(rendererRecord.max_renderer_long_task_ms >= 1500);
   checks.push('Production sandbox preload detects a real renderer block');
   win.destroy(); await monitor.close(); monitor = null;
   const records = createStallRecords({directory});

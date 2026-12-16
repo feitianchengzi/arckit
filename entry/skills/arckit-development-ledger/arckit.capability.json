@@ -42,7 +42,9 @@
     "loop_snapshot": "scripts/loop-snapshot.mjs",
     "case_control": "scripts/runtime-case-control.mjs",
     "case_transition": "scripts/case-transition.mjs",
-    "writeback": "scripts/runtime-writeback.mjs"
+    "writeback": "scripts/runtime-writeback.mjs",
+    "auto_state": "scripts/auto-state.mjs",
+    "case_command": "scripts/case-command.mjs"
   },
   "summary": "Maintains Project decisions/invariants/advancement, Case facts/impacts/dynamic gaps, Iteration aggregation, and deterministic one-claim transitions with complete invariant assessment.",
   "input_facts": [

@@ -87,7 +87,7 @@
   const project = () => setup().projects.find((p) => p.id === M.s.project);
   const button = (a, label, cls = "", attrs = "") =>
     `<button type="button" data-project="${a}" class="${cls}" ${attrs}>${label}</button>`;
-  const ownTasks = () => M.s.tasks.filter((t) => t.project === M.s.project);
+  const ownTasks = () => M.s.tasks.filter((t) => t.project === M.s.project && !t.unassociated);
   function head(title, description, actions = "") {
     return `<header class="top page-top">${b("nav", icon("menu"), "quiet mobile-nav", 'aria-label="工作列表"')}<div class="grow"><h1>${title}</h1><div class="meta">${e(project().name)} · ${description}</div></div>${actions}</header>`;
   }
@@ -250,6 +250,7 @@
     s.projectContexts[s.project] = {
       selected: s.selected,
       newDraft: s.newDraft,
+      associateTask: s.associateTask !== false,
       dock: structuredClone(s.dock || {}),
       search: s.search,
     };
@@ -259,6 +260,7 @@
       ? c.selected
       : s.tasks.find((t) => t.project === id)?.id || null;
     s.newDraft = c?.newDraft || "";
+    s.associateTask = c?.associateTask !== false;
     s.dock = c?.dock || {
       tab: "task",
       file: "",

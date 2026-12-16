@@ -1,3 +1,5 @@
+import { normalizeNetworkSettings, publicNetworkSettings } from '../network-settings.mjs';
+import { buildNetworkEnv } from '../network-context.mjs';
 import { beginStallOperation, traceStallOperation } from './stall-operations.mjs';
 import { normalizeChatContext } from '../chat-context.mjs';
 import { normalizeCodexSettings } from "../codex-model-settings.mjs";
@@ -548,12 +550,15 @@ export function defaultChatState() {
 export function normalizeChatState(value = {}) {
   const draft = value.draft && typeof value.draft === "object" && !Array.isArray(value.draft) ? value.draft : {};
   return {
+    consultations: value.consultations && typeof value.consultations === "object" ? value.consultations : {},
+    consultation_pending: value.consultation_pending && typeof value.consultation_pending === "object" ? value.consultation_pending : {},
     task_sources:value.task_sources && typeof value.task_sources=== "object" ? value.task_sources : {},
     selected_session_id: String(value.selected_session_id || ""),
     draft: {
       project_id: String(draft.project_id || ""),
       text: String(draft.text || "").slice(0, 100_000),
       native_context:normalizeChatContext(draft.native_context),
+      auto_associate_task:draft.auto_associate_task !== false,
       model: String(draft.model || ""),
       reasoning_effort: String(draft.reasoning_effort || ""),
       updated_at: String(draft.updated_at || "")
@@ -789,6 +794,8 @@ function normalizeTaskSyncProject(value, projectId) {
     last_event_at: String(value.last_event_at || ""),
     last_refreshed_at: String(value.last_refreshed_at || value.synced_at || ""),
     updated_at: String(value.updated_at || ""),
+    retry_at: String(value.retry_at || ""),
+    connection_status: ["connected", "disconnected"].includes(value.connection_status) ? value.connection_status : "unknown",
     error: String(value.error || "")
   };
 }
@@ -813,10 +820,7 @@ export function normalizeWorkset(value) {
 export function defaultSettings() {
   return {
     codex: normalizeCodexSettings(),
-    codex_proxy: {
-      enabled: false,
-      url: "http://127.0.0.1:7890"
-    },
+    network: normalizeNetworkSettings(),
     task_source: {
       enabled: true,
       base_url: DEFAULT_WORKSHOP_BASE_URL,
@@ -840,18 +844,12 @@ export function defaultSettings() {
 
 export function normalizeSettings(settings = {}) {
   const defaults = defaultSettings();
-  const proxy = settings.codex_proxy && typeof settings.codex_proxy === "object"
-    ? settings.codex_proxy
-    : {};
   const taskSource = settings.task_source && typeof settings.task_source === "object"
     ? settings.task_source
     : {};
   return {
     codex: normalizeCodexSettings(settings.codex),
-    codex_proxy: {
-      enabled: Boolean(proxy.enabled),
-      url: String(proxy.url || defaults.codex_proxy.url).trim() || defaults.codex_proxy.url
-    },
+    network: normalizeNetworkSettings(settings),
     task_source: normalizeTaskSourceSettings({
       ...defaults.task_source,
       ...taskSource,
@@ -867,7 +865,7 @@ export function publicSettings(settings = {}) {
   const exposesDebugHeaders = taskSource.auth_mode === "headers";
   return {
     codex: normalized.codex,
-    codex_proxy: normalized.codex_proxy,
+    network: publicNetworkSettings(normalized.network),
     task_source: {
       enabled: taskSource.enabled,
       base_url: taskSource.base_url,
@@ -987,7 +985,7 @@ function normalizeActiveTask(value, persistedLaneKey = "") {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const caseStatuses = new Set(["unbound", "unknown", "active", "resolved"]);
   const closeoutStatuses = new Set(["pending", "running", "completed", "failed"]);
-  const remoteCompletionStatuses = new Set(["pending", "writing", "failed"]);
+  const remoteCompletionStatuses = new Set(["pending", "writing", "failed", "awaiting_sync"]);
   const caseId = String(value.case_id || "");
   const workspaceKey = String(value.workspace_key || value.local_project_id || value.local_project_path || persistedLaneKey || value.project_id || "").trim();
   if (!workspaceKey) return null;
@@ -1075,18 +1073,8 @@ export function normalizeAcceptanceFeedbackItem(value) {
   };
 }
 
-export function buildRuntimeEnv(baseEnv, settings) {
-  const proxy = normalizeSettings(settings).codex_proxy;
-  if (!proxy.enabled) {
-    return baseEnv;
-  }
-  return {
-    ...baseEnv,
-    HTTP_PROXY: proxy.url,
-    HTTPS_PROXY: proxy.url,
-    http_proxy: proxy.url,
-    https_proxy: proxy.url
-  };
+export function buildRuntimeEnv(baseEnv, settings, consumer = 'codex') {
+  return buildNetworkEnv(baseEnv, settings, consumer);
 }
 
 export function ensureProjectSession(store, projectIdValue) {
@@ -1260,6 +1248,8 @@ function normalizeAutomationError(value) {
     status: Number(value.status || 0),
     message: String(value.message || "Task source error"),
     project_id: String(value.project_id || ""),
+    ...(Number(value.retry_at) > 0 ? { retry_at: Number(value.retry_at) } : {}),
+    ...(Number(value.retry_after_ms) > 0 ? { retry_after_ms: Number(value.retry_after_ms) } : {}),
     section: String(value.section || "")
   };
 }

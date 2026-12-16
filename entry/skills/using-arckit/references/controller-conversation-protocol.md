@@ -10,11 +10,12 @@ trusted ledger snapshot
 -> compare persisted ready candidates with necessary work exposed in this turn
 -> check local prerequisites, then select the concrete missing result with greatest advancement value; declare selection_assessment
 -> select a candidate or define one Agent-owned, ready, current-turn fresh Gap
--> use new facts to resolve the selected deficit; record other necessary deficits without resolving them
--> transition records progress and either resolves that acceptance claim or leaves the same Gap open for continuation
+-> continuously act and absorb feedback for the selected result; preserve recovery context as needed
+-> same goal/premises/acceptance: continue without a new opening or transition
+-> accepted result, material decision change, or durable fact/obligation to commit: transition; unresolved work remains open
 -> trusted ledger audit/writeback -> user-visible round closeout
 -> post-commit trusted snapshot receipt
--> user-visible fresh-read; independently judge the next turn
+-> user-visible fresh-read; independently judge the next semantic Loop (not the next Chat turn)
 ```
 
 协议恢复分支不创建 Case/Gap、不推进产品状态；它只恢复 canonical ledger 在当前协议下的可读性。恢复后从原始用户意图重新进入正常分支，不复用恢复前的 revision 或 candidate。

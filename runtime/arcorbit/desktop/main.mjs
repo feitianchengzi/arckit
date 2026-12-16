@@ -1,8 +1,12 @@
 import "../src/desktop-env.mjs";
+import { randomUUID } from 'node:crypto';
+import { createNetworkContext } from '../src/network-context.mjs';
+import { configuredProxy } from '../src/network-settings.mjs';
 import { tracedIpcHandler } from '../src/desktop/stall-operations.mjs';
 import { createStallMonitor } from '../src/desktop/stall-monitor.mjs';
 import { createTaskConversation } from '../src/task-conversation.mjs';
 import { createChatNative } from '../src/chat-native.mjs';
+import { createChatConsultations } from '../src/chat-consultations.mjs';
 import { createChatFiles } from '../src/chat-files.mjs';
 import { createChatGit } from '../src/chat-git.mjs';
 import { createChatFilesLeaveGuard } from './chat-files-leave.mjs';
@@ -11,7 +15,7 @@ import { createAppearance, appearanceBackground, registerAppearanceIpc } from '.
 import { createSoftwareCapabilities } from '../src/workbench/software-capabilities.mjs';
 import { createProjectWorkbench } from '../src/workbench/coordinator.mjs';
 import { createWorkbenchAgentBridge } from '../src/workbench/agent-bridge.mjs';
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme, powerMonitor, session, shell, utilityProcess, WebContentsView } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, net, powerMonitor, session, shell, utilityProcess, WebContentsView } from "electron";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { readFile, stat, writeFile } from "node:fs/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -21,10 +25,12 @@ import { createReleaseCoordinator } from "../src/release/release-coordinator.mjs
 import { createProductCoordinator } from "../src/product-coordinator.mjs";
 import { createChatCoordinator } from "../src/chat-coordinator.mjs";
 import { createAutomationCoordinator } from "../src/automation-coordinator.mjs";
+import { createScheduledTaskService } from "../src/scheduling/service.mjs";
+import { createScheduledTaskManagement } from "../src/scheduling/management.mjs";
+import { createScheduledTaskDispatcher, scheduledWorkspaceBusy } from "../src/scheduling/dispatch.mjs";
 import { createCodexExecutableResolver } from "../src/codex-executable-resolver.mjs";
 import { activeCodexOwnersFromStore, codexProbeFromSetupSnapshot, createCodexSetupManager, runControlledProcess } from "../src/codex-setup-manager.mjs";
 import {
-  buildCodexSetupNetworkEnv,
   createCodexUpdateChecker,
   inspectCodexOwnerCapabilities,
   resolveCodexInstallationOwners
@@ -77,9 +83,17 @@ if (rendererLoadSmoke && rendererSmokeUserData) {
 let mainWindow;
 let appearance;
 let runManager;
+let networkContext;
 let automationCoordinator;
+let scheduledTaskService;
+let scheduledTaskManagement;
+let scheduledTaskDispatcher;
+let scheduledTaskAccountScope;
+let scheduledTaskTimer;
+let scheduledTaskReconciliation;
 let chatCoordinator;
 let chatNative;
+let chatConsultations;
 let chatFiles;
 let chatGit;
 const chatFilesLeave=createChatFilesLeaveGuard(()=>mainWindow);
@@ -96,6 +110,8 @@ let codexSetupManager;
 let productFeedbackService;
 let imageViewer;
 let workshopRealtimeAdapter;
+let consultationRealtimeAdapter;
+let reconcileConsultationRealtime;
 let workSyncCoordinator;
 let quitAfterCleanup = false;
 let syncTimer;
@@ -126,6 +142,7 @@ app.whenReady().then(async () => {
   }
   runManager = createDesktopRunManager({
     getTaskAgentEnvironment: input => workbenchAgentBridge?.environment(input) || {},
+    getTaskChatAccountScope: view => workbenchAccountScope(view),
     runtimeRoot,
     runtimeCwd: app.isPackaged ? process.resourcesPath : runtimeRoot,
     dataDir: join(app.getPath("userData"), "runtime"),
@@ -135,7 +152,30 @@ app.whenReady().then(async () => {
   });
   // Warm legacy ownership metadata off the main thread before a history click.
   void runManager.warmConversationIndex().catch(() => {});
+  networkContext = createNetworkContext({
+    getSettings: () => runManager.getInternalSettings(), applicationSession: session.defaultSession,
+    requestFactory: options => net.request(options),
+    makeTestSession: () => session.fromPartition(`proxy-test-${randomUUID()}`)
+  });
+  try { await networkContext.applyApplication(); }
+  catch { console.error('应用代理配置未应用，请在网络与代理设置中修复。'); }
+  void networkContext.status().catch(() => {});
+  powerMonitor.on('resume', () => networkContext.invalidate());
+  app.on('login', async (event, webContents, _details, authInfo, callback) => {
+    if (!authInfo.isProxy) return;
+    event.preventDefault();
+    try {
+      // Only the application session can use application proxy credentials.
+      if (webContents && webContents.session !== session.defaultSession) return callback();
+      const config = configuredProxy(await runManager.getInternalSettings(), 'application');
+      if (config.mode !== 'manual') return callback();
+      const url = new URL(config.manual_url);
+      if (url.hostname !== authInfo.host || Number(url.port || (url.protocol === 'https:' ? 443 : 80)) !== authInfo.port) return callback();
+      callback(decodeURIComponent(url.username), decodeURIComponent(url.password));
+    } catch { callback(); }
+  });
   workshopService = createWorkshopTaskSource({
+    fetchImpl: (url, init) => networkContext.fetch(url, init),
     readSettings: () => runManager.getTaskSourceSettings(),
     saveSettings: (settings) => runManager.replaceTaskSourceSettings(settings)
   });
@@ -175,28 +215,16 @@ app.whenReady().then(async () => {
     getProjectRoots: async () => (await runManager.readDesktopStore()).projects.map(project => project.path)
   });
   sceneSkillManager.onEvent(snapshot => { if (!mainWindow?.isDestroyed()) mainWindow?.webContents.send('arckit:engineering-event', snapshot); });
-  const codexNetworkSession = session.fromPartition("persist:arcorbit-codex-setup");
-  let codexProxyAuthority = "";
-  const getCodexNetworkContext = async () => {
-    const settings = await runManager.getSettings();
-    const proxy = settings.codex_proxy || {};
-    const authority = proxy.enabled ? String(proxy.url || "").trim() : "direct";
-    if (authority !== codexProxyAuthority) {
-      await codexNetworkSession.setProxy(authority === "direct"
-        ? { mode: "direct" }
-        : { mode: "fixed_servers", proxyRules: authority });
-      codexProxyAuthority = authority;
-    }
-    return {
-      env: buildCodexSetupNetworkEnv(process.env, proxy),
-      fetchImpl: (url, init) => codexNetworkSession.fetch(url, init)
-    };
-  };
+  const getApplicationNetworkContext = async () => ({
+    env: await networkContext.environment(process.env, 'application'),
+    fetchImpl: (url, init) => networkContext.fetch(url, init)
+  });
   codexSetupManager = createCodexSetupManager({
     probeExecutable: (input) => codexExecutableResolver.probe(input),
     preferStandalone: () => codexExecutableResolver.preferStandalone(),
     activeOwners: async () => activeCodexOwnersFromStore(await runManager.readDesktopStore()),
-    getNetworkContext: getCodexNetworkContext,
+    getNetworkContext: getApplicationNetworkContext,
+    getAgentNetworkContext: async () => ({ env: await networkContext.environment(process.env, 'codex') }),
     ownerResolver: (installations, context) => resolveCodexInstallationOwners({ installations, ...context }),
     capabilityInspector: (context) => inspectCodexOwnerCapabilities(context),
     updateChecker: createCodexUpdateChecker({ processRunner: runControlledProcess }),
@@ -211,7 +239,7 @@ app.whenReady().then(async () => {
     acceptedSessionKinds:['chat','automation-task'],
     authorizeSession:(session,context)=>chatNative?.authorizeSession(session,context) ?? true,
     getTurnContext: input => chatNative.turnContext(input),
-    onTurnSettled:async ({sessionId})=>{await chatNative?.settled(sessionId);await projectWorkbench?.settleChat(sessionId);},
+    onTurnSettled:async ({sessionId,requestId,cancelled})=>{await chatNative?.settled(sessionId);await projectWorkbench?.settleChat({sessionId,requestId,cancelled});},
     getCodexExecutable: () => codexExecutableResolver.getResolved(),
     setupReadinessPreflight: async (projectRoot) => {
       await codexSetupManager.assertReady();
@@ -223,7 +251,9 @@ app.whenReady().then(async () => {
     if (!mainWindow?.isDestroyed()) mainWindow.webContents.send("arckit:chat-event", event);
   });
   runManager.onEvent(event => {
-    if (['run.started', 'run.finished', 'run.activity_changed', 'run.conversation_changed'].includes(event.type)) chatCoordinator.notifyConversation(event.session_id || event.owner?.session_id || event.run?.session_id || '');
+    const sessionId = event.session_id || event.owner?.session_id || event.run?.session_id || '';
+    if (['run.started', 'run.finished'].includes(event.type)) chatCoordinator.notifyExecution(sessionId);
+    else if (['run.activity_changed', 'run.conversation_changed'].includes(event.type)) chatCoordinator.notifyConversation(sessionId);
   });
   automationCoordinator = createAutomationCoordinator({
     runManager,
@@ -234,15 +264,23 @@ app.whenReady().then(async () => {
       return skillProvisioningManager.assertReady(projectRoot);
     },
     cliLauncher: createInteractiveCodexCliLauncher({
-      getCodexExecutable: () => codexExecutableResolver.getResolved()
+      getCodexExecutable: () => codexExecutableResolver.getResolved(),
+      getEnvironment: () => networkContext.environment(process.env, 'codex')
     })
   });
   workshopRealtimeAdapter = createWorkshopRealtimeAdapter({
+    getSocketOptions: async () => ({ agent: networkContext.websocketAgent }),
     taskSource: workshopService,
-    readProjectState: (projectId) => workSyncCoordinator.getRealtimeProjectState(projectId),
+    readProjectState: (projectId) => workSyncCoordinator.getRealtimeCursor(projectId),
     writeProjectState: (projectId, update) => workSyncCoordinator.updateRealtimeProjectState(projectId, update),
     onInvalidate: async (projectId, { event_types: eventTypes = [] } = {}) => {
-      await workSyncCoordinator.invalidateProject(projectId, { event_types: eventTypes });
+      if (eventTypes.some(type => ['consultation.changed', 'task.deleted', 'project.deleted', 'project_member.deleted'].includes(type))) {
+        notifyConsultationChange();
+      }
+      const taskEvents = eventTypes.filter(type => type !== 'consultation.changed');
+      if (!eventTypes.length || taskEvents.length) {
+        await workSyncCoordinator.invalidateProjectState(projectId, { event_types: taskEvents });
+      }
     },
     // 桥3：客户反馈消息经硬关联门控注入同一线程；派发失败由适配器内部消化。
     onFeedbackEvent: async (_projectId, event) => {
@@ -262,14 +300,18 @@ app.whenReady().then(async () => {
     workSync: workSyncCoordinator,
     automationCoordinator
   });
-  const workbenchAccountScope = async () => {
+  const workbenchAccountScope = async (view) => {
     const auth = await workshopService.getAuthStatus();
     if (!auth.authenticated) return '';
     const settings = await runManager.getTaskSourceSettings();
-    const projection = await workSyncCoordinator.getSnapshot();
-    if(settings.user_id && String(settings.user_id)!==String(projection.user?.id))return '';
-    return projection.user?.id ? `${settings.base_url}:${projection.user.id}` : '';
+    const captured = view?.state?.settings?.task_source;
+    if (captured && ["base_url", "user_id", "session_id", "auth_state"].some(key => captured[key] !== settings[key])) return "";
+    const userId = await workSyncCoordinator.querySnapshot(work => work.user?.id, {}, view);
+    if (!userId || (settings.user_id && String(settings.user_id) !== String(userId))) return "";
+    return `${settings.base_url}:${userId}`;
   };
+  scheduledTaskService = createScheduledTaskService({ dataDir: join(app.getPath("userData"), "scheduled-tasks") });
+  scheduledTaskAccountScope = workbenchAccountScope;
   const softwareCapabilities=createSoftwareCapabilities({platform:()=>platformCoordinator,release:()=>releaseCoordinator,product:()=>productCoordinator,engineering:()=>sceneSkillManager,getAccountScope:workbenchAccountScope,
     confirm:async request=>(await dialog.showMessageBox(mainWindow,{type:'question',title:'Agent 请求调用软件能力',message:`${request.name} · 事情 #${request.task_id}`,detail:JSON.stringify(request.input,null,2),buttons:['取消','允许一次'],defaultId:0,cancelId:0})).response===1});
   projectWorkbench = createProjectWorkbench({
@@ -282,7 +324,107 @@ app.whenReady().then(async () => {
     setupReadinessPreflight: async root => { await codexSetupManager.assertReady(); return skillProvisioningManager.assertReady(root); },
     resolveSceneSkills: root => sceneSkillManager.resolveScene('chat', root)
   });
-  chatNative=createChatNative({listProjectMembers:id=>workshopService.platform.listProjectMembers(id),runManager,workSync:workSyncCoordinator,workbench:projectWorkbench,automation:automationCoordinator,chat:chatCoordinator,getAccountScope:workbenchAccountScope,resolveSceneSkills:root=>sceneSkillManager.resolveScene('chat',root)});
+  projectWorkbench.onEvent(event => {
+    if (event.type === 'decision.changed' && mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('arckit:work-sync-event', event);
+    }
+  });
+  chatConsultations=createChatConsultations({
+    platform: workshopService.platform, runManager, getAccountScope: workbenchAccountScope,
+    onChange: notifyConsultationChange,
+    confirm: async preview => (await dialog.showMessageBox(mainWindow, {
+      type: 'question', title: preview.title,
+      message: [preview.to, preview.subject].filter(Boolean).join(' · ') || preview.title,
+      detail: [preview.related_task_id ? `关联待办 #${preview.related_task_id}` : '', preview.content || ''].filter(Boolean).join('\n\n'),
+      buttons: ['取消', '确认'], defaultId: 0, cancelId: 0,
+    })).response === 1,
+  });
+  let inboxScope = '';
+  let inboxCursor = 0;
+  consultationRealtimeAdapter = createWorkshopRealtimeAdapter({
+    taskSource: {
+      realtimeConnection: workshopService.consultationRealtimeConnection,
+      listProjectEvents: workshopService.listConsultationEvents,
+    },
+    getSocketOptions: async () => ({ agent: networkContext.websocketAgent }),
+    readProjectState: async scope => ({ cursor: scope === inboxScope ? inboxCursor : 0 }),
+    writeProjectState: async (scope, update) => {
+      if (scope === inboxScope && update.cursor !== undefined) inboxCursor = update.cursor;
+    },
+    onInvalidate: async (scope, { event_types: types }) => {
+      if (types.some(type => type.startsWith('system.')) && scope === inboxScope) {
+        const snapshot = await chatConsultations.list({ scope });
+        if (scope === inboxScope) notifyConsultationChange({ scope, snapshot });
+      }
+    },
+    onEvents: async (scope, events) => {
+      if (scope !== inboxScope || scope !== await workbenchAccountScope()) return;
+      const requests = events.filter(event => event.event === 'consultation.updated' &&
+        event.data?.id && event.data.project_id === event.project_id).map(event => event.data);
+      if (!requests.length) return;
+      const summaries = await chatConsultations.decorate(requests, scope);
+      if (scope === inboxScope) notifyConsultationChange({ scope, requests: summaries });
+    },
+  });
+  reconcileConsultationRealtime = async () => {
+    const scope = await workbenchAccountScope();
+    if (scope === inboxScope) return;
+    inboxScope = scope;
+    inboxCursor = 0;
+    await consultationRealtimeAdapter.updateProjects(scope ? [scope] : []);
+  };
+  chatNative=createChatNative({release:(...args)=>releaseCoordinator.projectTool(...args),consultations:chatConsultations,listProjectMembers:id=>workshopService.platform.listProjectMembers(id),runManager,workSync:workSyncCoordinator,workbench:projectWorkbench,automation:automationCoordinator,chat:chatCoordinator,getAccountScope:workbenchAccountScope,resolveSceneSkills:root=>sceneSkillManager.resolveScene('chat',root),
+    scheduledPlans:{
+      projects: scope => scheduledTaskManagement.projects(scope),
+      createFromChat: (input, context) => scheduledTaskManagement.createFromChat(input, context)
+    }
+  });
+  scheduledTaskDispatcher = createScheduledTaskDispatcher({
+    service: scheduledTaskService,
+    async authorize({ accountScope, projectId, workspaceId }) {
+      if (quitAfterCleanup) return false;
+      const view = await runManager.captureDesktopStateView();
+      if (await workbenchAccountScope(view) !== accountScope ||
+          view.state.automation.project_bindings?.[projectId] !== workspaceId ||
+          !view.state.projects.some(project => project.id === workspaceId)) return false;
+      return workSyncCoordinator.querySnapshot(work => (
+        work.project_catalog || work.projects || []
+      ).some(project => String(project.id) === projectId), {}, view);
+    },
+    async workspaceBusy(workspaceId, sessionId) {
+      return scheduledWorkspaceBusy(await runManager.readDesktopChatMetadata(), workspaceId, sessionId);
+    },
+    createTask: (input, scope) => workshopService.platform.createScheduledTask(input, scope),
+    openTask: (input, scope) => chatNative.openScheduledTask(input, scope),
+    sendScheduled: input => chatCoordinator.sendScheduled(input),
+    readTurn: input => chatCoordinator.readScheduledTurn(input),
+    completeTask: input => chatNative.completeScheduledTask(input),
+    startAuto: input => chatNative.startScheduledAuto(input),
+    observeAuto: (input, executionId) => chatNative.observeScheduledAuto(input, executionId),
+    stopTurn: input => chatCoordinator.stopScheduled(input)
+  });
+  scheduledTaskManagement = createScheduledTaskManagement({
+    service: scheduledTaskService,
+    async getContext() {
+      const view = await runManager.captureDesktopStateView();
+      const scope = await workbenchAccountScope(view);
+      if (!scope) return null;
+      const local = new Map(view.state.projects.map(project => [project.id, project.name]));
+      const projects = await workSyncCoordinator.querySnapshot(work => (
+        work.project_catalog?.length ? work.project_catalog : work.projects || []
+      ).map(project => {
+        const workspaceId = view.state.automation.project_bindings?.[project.id];
+        return {
+          id: String(project.id), name: project.name,
+          workspace_id: local.has(workspaceId) ? workspaceId : '',
+          workspace_name: local.get(workspaceId) || ''
+        };
+      }), {}, view);
+      return { scope, projects };
+    },
+    openTask: (input, scope) => chatNative.openScheduledTask(input, scope),
+    controlRun: (scope, runId, operation) => scheduledTaskDispatcher.control(scope, runId, operation)
+  });
   chatFiles=createChatFiles({runManager,getAccountScope:workbenchAccountScope,
     authorizeSession:(session,context)=>chatNative.authorizeSession(session,context),
     trashItem:path=>shell.trashItem(path),revealItem:path=>shell.showItemInFolder(path)});
@@ -295,7 +437,6 @@ app.whenReady().then(async () => {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('arckit:chat-git-event', event);
   });
   workbenchAgentBridge = createWorkbenchAgentBridge({coordinator:projectWorkbench,getAccountScope:workbenchAccountScope});
-  projectWorkbench.onEvent(event => { if (!mainWindow?.isDestroyed()) mainWindow?.webContents.send('arckit:project-workbench-event',event); });
   runManager.onEvent(event => { if(event.type==='run.finished') workbenchAgentBridge.revoke(event.run?.id || event.runId); });
   releaseCoordinator = createReleaseCoordinator({
     dataDir: join(app.getPath("userData"), "release"),
@@ -310,9 +451,10 @@ app.whenReady().then(async () => {
       const id = settings.user_id || claims.user_id || claims.sub || settings.username;
       return id ? `${settings.base_url}:${id}` : "";
     },
-    getSettings: () => runManager.getSettings(),
+    getSettings: () => runManager.getInternalSettings(),
     getCodexExecutable: () => codexExecutableResolver.getResolved(),
     assertCodexReady: () => codexSetupManager.assertReady(),
+    resolveSceneSkills: root => sceneSkillManager.resolveScene("chat", root),
     spawnHost: () => utilityProcess.fork(join(runtimeRoot, "src/release/process-host.mjs"), [], { serviceName: "ArcOrbit Terminal", stdio: "pipe" }),
     confirm: async ({title, message, detail}) => (await dialog.showMessageBox(mainWindow, {type:"warning", title, message, detail, buttons:["取消", "执行"], defaultId:0, cancelId:0})).response === 1,
     openPath: async path => { const error = await shell.openPath(path); if(error) throw new Error(error); }
@@ -329,7 +471,7 @@ app.whenReady().then(async () => {
     dataDir: join(app.getPath("userData"), "products"),
     privateRoot: app.getPath("userData"),
     protocol: productProtocol,
-    skillPath: join(productSkillRoot, "SKILL.md"),
+    resolveSceneSkills: root => sceneSkillManager.resolveScene('chat', root),
     getPlatform: () => platformCoordinator.getSnapshot({ sections: ["organizations"] }),
     getAccountScope: async () => {
       const auth = await workshopService.getAuthStatus();
@@ -341,7 +483,7 @@ app.whenReady().then(async () => {
       return id ? `${settings.base_url}:${id}` : "";
     },
     executePlatform: (action, input) => platformCoordinator.executeAction(action, input),
-    getSettings: () => runManager.getSettings(),
+    getSettings: () => runManager.getInternalSettings(),
     getCodexExecutable: () => codexExecutableResolver.getResolved(),
     assertCodexReady: () => codexSetupManager.assertReady(),
     bindWorkspace: async (remoteId, path) => {
@@ -352,7 +494,7 @@ app.whenReady().then(async () => {
       if (workset && !workset.project_ids.map(String).includes(String(remoteId))) {
         await platformCoordinator.updateWorkset({ id: workset.id, project_ids: [...workset.project_ids, String(remoteId)] });
       }
-      await skillProvisioningManager.check({ quiet: true });
+      await checkCombinedSetupReadiness();
     }
   });
   productCoordinator.onEvent(event => {
@@ -381,7 +523,7 @@ app.whenReady().then(async () => {
   workSyncCoordinator.onEvent((event) => {
     if (!mainWindow?.isDestroyed()) mainWindow.webContents.send("arckit:work-sync-event", event);
     if (event.type === "work.changed") {
-      automationCoordinator.handleTaskProjectionChanged(event).catch((error) => console.error("Automation local projection handling failed:", error));
+      automationCoordinator.handleTaskProjectionChanged({ ...event, includeSnapshot: false }).catch((error) => console.error("Automation local projection handling failed:", error));
     }
     scheduleRealtimeSubscriptions();
   });
@@ -446,6 +588,8 @@ app.on("before-quit", async (event) => {
   if (quitAfterCleanup) return;
   quitAfterCleanup = true;
   try {
+    clearInterval(scheduledTaskTimer);
+    await scheduledTaskReconciliation;
     if (syncTimer) {
       clearInterval(syncTimer);
       syncTimer = null;
@@ -455,6 +599,8 @@ app.on("before-quit", async (event) => {
       realtimeSubscriptionTimer = null;
     }
     workshopRealtimeAdapter?.stop();
+    consultationRealtimeAdapter?.stop();
+    workSyncCoordinator?.stop();
     powerMonitor.removeListener("resume", handleSystemResume);
     if (productFeedbackUnreadTimer) {
       clearInterval(productFeedbackUnreadTimer);
@@ -577,9 +723,9 @@ function combinedSetupReadiness(
 
 function registerIpc() {
   const handle = (name, handler) => ipcMain.handle(name, name.startsWith('arckit:stall-') ? handler : tracedIpcHandler(name, handler));
-  ipcMain.on('arckit:stall-heartbeat', (event, active) => {
+  ipcMain.on('arckit:stall-heartbeat', (event, active, sentAt, longestTask) => {
     if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame) return;
-    stallMonitor?.rendererBeat(active === true && mainWindow.isVisible() && !mainWindow.isMinimized());
+    stallMonitor?.rendererBeat(active === true && mainWindow.isVisible() && !mainWindow.isMinimized(), sentAt, longestTask);
   });
   handle('arckit:stall-overview', (event, range) => { assertMainRenderer(event); return stallMonitor.overview(range); });
   handle('arckit:stall-analysis', (event, range) => { assertMainRenderer(event); return stallMonitor.analysis(range); });
@@ -591,9 +737,15 @@ function registerIpc() {
     const minimum=surface!=='legacy'?[390,640]:[1100,720];mainWindow.setMinimumSize(...minimum);
     const [width,height]=mainWindow.getSize();if(width<minimum[0]||height<minimum[1])mainWindow.setSize(Math.max(width,minimum[0]),Math.max(height,minimum[1]));
   });
-  handle('arckit:project-workbench-snapshot', event => { assertMainRenderer(event); return projectWorkbench.snapshot(); });
-  handle('arckit:project-workbench-detail', (event,id) => { assertMainRenderer(event); return projectWorkbench.detail(String(id)); });
+  handle('arckit:project-workbench-detail', (event,id,options) => {
+    assertMainRenderer(event);
+    return projectWorkbench.detail(String(id), { chatControls: options?.view === 'chat-controls' });
+  });
   handle('arckit:project-workbench-command', (event,action,input) => { assertMainRenderer(event); return projectWorkbench.command(action,input); });
+  handle('arckit:automation-decision-reviews', (event, projectIds) => {
+    assertMainRenderer(event);
+    return projectWorkbench.pendingDecisionReviews(projectIds);
+  });
   handle('arckit:engineering-snapshot', event => { assertMainRenderer(event); return sceneSkillManager.snapshot(); });
   handle('arckit:engineering-update', (event, input) => { assertMainRenderer(event); return sceneSkillManager.update(input); });
   handle("arckit:release-snapshot", async event => { assertMainRenderer(event); return releaseCoordinator.snapshot(); });
@@ -685,11 +837,26 @@ function registerIpc() {
   handle("arckit:product-chat", async (event, input) => {
     assertMainRenderer(event); return productCoordinator.chatAction(input);
   });
+  handle("arckit:chat-consultations-list", async (event) => { assertMainRenderer(event); return chatConsultations.list(); });
+  handle("arckit:chat-consultations-detail", async (event, input = {}) => {
+    assertMainRenderer(event);
+    return chatConsultations.detail(input.id, { markRead: input.mark_read === true });
+  });
+  handle("arckit:chat-consultations-open", async (event, input = {}) => {
+    assertMainRenderer(event);
+    return chatConsultations.open(input.id);
+  });
   handle("arckit:chat-native-catalog", async (event,input) => {assertMainRenderer(event);return chatNative.catalog(input || {});});
+  handle("arckit:scheduled-tasks", async (event, action, input) => {
+    assertMainRenderer(event);
+    return scheduledTaskManagement.command(action, input || {});
+  });
   registerChatFilesIpc({ipcMain,assertMainRenderer,files:chatFiles});
   handle('arckit:chat-git', (event, action, input) => {
     assertMainRenderer(event); return chatGit.command(action, input || {});
   });
+  handle("arckit:chat-native-create", async (event,input) => {assertMainRenderer(event);return chatNative.createTask(input || {});});
+  handle("arckit:chat-native-bind", async (event,input) => {assertMainRenderer(event);return chatNative.bindTask(input || {});});
   handle("arckit:chat-native-open", async (event,input) => {assertMainRenderer(event);return chatNative.openTask(input || {});});
   handle("arckit:chat-snapshot", async (event, input) => {
     assertMainRenderer(event);
@@ -725,7 +892,16 @@ function registerIpc() {
   });
   handle("arckit:get-settings", async () => runManager.getSettings());
   handle("arckit:list-codex-models", async () => runManager.listCodexModels());
-  handle("arckit:update-settings", async (_event, input) => runManager.updateSettings(input));
+  handle("arckit:update-settings", async (_event, input) => {
+    const result = await networkContext.saveSettings(input, () => runManager.updateSettings(input));
+    if (input.network?.application || input.codex_proxy) {
+      await networkContext.applyApplication();
+      await workshopRealtimeAdapter?.reconnectAll();
+    }
+    return result;
+  });
+  handle('arckit:network-status', async (_event, input) => networkContext.status({ refresh: input?.refresh === true }));
+  handle('arckit:network-test', async (_event, input) => networkContext.test(input?.consumer));
   handle("arckit:product-feedback-status", async () => productFeedbackService.getStatus());
   handle("arckit:product-feedback-open", async (_event, mode) => productFeedbackService.open(mode));
   handle("arckit:product-feedback-refresh-unread", async () => productFeedbackService.refreshUnread());
@@ -739,7 +915,7 @@ function registerIpc() {
     const authentication = await workshopService.loginWithCode(input);
     chatFiles?.close();
     chatGit?.close();
-    await workSyncCoordinator.reconcile({ reason: "login" });
+    await workSyncCoordinator.reconcileStatus({ reason: "login" });
     productFeedbackService.refreshUnread().catch(() => {});
     return authentication;
   });
@@ -771,7 +947,7 @@ function registerIpc() {
   handle("arckit:run-activity-snapshot", async (_event, runId) => runManager.getRunActivitySnapshot(runId));
   handle("arckit:automation-select-execution", async (_event, executionId) => automationCoordinator.selectExecution(executionId));
   handle("arckit:automation-sync", async () => {
-    await workSyncCoordinator.reconcile({ dispatch: false, reason: "explicit-sync" });
+    await workSyncCoordinator.reconcileStatus({ dispatch: false, reason: "explicit-sync" });
     await reconcileRealtimeSubscriptions();
     await automationCoordinator.maybeStartNext();
     return automationCoordinator.getSnapshot();
@@ -801,15 +977,21 @@ function registerIpc() {
   handle("arckit:platform-workset-update", async (_event, input) => platformCoordinator.updateWorkset(input));
   handle("arckit:platform-workset-delete", async (_event, worksetId) => platformCoordinator.deleteWorkset(worksetId));
   handle("arckit:platform-workset-active", async (_event, worksetId) => platformCoordinator.setActiveWorkset(worksetId));
-  handle("arckit:platform-today-projects", async (_event, projectIds) => platformCoordinator.setTodayProjects(projectIds));
-  handle("arckit:platform-today-preference", async (_event, input) => platformCoordinator.setTodayPreference(input));
   handle("arckit:platform-workspace-preference", async (_event, projectId, input) => (
     platformCoordinator.setWorkspacePreference(projectId, input)
   ));
   handle("arckit:platform-work-inspector-width", async (_event, widthPx) => (
     platformCoordinator.setWorkInspectorWidth(widthPx)
   ));
-  handle("arckit:platform-action", async (_event, command, input) => platformCoordinator.executeAction(command, input));
+  handle("arckit:platform-action", async (event, command, input) => {
+    assertMainRenderer(event);
+    if((command==='task.update' && input?.content!==undefined)||command==='task.replace_project'){
+      const id=String(input.task_id||input.source_task_id||'');
+      const runtime=await automationCoordinator.getSnapshot({});
+      if((runtime.active_executions||[]).some(e=>String(e.task_id)===id))throw Error('Auto 尚未释放执行，请先暂停再编辑待办正文。');
+    }
+    return platformCoordinator.executeAction(command,input);
+  });
   handle("arckit:feedback-v2-messages", async (event, input) => {
     assertMainRenderer(event);
     return settleFeedbackV2Ipc(() => platformCoordinator.getFeedbackV2Messages(input));
@@ -980,7 +1162,7 @@ async function loadImageResource(input = {}) {
   } else {
     throw new TypeError("图片资源来源无效。");
   }
-  const response = await fetch(url);
+  const response = await networkContext.fetch(url);
   validateUrl(response.url);
   const declaredType = String(response.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
   const fileName = String(input.file_name || input.object_key || "image").split(/[\\/]/).pop() || "image";
@@ -1050,19 +1232,31 @@ function workAttachmentMimeType(fileName, kind) {
 function startAutomation() {
   if (automationStarted) return;
   automationStarted = true;
-  workSyncCoordinator.reconcile({ dispatch: false, reason: "startup" })
+  workSyncCoordinator.reconcileStatus({ dispatch: false, reason: "startup" })
     .then(async () => {
-      await automationCoordinator.handleTaskProjectionChanged({ type: "work.changed", reason: "startup", resumeRecoverable: true });
+      await automationCoordinator.handleTaskProjectionChanged({ type: "work.changed", reason: "startup", resumeRecoverable: true, includeSnapshot: false });
       await reconcileRealtimeSubscriptions();
+      await reconcileScheduledTasks();
       await automationCoordinator.maybeStartNext();
     })
     .catch((error) => console.error("Initial task sync failed:", error));
   syncTimer = setInterval(() => {
-    workSyncCoordinator.reconcile({ dispatch: true, reason: "periodic-reconciliation" })
+    workSyncCoordinator.reconcileStatus({ dispatch: true, reason: "periodic-reconciliation" })
       .then(() => reconcileRealtimeSubscriptions())
       .catch((error) => console.error("Periodic reconciliation failed:", error));
   }, 15 * 60_000);
   powerMonitor.on("resume", handleSystemResume);
+  scheduledTaskTimer = setInterval(reconcileScheduledTasks, 15_000);
+}
+
+function reconcileScheduledTasks() {
+  if (quitAfterCleanup) return;
+  scheduledTaskReconciliation ||= (async () => {
+    const scope = await scheduledTaskAccountScope();
+    if (scope && !quitAfterCleanup) await scheduledTaskDispatcher.reconcile(scope);
+  })().catch(error => console.error("Scheduled task reconciliation failed:", error))
+    .finally(() => { scheduledTaskReconciliation = null; });
+  return scheduledTaskReconciliation;
 }
 
 function scheduleRealtimeSubscriptions() {
@@ -1073,15 +1267,26 @@ function scheduleRealtimeSubscriptions() {
   }, 0);
 }
 
+function notifyConsultationChange(update = {}) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('arckit:work-sync-event', { type: 'consultation.changed', ...update });
+  }
+}
+
 async function reconcileRealtimeSubscriptions() {
   const projectIds = await workSyncCoordinator.realtimeProjectIds();
   await workshopRealtimeAdapter.updateProjects(projectIds);
+  await reconcileConsultationRealtime?.();
 }
 
 function handleSystemResume() {
   workshopRealtimeAdapter?.reconnectAll();
-  workSyncCoordinator?.reconcile({ dispatch: true, reason: "system-resume" })
-    .then(() => reconcileRealtimeSubscriptions())
+  consultationRealtimeAdapter?.reconnectAll();
+  workSyncCoordinator?.reconcileStatus({ dispatch: true, reason: "system-resume" })
+    .then(async () => {
+      await reconcileRealtimeSubscriptions();
+      await reconcileScheduledTasks();
+    })
     .catch((error) => console.error("Resume reconciliation failed:", error));
 }
 

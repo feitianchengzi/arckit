@@ -1,3 +1,4 @@
+import { proxyEnvironment } from './network-settings.mjs';
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -40,6 +41,7 @@ export function createCodexSetupManager(options = {}) {
   const getNetworkContext = typeof options.getNetworkContext === "function"
     ? options.getNetworkContext
     : async () => ({ env });
+  const getAgentNetworkContext = options.getAgentNetworkContext || getNetworkContext;
   const ownerResolver = typeof options.ownerResolver === "function"
     ? options.ownerResolver
     : async (installations) => installations;
@@ -100,13 +102,15 @@ export function createCodexSetupManager(options = {}) {
       }
     });
     if (rawProbe.available && !versionStageAnnounced) announceVerificationStage(operationContext, "rechecking-version");
-    const networkContext = await safeNetworkContext(getNetworkContext, env);
+    let networkContext, networkError;
+    try { networkContext = await safeNetworkContext(getNetworkContext, env); }
+    catch (error) { networkError = error; networkContext = { env: proxyEnvironment(env, { proxies: {} }) }; }
     const probe = await enrichProbe(rawProbe, {
       platform,
       env: networkContext.env,
-      ownerResolver,
-      capabilityInspector,
-      updateChecker,
+      ownerResolver: networkError ? async installations => installations : ownerResolver,
+      capabilityInspector: networkError ? async () => ({}) : capabilityInspector,
+      updateChecker: networkError ? async installation => ({ ...emptyUpdateSnapshot(), state: 'check-failed', installed_version: installation.version || '', error: { code: 'APPLICATION_PROXY_UNAVAILABLE', message: '应用代理不可用，请在网络与代理中修复后重试。', stage: 'update-check' } }) : updateChecker,
       receiptStore,
       processRunner,
       forceUpdate,
@@ -464,7 +468,7 @@ export function createCodexSetupManager(options = {}) {
       prepare: async () => {
         const current = await inspect({ announce: false });
         if (!current.installation.available) throw setupError("CODEX_UNAVAILABLE", "请先安装可运行的 Codex CLI。", "login");
-        const network = await safeNetworkContext(getNetworkContext, env);
+        const network = await safeNetworkContext(getAgentNetworkContext, env);
         return buildCodexLoginSpec({ method, flow, secret: input.secret, snapshot: current, env: network.env, platform });
       },
       recheckOnFailure: true,
@@ -495,7 +499,7 @@ export function createCodexSetupManager(options = {}) {
       prepare: async () => {
         const current = await inspect({ announce: false });
         if (!current.installation.available) throw setupError("CODEX_UNAVAILABLE", "未找到可运行的 Codex CLI。", "logout");
-        return { snapshot: current, network: await safeNetworkContext(getNetworkContext, env) };
+        return { snapshot: current, network: await safeNetworkContext(getAgentNetworkContext, env) };
       },
       validatePostcondition: (checked) => {
         if (checked.status === "selection-required" && checked.authentication?.state === "logged-out") return;
@@ -992,12 +996,8 @@ async function enrichProbe(probe, {
 }
 
 async function safeNetworkContext(provider, fallbackEnv) {
-  try {
-    const context = await provider();
-    return { env: { ...(context?.env || fallbackEnv) }, ...(typeof context?.fetchImpl === "function" ? { fetchImpl: context.fetchImpl } : {}) };
-  } catch {
-    return { env: { ...fallbackEnv } };
-  }
+  const context = await provider();
+  return { env: { ...(context?.env || fallbackEnv) }, ...(typeof context?.fetchImpl === 'function' ? { fetchImpl: context.fetchImpl } : {}) };
 }
 
 async function recordStandaloneReceipt(receiptStore, installation) {

@@ -16,6 +16,13 @@ app.whenReady().then(async () => {
   if (output) await mkdir(output, {recursive:true});
   let preload = await readFile(join(fixtureDir, "organization-center-preload.cjs"), "utf8");
   preload = preload.replace('let codexSettings = { model: "gpt-6-astra", reasoning_effort: "high" };', 'let codexSettings = {yolo_mode:false,chat:{model:"gpt-6-astra",reasoning_effort:"high"},automation:{model:"gpt-6-astra",reasoning_effort:"high"}};');
+  preload = preload.replace('contextBridge.exposeInMainWorld("arckitDesktop", {', `let networkSettings = {application:{mode:'system',manual_url:''},agents:{codex:{mode:'system',manual_url:''}}};
+contextBridge.exposeInMainWorld("arckitDesktop", {
+networkStatus:async()=>({application:{message:networkSettings.application.mode==='manual'?'当前代理：'+networkSettings.application.manual_url:'系统直连（模拟）'},agents:{codex:{message:networkSettings.agents.codex.mode==='manual'?'当前代理：'+networkSettings.agents.codex.manual_url:'系统直连（模拟）'}}}),
+testNetwork:async()=>({ok:true,message:'测试目标已响应（模拟）'}),`);
+  preload = preload.replaceAll('codex_proxy: {}', 'network: networkSettings');
+  preload = preload.replace('if (input.codex) codexSettings', `if(input.network){networkSettings={...networkSettings,...input.network,agents:{...networkSettings.agents,...input.network.agents}};}
+    if (input.codex) codexSettings`);
   preload = preload.replace('contextBridge.exposeInMainWorld("arckitDesktop", {', `contextBridge.exposeInMainWorld("arckitDesktop", {
     chatFiles:async()=>({workspace:'',entries:[]}),
     releaseSnapshot:async()=>({projects:[],records:[]}),releaseDetail:async()=>({}),
@@ -68,7 +75,8 @@ app.whenReady().then(async () => {
       await waitFor(()=>el('codexAutomationFeedback').textContent.includes('已保存'));
       el('saveCodexPermissionsButton').click();
       await waitFor(()=>el('codexPermissionsFeedback').textContent.includes('已保存'));
-      tab('network'); type('codexProxyUrl','http://127.0.0.1:7890');
+      tab('network'); el('codexProxyMode').value='manual';el('codexProxyMode').dispatchEvent(new Event('change')); type('codexProxyUrl','http://127.0.0.1:7890');
+      el('applicationProxyMode').value='manual';el('applicationProxyMode').dispatchEvent(new Event('change'));type('applicationProxyUrl','http://app-draft:8123');
       tab('source'); type('taskSourceServiceName','draft-service');
       tab('network');
       if(el('codexProxyUrl').value !== 'http://127.0.0.1:7890') throw Error('Navigation lost proxy draft');
@@ -79,6 +87,12 @@ app.whenReady().then(async () => {
       await window.arckitDesktop.setTestCodexFailures({catalog:false,save:false});
       el('saveProxySettingsButton').click();
       await waitFor(()=>el('proxySettingsFeedback').textContent.includes('已保存'));
+      if((await window.arckitDesktop.getSettings()).network.application.mode !== 'system')throw Error('Agent save changed application proxy');
+      if(el('applicationProxyUrl').value !== 'http://app-draft:8123')throw Error('Application draft lost');
+      el('saveApplicationProxyButton').click();await waitFor(()=>el('applicationProxyFeedback').textContent.includes('已保存'));
+      if((await window.arckitDesktop.getSettings()).network.agents.codex.manual_url !== 'http://127.0.0.1:7890')throw Error('Application save changed Agent');
+      el('codexProxyMode').value='system';el('codexProxyMode').dispatchEvent(new Event('change'));
+      if(!el('codexProxyUrl').disabled||el('codexProxyUrl').value!=='http://127.0.0.1:7890')throw Error('Mode switch did not retain manual address');
       if(el('taskSourceServiceName').value !== 'draft-service') throw Error('Proxy save lost source draft');
       tab('source'); el('saveTaskSourceButton').click();
       await waitFor(()=>el('taskSourceSettingsFeedback').textContent.includes('已保存'));
@@ -128,7 +142,7 @@ app.whenReady().then(async () => {
     })()`);
     for (const [name, width, height, theme] of [['desktop',1200,820,'light'],['narrow',560,760,'light'],['dark',1200,820,'dark']]) {
       window.setSize(width,height);
-      await window.webContents.executeJavaScript(`document.getElementById('settingsButton').click();document.documentElement.dataset.theme='${theme}';void 0`);
+      await window.webContents.executeJavaScript(`document.getElementById('settingsButton').click();document.querySelector('[data-settings-tab=network]').click();document.documentElement.dataset.theme='${theme}';void 0`);
       await new Promise(r=>setTimeout(r,200));
       const layout=await window.webContents.executeJavaScript(`(() => {const p=document.getElementById('settingsPanel'),r=p.getBoundingClientRect();return {inside:r.left>=0&&r.right<=innerWidth&&r.bottom<=innerHeight,overflow:p.scrollWidth>p.clientWidth,visible:[...document.querySelectorAll('[data-settings-page]')].filter(x=>!x.hidden).length}})()`);
       if(!layout.inside||layout.overflow||layout.visible!==1)throw Error('Settings layout failed '+name+JSON.stringify(layout));

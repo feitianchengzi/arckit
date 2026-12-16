@@ -29,7 +29,7 @@ try {
         document.documentElement.dataset.theme = '${theme}';
         const rect = e => { const r=e.getBoundingClientRect(); return [r.x,r.y,r.width,r.height]; };
         // The baseline mobile drawer is available on Thing and Chat; other pages require the separate global-shell change.
-        const pages = ${width} <= 760 ? ['project-workbench-active', 'chat-active'] : ['', 'project-workbench-active', 'chat-active'];
+        const pages = ${width} <= 760 ? ['chat-active'] : ['', 'chat-active'];
         return pages.map(page => {
           document.body.className = page + (${width} <= 760 ? ' page-navigation-open' : '');
           const nav = document.querySelector('.primary-nav');
@@ -47,7 +47,7 @@ try {
         assert.deepEqual(state.brand, result[0].brand, `brand ${width} ${theme} ${state.page}`);
         assert.deepEqual(state.mark, result[0].mark, `mark ${width} ${theme} ${state.page}`);
         assert.deepEqual(state.word, result[0].word, `word ${width} ${theme} ${state.page}`);
-        assert.deepEqual(state.badges.map(b => b.page), ['today','project-workbench','product','idea','release','operations']);
+        assert.deepEqual(state.badges.map(b => b.page), ['product','idea','release','operations']);
         for (const badge of state.badges) {
           assert.equal(badge.text, '实验中');
           assert.match(badge.warning, /暂不建议使用/);

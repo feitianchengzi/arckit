@@ -789,3 +789,16 @@ test('parent-port supplements return durable-routing receipts and reject an obso
     send('between','ACTIVE');assert.equal(receipts.at(-1).status,'queued');
   } finally {await adapter.close();if(running)await running.catch(()=>{});process.parentPort=previousPort;console.error=previousError;}
 });
+
+test('process environment is resolved at client creation, not on every turn', async () => {
+  let calls = 0, observed;
+  const client = new FakeClient();
+  const adapter = createCodexAppServerAdapter({ clientFactory: ({ options }) => { observed = options.env; return client; } });
+  const options = { resultKind: 'agent-loop-result', resolveProcessEnvironment: async () => { calls++; return { HTTPS_PROXY: 'http://agent:7890' }; } };
+  try {
+    await collect(adapter.runTurn({ projectRoot: '/workspace/project', prompt: 'one', options }));
+    await collect(adapter.runTurn({ projectRoot: '/workspace/project', prompt: 'two', options }));
+    assert.equal(calls, 1);
+    assert.equal(observed.HTTPS_PROXY, 'http://agent:7890');
+  } finally { adapter.close(); }
+});

@@ -1,0 +1,229 @@
+import { randomUUID } from 'node:crypto';
+import { stat } from 'node:fs/promises';
+import { join } from 'node:path';
+import { createProductStore } from '../product-store.mjs';
+import { readReleaseDefinition, releaseInputValues } from './release-definitions.mjs';
+import { workspacePath } from './workspace-files.mjs';
+
+const active = status => ['starting','running','stopping'].includes(status);
+const now = () => new Date().toISOString();
+const ownerOf = run => ({scope:run.scope,id:run.project_id,path:run.workspace});
+
+async function localArtifact(owner, path) {
+  try {
+    const location = await workspacePath(owner.path,path);
+    const info = await stat(location);
+    return {kind:'artifact',path,size:info.size,modified:info.mtimeMs,changed:info.ctimeMs};
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    return null;
+  }
+}
+
+export function externalReceipt(value) {
+  if (!value || !['git','ci','channel','deployment'].includes(value.kind)) throw Error('外部凭证类型无效。');
+  if (typeof value.id !== 'string' || !value.id.trim() || value.id.length > 512) throw Error('请提供有效的外部编号或引用。');
+  let url = '';
+  if (value.url) {
+    const parsed = new URL(value.url);
+    if (!['https:','http:'].includes(parsed.protocol) || parsed.username || parsed.password || parsed.href.length > 2048) throw Error('外部凭证链接无效。');
+    url = parsed.href;
+  }
+  return {kind:value.kind,id:value.id,url,verification:'reported'};
+}
+
+function commandReceipts(log) {
+  return String(log).split(/[\r\n]+/).filter(line => line.startsWith('ARCORBIT_RELEASE_RECEIPT=')).slice(-20).flatMap(line => {
+    try { return [externalReceipt(JSON.parse(line.slice('ARCORBIT_RELEASE_RECEIPT='.length)))]; }
+    catch { return []; }
+  });
+}
+
+export function createPublicationService({dataDir,processes,git,verifyOwner,confirm,runtimeEnv,onChange,agents}) {
+  const store = createProductStore(join(dataDir,'publications.json'),{version:1,runs:[]});
+  const launching = new Set();
+  const settling = new Map();
+
+  async function lookup(owner,id) {
+    const record = (await store.read()).runs.find(run => run.id === id && run.scope === owner.scope && run.project_id === owner.id);
+    if (!record) throw Error('发布记录不属于当前项目。');
+    return record;
+  }
+
+  async function update(owner,id,mutate) {
+    let record;
+    await store.update(state => {
+      record = state.runs.find(run => run.id === id && run.scope === owner.scope && run.project_id === owner.id);
+      if (!record) throw Error('发布记录不属于当前项目。');
+      mutate(record);
+    });
+    onChange(owner);
+    return record;
+  }
+
+  async function assessCompletion(owner,run,status,evidence,message='') {
+    const condition = run.definition.completion;
+    if (status !== 'completed' || condition.kind === 'execution') return {status,evidence,message};
+    if (condition.kind === 'external') return {status:'awaiting_evidence',evidence,message};
+    try {
+      if (condition.kind === 'artifact') {
+        const artifact = await localArtifact(owner,condition.path);
+        if (artifact && JSON.stringify(artifact) !== JSON.stringify(run.artifact_before)) {
+          return {status:'completed',evidence:[...evidence,artifact],message};
+        }
+        return {status:'awaiting_evidence',evidence,message:'尚未观察到本次运行产生的产物。'};
+      }
+      const reportedCommit = evidence.findLast(item=>item.kind === 'git' && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(item.id))?.id;
+      const expected = reportedCommit || run.source?.commit || '';
+      await verifyOwner(owner);
+      const actual = await git.remoteRef(owner.path,condition.remote,condition.ref);
+      const matched = Boolean(expected && expected === actual);
+      const refs = [{kind:'git_ref',id:actual,ref:condition.ref,remote:condition.remote,expected,verification:'observed'}];
+      return {status:matched ? 'completed' : 'awaiting_evidence',evidence:[...evidence,...refs],
+        message:matched ? '' : 'Git 远端引用尚未核对到本次提交。'};
+    } catch {
+      return {status:'awaiting_evidence',evidence,message:'当前无法核验配置声明的完成条件。'};
+    }
+  }
+
+  async function settleCommand(run,process) {
+    if (active(process.status)) return run;
+    const owner = ownerOf(run);
+    const result = await processes.read(owner,process.id);
+    const evidence = [{kind:'process',id:process.id,exit_code:result.exit_code ?? null},...commandReceipts(result.log)];
+    const completion = await assessCompletion(owner,run,result.status,evidence);
+    return update(owner,run.id,record => {
+      if (!active(record.status)) return;
+      Object.assign(record,{...completion,process_id:process.id,ended_at:result.ended_at || now(),
+        log:result.log,log_truncated:!!result.log_truncated});
+    });
+  }
+
+  function reconcile(run) {
+    if (!active(run.status) || launching.has(run.id)) return Promise.resolve(run);
+    if (settling.has(run.id)) return settling.get(run.id);
+    const work = (async () => {
+      const owner = ownerOf(run);
+      if (run.definition.executor.kind === 'command') {
+        const process = (await processes.list(run.scope)).find(item => item.id === run.id && item.project_id === run.project_id && item.workspace === run.workspace);
+        if (process) return settleCommand(run,process);
+      }
+      if (agents?.isLive(run.id)) return run;
+      return update(owner,run.id,record => {
+        if (active(record.status)) Object.assign(record,{status:'interrupted',ended_at:now(),message:'未找到活动执行，请先核对已有外部结果。'});
+      });
+    })().finally(() => settling.delete(run.id));
+    settling.set(run.id,work);
+    return work;
+  }
+
+  async function list(owner,{definition_id,status}={}) {
+    const {runs} = await store.read();
+    const project = runs.filter(run => run.scope === owner.scope && run.project_id === owner.id);
+    const refreshed = await Promise.all(project.map(reconcile));
+    return refreshed.filter(run => (!definition_id || run.definition.id === definition_id) && (!status || run.status === status))
+      .reverse().map(({log,scope,artifact_before,...run}) => run);
+  }
+
+  async function sourceFor(owner,definition) {
+    const state = await git.snapshot(owner.path).catch(() => null);
+    if (definition.source === 'clean-head' && (!state?.head || state.dirty || state.state.length)) throw Error('此方式要求已检出的干净 Git 提交。');
+    return state && {commit:state.head,branch:state.branch,dirty:state.dirty,revision:state.revision};
+  }
+
+  async function start(owner,input,origin,{verifyTurn=async()=>{}}={}) {
+    const previous = input.retry_of ? await reconcile(await lookup(owner,input.retry_of)) : null;
+    if (previous && (previous.workspace !== owner.path || active(previous.status))) throw Error('运行仍在继续或工作区已更换。');
+    const files = await readReleaseDefinition(owner.path,previous?.definition.id ?? input.id);
+    if (files.revision !== input.revision) throw Error('发布方式已更新，请重新读取后准备运行。');
+    const {definition} = files;
+    const params = releaseInputValues(definition,input.inputs);
+    const {executor,completion} = definition;
+    if (executor.kind === 'agent' && !agents) throw Error('当前环境未配置发布 Agent。');
+    const source = await sourceFor(owner,definition);
+    const cwd = executor.kind === 'command' ? await workspacePath(owner.path,executor.cwd) : owner.path;
+    const env = executor.kind === 'command' ? await runtimeEnv() : {};
+    if (previous?.status === 'awaiting_evidence' && ['external','git-ref'].includes(previous.definition.completion.kind) &&
+      input.external_checked !== true) throw Error('请先核对上次外部发布结果，再明确确认重试。');
+    if (!(await stat(cwd)).isDirectory()) throw Error('运行目录不可用。');
+    const summary = [owner.name,owner.path,definition.name,definition.target,source?.commit,source?.dirty ? '含未提交改动' : '',
+      executor.command || executor.prompt,completion.kind === 'git-ref' && `${completion.remote} ${completion.ref}`,executor.skill && `Skill: ${executor.skill}`,
+      ...Object.entries(params).map(([key,value]) => `${key} = ${value}`)].filter(Boolean).join('\n');
+    if (!await confirm({title:'运行项目发布方式',message:summary,detail:completion.description || '确认本次发布的配置、目标和代码来源。'})) return {cancelled:true};
+    await verifyTurn();
+    await verifyOwner(owner);
+    const after = await readReleaseDefinition(owner.path,definition.id);
+    if (after.revision !== files.revision || (await sourceFor(owner,definition))?.revision !== source?.revision) {
+      throw Error('确认期间发布定义或代码来源已变化，请重新准备。');
+    }
+    const artifact_before = completion.kind === 'artifact' ? await localArtifact(owner,completion.path) : null;
+    const record = {id:randomUUID(),scope:owner.scope,project_id:owner.id,workspace:owner.path,
+      definition,definition_path:files.path,definition_revision:files.revision,source,params,origin,
+      retry_of:previous?.id || null,status:'starting',created_at:now(),evidence:[],artifact_before};
+    launching.add(record.id);
+    try {
+      await store.update(state => {
+        if (state.runs.some(r => r.scope === record.scope && r.project_id === record.project_id &&
+          r.workspace === record.workspace && r.definition.id === definition.id && active(r.status))) throw Error('此发布方式已有正在执行的记录。');
+        state.runs.push(record);
+      });
+    } catch (error) {
+      launching.delete(record.id);
+      throw error;
+    }
+    onChange(owner);
+
+    try {
+      await verifyTurn();
+      await verifyOwner(owner);
+      if (executor.kind === 'agent') {
+        const session = await agents.start(owner,record,{
+          receipt:async value => {
+            const receipt = externalReceipt(value);
+            await update(owner,record.id,run => {
+              if (!active(run.status)) throw Error('此发布执行已结束。');
+              if (run.evidence.length >= 100) throw Error('该运行的外部凭证已达到上限。');
+              if (!run.evidence.some(item=>item.kind === receipt.kind && item.id === receipt.id)) run.evidence.push(receipt);
+            });
+            return receipt;
+          },
+          settled:async ({session,cancelled}) => {
+            const status = cancelled || session?.status === 'interrupted' ? 'interrupted'
+              : session?.status === 'completed' ? 'completed' : 'failed';
+            const settled = await lookup(owner,record.id);
+            const evidence = [{kind:'agent_turn',id:session?.id || '',status:session?.status || 'failed'},...settled.evidence];
+            const result = await assessCompletion(owner,record,status,evidence,session?.error || '');
+            await update(owner,record.id,run => Object.assign(run,{...result,ended_at:now(),session_id:session?.id || run.session_id}));
+          }
+        });
+        return update(owner,record.id,run => {
+          run.session_id = session.id;
+          if (run.status === 'starting') run.status = 'running';
+        });
+      }
+      const variables = Object.fromEntries(Object.entries(params).map(([key,value]) => [`ARCORBIT_RELEASE_INPUT_${key}`,value]));
+      const process = await processes.start(owner,{id:record.id,kind:'task',title:definition.name,command:executor.command,cwd,source,
+        env:{...env,...variables}});
+      if (!active(process.status)) return await settleCommand(record,process);
+      return await update(owner,record.id,run => {run.status=process.status;run.process_id=process.id;});
+    } catch (error) {
+      return await update(owner,record.id,run => Object.assign(run,{status:'failed',message:error.message,ended_at:now()}));
+    } finally {
+      launching.delete(record.id);
+    }
+  }
+
+  processes.onEvent(event => {
+    if (event.type !== 'execution' || active(event.record.status)) return;
+    const owner = {scope:event.scope,id:event.project_id};
+    void lookup(owner,event.id).then(reconcile).catch(() => {});
+  });
+
+  async function read(owner,id) {
+    const run = await reconcile(await lookup(owner,id));
+    if (!active(run.status) || !run.process_id) return run;
+    const process = await processes.read(ownerOf(run),run.process_id);
+    return {...run,log:process.log,log_truncated:process.log_truncated};
+  }
+  return {list,start,read};
+}

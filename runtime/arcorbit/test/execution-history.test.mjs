@@ -30,17 +30,17 @@ test('Continue in a completed todo conversation resumes the selected feedback, n
   for (const message of ['继续', '继续执行']) {
     const calls = [];
     const context = vm.createContext({
-      state: { snapshot: { execution_history: history, selected_execution_id: 'OTHER' },
-        workbenchTask: { id: 't', state: 'completed' }, workbenchFeedbackId: 'AF-OLD', page: 'workbench' },
-      workbenchExecutionTarget,
-      els: { interventionInput: { value: message } },
-      api: { async manageAutomationExecution(input) { calls.push(input); }, async submitAcceptanceFeedback() { assert.fail('must not create feedback'); } },
-      renderWorkbench() {}, async refreshSnapshot() {}, showPage() {}
+      autoChatTarget: { history_id: 'AF-OLD', session_id: 'task-session' },
+      selectedChatSession: () => ({id:'task-session'}),
+      els: { chatInput: { value: message } },
+      api: { async manageAutomationExecution(input) { calls.push(input); } },
+      chatStateCoordinator: { setDraft(value) { context.els.chatInput.value = value; } },
+      renderChatComposer() {}, async refreshSnapshot() {}
     });
-    vm.runInContext([extract('currentWorkbenchExecution'), extract('submitWorkbenchMessage')].join('\n'), context);
-    await context.submitWorkbenchMessage();
+    vm.runInContext([extract('resumeAutoChatHistory'), extract('clearSubmittedAutoDraft')].join('\n'), context);
+    await context.resumeAutoChatHistory();
     assert.deepEqual(JSON.parse(JSON.stringify(calls)), [{ history_id: 'AF-OLD', action: 'resume', message }]);
-    assert.equal(context.els.interventionInput.value, '');
+    assert.equal(context.els.chatInput.value, '');
   }
 });
 

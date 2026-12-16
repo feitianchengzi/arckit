@@ -6,14 +6,14 @@ Engineering 帮助用户高效检查和调整 ArcOrbit 内置 Skills 在 Chat �
 
 用户自行安装的用户级、项目级、on-demand catalog 或本地目录 Skills 不进入页面的列表、计数、搜索、错误和操作。页面不提供来源筛选、本地导入、第三方替换或删除；这些 Skills 继续由 Codex 自身管理。
 
-主路径是选择场景、浏览或筛选内置 Skill、在行内调整使用方式并接收即时保存结果。Chat 入口固定打开 Chat 场景，返回保持原会话和草稿。Automation 核心保持可见且锁定，帮助用户理解不可修改的运行约束。
+主路径是选择场景、浏览或筛选内置 Skill、在行内调整使用方式并接收即时保存结果。Chat 入口固定打开 Chat 场景，返回保持原会话和草稿。Automation 所选 Auto 能力的依赖保持可见且锁定，帮助用户理解不可修改的运行约束。
 
 ## 页面结构与信息层级
 
 1. 页面标题直接说明“内置 Skills”，副说明声明非内置 Skills 不显示。
 2. Chat / Automation 分段控件与生效时机位于同一紧凑控制区。
 3. 内置总数、直接发现、按需使用和已停用数量构成单行摘要；切换场景时同步更新。
-4. 搜索、状态筛选、刷新和恢复默认位于同一工具栏。
+4. Automation 场景显示 Auto 能力选择；搜索、状态筛选、刷新和恢复默认位于同一工具栏。
 5. 列表使用名称与说明、安装状态、使用方式三列；安装路径按需展开，不占用默认阅读高度。
 6. 状态行显示配置 revision、安装内容版本、保存结果和当前筛选命中数。
 
@@ -32,7 +32,8 @@ Engineering 帮助用户高效检查和调整 ArcOrbit 内置 Skills 在 Chat �
 - 按需使用：该内置 Skill 只进入显式调用范围。缺少 qualifiedName 的条目不提供此选项。
 - 已停用：该内置 Skill 不提供给当前场景。
 - `arcforge-on-demand` 不提供“按需使用”自身的选项。
-- Automation 的 `using-arckit` 使用方式锁定为直接发现，控件禁用并显示“Automation 必需”。
+- Automation 的 Auto 能力来自受信配置目录，当前提供 Arckit Auto；其 `using-arckit` 与 `arckit-development-ledger` 依赖锁定为直接发现，控件禁用并显示“Automation 必需”。
+- 选择能力按当前 revision 保存；依赖不可用时拒绝保存。选择不启动执行，已有 Run 保持原绑定，下一次运行读取新配置。Chat 场景隐藏此选择。
 - Chat 的官方核心可调整，页面仍标记“官方核心”。
 
 ## 搜索、筛选与空状态
@@ -47,7 +48,7 @@ Engineering 帮助用户高效检查和调整 ArcOrbit 内置 Skills 在 Chat �
 - 保存成功原位更新列表、摘要、revision 和生效时机，不滚动到页面顶部。
 - 保存失败保留当前场景、搜索、筛选和既有列表，在状态区显示错误；用户可重试同一选择或刷新。
 - revision 冲突提示刷新后重新操作，不覆盖其他窗口的配置。
-- 恢复默认只重置当前场景的内置 Skills；不改写另一个场景或任何用户自行安装的 Skill。
+- 恢复默认重置当前场景的内置 Skills；Automation 同时恢复默认 Auto 能力；不改写另一个场景或任何用户自行安装的 Skill。
 - 刷新失败保留最后一次成功列表，不清空用户的搜索和筛选。
 
 ## 加载与错误
@@ -72,3 +73,5 @@ Chat 输入框附近的“内置 Skills”入口进入 Engineering 并选择 Cha
 ## 全局上下文原型
 
 `default.html` 使用 `_shared/global-context.js`、`global-shell.js` 与 `context-pages.js`，连续演示 CONVENTIONS.md 定义的产品范围、对象选择、草稿和统一顶部能力；页面专项状态图保留在 `page-states.html`，其旧窗口壳仅作历史示意。原型保存及运行状态均为浏览器本地模拟，服务调用和页面专项深层操作的验证边界沿用各自说明。
+
+Auto 能力选择在默认原型中以本地保存模拟展示；完整场景切换、依赖门禁与窄窗使用生产 Engineering 测试夹具核验，原型不连接 Runtime。

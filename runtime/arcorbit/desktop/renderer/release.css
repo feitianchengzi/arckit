@@ -12,3 +12,6 @@
   --colors-ink-300: #B6BDC8;
   --colors-ink-200: #D7DCE4;
 }
+
+.publication-composer textarea,.publication-composer #releaseChatSend,.publication-composer #releaseChatHint{display:none}
+.release-dialog pre{white-space:pre-wrap;overflow-wrap:anywhere}

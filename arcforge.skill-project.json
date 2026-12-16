@@ -33,6 +33,10 @@
         "mode": "user-on-demand"
       },
       {
+        "path": "definition/skills/arckit-product-assets",
+        "mode": "user-on-demand"
+      },
+      {
         "path": "delivery/skills/arckit-appstore-assets",
         "mode": "user-on-demand"
       },

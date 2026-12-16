@@ -7,6 +7,7 @@ import { createStallProfiler } from './stall-profiler.mjs';
 const { directory, version, platform, arch, osRelease, runtimeVersions, thresholdMs = 2000, tickMs = 250, recoveryMs = 3000 } = workerData;
 const profiler = createStallProfiler();
 let mainBeat = performance.now(), rendererBeat = 0, rendererActive = false;
+let mainSentAt = null, mainTickGap = 0, rendererSentAt = null;
 let suspended = false, lastTick = performance.now(), healthySince = 0, lastMetrics = null;
 let incident = null, lastWrite = 0, writes = Promise.resolve(), finalizing = 0;
 const operations = new Map(), sampleRequests = new Map();
@@ -30,7 +31,8 @@ function persist(record = incident) {
   });
   return writes;
 }
-function reset() { mainBeat = performance.now(); rendererBeat = 0; rendererActive = false; healthySince = 0; }
+function reset() { mainBeat = performance.now(); mainSentAt = null; mainTickGap = 0; resetRenderer(); healthySince = 0; }
+function resetRenderer() { rendererBeat = 0; rendererSentAt = null; rendererActive = false; }
 function recentOperations(start) {
   return [...operations.values()].filter(x => !x.ended_at || Date.parse(x.ended_at) >= Date.parse(start) - 10000)
     .sort((a, b) => Number(!b.ended_at) - Number(!a.ended_at) || (b.duration_ms || 0) - (a.duration_ms || 0)).slice(0, 12);
@@ -64,8 +66,34 @@ async function finalize(record) {
 }
 parentPort.on('message', message => {
   if (message.type === 'health') writes.then(() => parentPort.postMessage({ type: 'health', id: message.id, healthy: !suspended && !incident && !finalizing && healthySince > 0 && performance.now() - healthySince >= recoveryMs && performance.now() - mainBeat < thresholdMs && (!rendererActive || performance.now() - rendererBeat < thresholdMs) }));
-  if (message.type === 'main') mainBeat = performance.now();
-  if (message.type === 'renderer') { rendererBeat = performance.now(); rendererActive = message.active === true; }
+  if (message.type === 'main') {
+    mainBeat = performance.now();
+    if (Number.isFinite(message.sentAt)) {
+      if (mainSentAt !== null) {
+        mainTickGap = Math.round(message.sentAt - mainSentAt);
+        if (incident) incident.max_main_tick_gap_ms = Math.max(incident.max_main_tick_gap_ms || 0, mainTickGap);
+      }
+      mainSentAt = message.sentAt;
+    }
+  }
+  if (message.type === 'renderer') {
+    const active = message.active === true;
+    if (incident && active && rendererActive && Number.isFinite(message.sentAt)) {
+      if (rendererSentAt !== null) {
+        incident.max_renderer_tick_gap_ms = Math.max(incident.max_renderer_tick_gap_ms || 0, Math.round(message.sentAt - rendererSentAt));
+      }
+      const relayDelay = message.relayedAt - message.sentAt;
+      if (Number.isFinite(relayDelay) && relayDelay >= 0) {
+        incident.max_renderer_relay_delay_ms = Math.max(incident.max_renderer_relay_delay_ms || 0, Math.round(relayDelay));
+      }
+      if (Number.isFinite(message.longestTask) && message.longestTask > 0) {
+        incident.max_renderer_long_task_ms = Math.max(incident.max_renderer_long_task_ms || 0, Math.round(message.longestTask));
+      }
+    }
+    rendererBeat = performance.now();
+    rendererActive = active;
+    rendererSentAt = active && Number.isFinite(message.sentAt) ? message.sentAt : null;
+  }
   if (message.type === 'metrics') {
     if (message.value) lastMetrics = message.value;
     if (message.request_id) sampleRequests.get(message.request_id)?.(message.value);
@@ -76,7 +104,7 @@ parentPort.on('message', message => {
   }
   if (message.type === 'suspend') { suspended = true; reset(); }
   if (message.type === 'resume') { suspended = false; reset(); }
-  if (message.type === 'renderer-reset') { rendererActive = false; rendererBeat = 0; }
+  if (message.type === 'renderer-reset') resetRenderer();
   if (message.type === 'close') { profiler.close(); }
 });
 setInterval(() => {
@@ -94,11 +122,12 @@ setInterval(() => {
         first_responsive_at: null, last_responsive_at: null, recovery_interruptions: 0, recovered_at: null, source: mainDelay >= thresholdMs ? 'main' : 'renderer',
         threshold_ms: thresholdMs, max_heartbeat_gap_ms: Math.round(delay),
         max_main_heartbeat_gap_ms: Math.round(mainDelay), max_renderer_heartbeat_gap_ms: Math.round(rendererDelay),
+        ...(mainTickGap && mainDelay < rendererDelay ? { max_main_tick_gap_ms: mainTickGap } : {}),
         renderer_heartbeat_relay: 'via_main; main blockage can delay both',
         version, platform, arch, os_release: osRelease, runtime_versions: runtimeVersions,
         metrics_before: lastMetrics ? { ...lastMetrics, gc_events: undefined } : null, metrics_after: null,
         cpu_profile: { status: 'pending', target: 'main' }, operations: recentOperations(new Date().toISOString()),
-        note: 'Observations, not root cause. Profile samples target main V8, not renderer/native stacks. Operation names/counts only; no arguments, chat text or file contents.' };
+        note: 'Profile samples describe main V8. Operation timing includes names, counts and per-process IPC correlation IDs.' };
       persist(); lastWrite = now;
       parentPort.postMessage({ type: 'sample' });
     }

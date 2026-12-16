@@ -99,6 +99,10 @@ func ConnectFeedbackSDKWebsocket(c *gin.Context) {
 	}()
 
 	connected := gin.H{"type": "system.connected", "project_id": projectID}
+	serveRealtimeSocket(conn, client, connected)
+}
+
+func serveRealtimeSocket(conn *websocket.Conn, client *realtime.Client, connected any) {
 	done := make(chan struct{})
 	go func() {
 		_ = client.WritePump(wsPingPeriod, connected)
@@ -122,6 +126,46 @@ func ConnectFeedbackSDKWebsocket(c *gin.Context) {
 			break
 		}
 	}
+}
+
+func ConnectConsultationWebsocket(c *gin.Context) {
+	db, userID, ok := consultationContext(c)
+	if !ok {
+		return
+	}
+	upgrader := wsUpgrader
+	upgrader.Subprotocols = websocketSubprotocols(c.Request)
+	conn, err := upgrader.Upgrade(c.Writer, c.Request, nil)
+	if err != nil {
+		return
+	}
+	client := realtime.NewClient(conn, userID)
+	realtime.ConsultationHub.Join(userID, client)
+	defer realtime.ConsultationHub.Leave(userID, client)
+	defer client.Close()
+	earliest, latest, err := realtime.NewConsultationStore(db).Bounds(userID)
+	if err != nil {
+		return
+	}
+	connected := realtime.NewEvent(0, realtime.Actor{ID: userID}, "system.connected", gin.H{
+		"earliest_event_id": earliest, "latest_event_id": latest,
+	})
+	serveRealtimeSocket(conn, client, connected)
+}
+
+func GetConsultationEvents(c *gin.Context) {
+	db, userID, ok := consultationContext(c)
+	if !ok {
+		return
+	}
+	after, err := parseUint64Query(c.Query("after_id"), 0)
+	limit, limitErr := parseUint64Query(c.Query("limit"), realtime.DefaultReplayLimit)
+	if err != nil || limitErr != nil || limit > realtime.MaxReplayLimit {
+		consultationBadRequest(c, "事件游标或分页参数无效")
+		return
+	}
+	events, earliest, latest, err := realtime.NewConsultationStore(db).Replay(userID, after, int(limit))
+	writeEventPage(c, events, earliest, latest, after, err)
 }
 
 // feedbackSDKEventFilter deliberately sends invalidation IDs only. The full
@@ -291,29 +335,7 @@ func ConnectProjectWebsocket(c *gin.Context) {
 	// The client joins before the bounds query so no committed event can fall
 	// through a query-to-subscribe gap. The write pump sends this handshake
 	// directly before draining any domain events queued during the query.
-	done := make(chan struct{})
-	go func() {
-		_ = client.WritePump(wsPingPeriod, connected)
-		close(done)
-		client.Close()
-	}()
-
-	conn.SetReadLimit(wsReadLimit)
-	_ = conn.SetReadDeadline(time.Now().Add(wsPongWait))
-	conn.SetPongHandler(func(string) error {
-		return conn.SetReadDeadline(time.Now().Add(wsPongWait))
-	})
-
-	for {
-		select {
-		case <-done:
-			return
-		default:
-		}
-		if _, _, err := conn.ReadMessage(); err != nil {
-			break
-		}
-	}
+	serveRealtimeSocket(conn, client, connected)
 }
 
 // GetProjectEvents replays durable project events after a client cursor.
@@ -357,6 +379,10 @@ func GetProjectEvents(c *gin.Context) {
 		store = realtime.NewStore(db)
 	}
 	events, earliest, latest, err := store.Replay(projectID, afterID, int(limit64))
+	writeEventPage(c, events, earliest, latest, afterID, err)
+}
+
+func writeEventPage(c *gin.Context, events []realtime.Event, earliest, latest, afterID uint64, err error) {
 	if err != nil {
 		if err == realtime.ErrCursorExpired {
 			c.JSON(http.StatusGone, response.NewErrorResponse(response.CodeEventCursorExpired, "事件游标已超过保留窗口，请执行完整刷新", gin.H{"earliest_event_id": earliest, "latest_event_id": latest}))

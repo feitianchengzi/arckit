@@ -244,6 +244,10 @@ async function execWithOutput(executable, args, options) {
     // execFile attaches captured output to rejected errors. Builder diagnostics
     // often arrive on stdout, so preserve both streams before propagating failure.
     printCommandOutput(error);
+    const failures = error.stdout?.match(/^\s*not ok [^\n]+/gm);
+    if (failures?.length) {
+      process.stderr.write(`[local-build] Failed tests:\n${failures.map(line => line.trim()).join("\n")}\n`);
+    }
     throw error;
   }
 }

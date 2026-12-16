@@ -1,0 +1,21 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {watch} from 'node:fs';
+import {mkdtemp,writeFile,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {execFileSync} from 'node:child_process';
+import {createRepositoryService} from '../src/release/repository-service.mjs';
+const pause=()=>new Promise(resolve=>setTimeout(resolve,150));
+test('snapshot and diff reads do not invalidate Git watchers; explicit staging still changes the index',async t=>{
+ const root=await mkdtemp(join(tmpdir(),'git-read-observer-'));t.after(()=>rm(root,{recursive:true,force:true}));
+ const git=(...args)=>execFileSync('git',args,{cwd:root,stdio:'pipe'});
+ git('init');git('config','user.name','Test');git('config','user.email','test@example.invalid');git('config','gc.auto','0');git('config','maintenance.auto','false');
+ await writeFile(join(root,'a'),'base\n');git('add','.');git('-c','commit.gpgsign=false','commit','-m','base');
+ await writeFile(join(root,'a'),'modified\n');
+ const events=[];const watcher=watch(join(root,'.git'),(_kind,file)=>events.push(String(file)));t.after(()=>watcher.close());
+ const repository=createRepositoryService();const initial=await repository.snapshot(root);await repository.snapshot(root);await repository.diff(root,{path:'a'});await pause();
+ assert.deepEqual(events.filter(name=>name==='index'||name==='index.lock'),[], 'read-only Git must not feed filesystem invalidation back into the panel');
+ const result=await repository.execute(root,'stage',{revision:initial.revision,paths:['a']});assert.equal(result.ok,true,result.error);await pause();
+ assert.ok(events.includes('index'),'actual staging remains observable');assert.ok(result.snapshot.files.some(f=>f.index==='M'));
+});

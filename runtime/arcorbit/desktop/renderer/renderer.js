@@ -1,3 +1,10 @@
+import {executionItems,belongsToAutoChat} from './auto-chat-context.mjs';
+import { createChatWorkSurface } from './chat-work-surface.mjs';
+import { createAutomationDecisionReviews } from './automation-decision-reviews.mjs';
+import { createChatConsultationSurface } from './chat-consultation-surface.mjs';
+import { chatSessionStatuses, createChatSessionDecisionStatus } from './chat-session-status.mjs';
+import { createConversationExecutionSurface } from './conversation-execution-surface.mjs';
+import { createNetworkSettingsForm } from './network-settings-form.mjs';
 import { createStallDiagnostics } from './stall-diagnostics.mjs';
 import { createChatGitSurface, gitSummaryButton, gitSummary, gitSummaryMarkup } from './chat-git-surface.mjs';
 import { createChatGitState } from './chat-git-state.mjs';
@@ -8,13 +15,13 @@ import { defaultWorkFilters } from './task-filter-defaults.mjs';
 import { createChatFilesSurface } from './chat-files-surface.mjs';
 import { createChatNativeSurface } from './chat-native-surface.mjs';
 let chatNativeSurface=null;
+let chatWorkSurface=null;
 import { initializeGlobalTopbarMenus } from './global-topbar-menus.mjs';
 import { productScope, includesProject, scopedChatProjects, syncSummary, createChatScopeController } from './global-context.mjs';
-import { createProjectWorkbenchSurface } from './project-workbench-surface.mjs';
 import { applyWorkSyncHealth } from './work-sync-health.mjs';
-import { workbenchExecutionTarget } from '../../src/automation/execution-history.mjs';
 import { openMemberAddSheet } from "./project-member-add.mjs";
 import { createEngineeringSurface } from './engineering-surface.mjs';
+import { createScheduledTasksPage } from './scheduled-tasks.mjs';
 import { createReleaseSurface } from "./release-surface.mjs";
 import { createProductSurface } from "./product-surface.mjs";
 import { createConversationComposer } from "./conversation-composer.mjs";
@@ -35,7 +42,6 @@ import {
 import { renderRestrictedMarkdown, resolveWorkTaskReference, workTaskReference, workTaskReferenceSelection } from "./restricted-markdown.mjs";
 import { summarizeAutomationExecution } from "../../src/desktop/automation-execution-summary.mjs";
 import { createConversationSurface } from "./conversation-surface.mjs";
-import { createKeyedDetailSurface } from "./keyed-detail-surface.mjs";
 import {
   buildTaskCommentContent,
   normalizeTaskAttachmentUrl,
@@ -71,7 +77,6 @@ import {
   deriveWorkEligibilityGuidance,
   isCurrentProjectUser
 } from "../../src/desktop/today-guidance.mjs";
-import { deriveTodayWorkspace } from "../../src/desktop/today-workspace.mjs";
 import { createRetrievalStore, isCurrentSelection, createTriageGate } from "./retrieval-state.mjs";
 
 const api = window.arckitDesktop;
@@ -164,20 +169,6 @@ const state = {
   codexInstallMethod: "",
   page: "command",
   selectedProjectId: "all",
-  todaySelectedProjectId: "all",
-  todaySelectionEpoch: 0,
-  todayMode: "",
-  todaySelectedItemId: "",
-  todayProjectSearch: "",
-  todayDrafts: {},
-  todayResult: null,
-  todaySubmittingItemId: "",
-  todayActionError: "",
-  todaySetupByProject: {},
-  todaySetupOperationProjectId: "",
-  todayPreferenceHydrated: false,
-  todayPreferenceTimer: 0,
-  todayLastPersistedPreference: "",
   selectedState: "pending",
   acceptanceFeedbackOnly: false,
   selectedTaskId: "",
@@ -219,16 +210,6 @@ const state = {
   verificationCooldown: 0,
   authBusy: { verification: false, login: false, logout: false },
   authFeedback: { message: "", error: false },
-  transcript: [],
-  transcriptSessionId: "",
-  transcriptSessionMessages: [],
-  transcriptRuns: [],
-  workbenchMode: "review",
-  workbenchRun: null,
-  workbenchCompletion: null,
-  workbenchTask: null,
-  workbenchFeedbackId: "",
-  interventionSubmitting: false,
   taskFilter: "",
   refreshing: false,
   manualSyncing: false
@@ -246,6 +227,7 @@ let platformActionBusy = false;
 let platformActionDisabledControls = new Map();
 
 const els = Object.fromEntries(Array.from(document.querySelectorAll("[id]")).map((element) => [element.id, element]));
+const networkSettingsForm = createNetworkSettingsForm({ api, document, onSaved: network => { if (network) state.settings.network = network; } });
 const codexSettingsForm = createCodexSettingsForm({
   api,
   elements: {
@@ -269,6 +251,8 @@ const codexSettingsForm = createCodexSettingsForm({
   onSaved: (settings, patch) => { state.settings = normalizeSettings(patch ? { ...state.settings, codex: { ...state.settings.codex, ...Object.fromEntries(Object.keys(patch.codex).map(key => [key, settings.codex[key]])) } } : settings); }
 });
 let refreshQueued = false;
+let refreshRunning = false;
+let refreshPending = false;
 let automationRefreshQueued = false;
 let chatRefreshTimer = null;
 let chatRefreshPromise = null;
@@ -283,7 +267,12 @@ let toastTimer;
 let verificationTimer;
 let workFilterTimer;
 const taskInspectorRenders = new WeakMap();
-let chatTaskPanelMode = "sessions";
+let autoChatTarget = null;
+let taskChatOpenVersion = 0;
+let autoChatListProject = "";
+let chatAutoHistory = {owner:'',selected:'',runId:'',run:null};
+let chatSessionsDesktopCollapsed = false;
+let chatTaskPanelMode = "detail";
 let chatTaskDetailOwner = "";
 let chatTaskDetailStatus = "idle";
 let chatTaskDetailError = "";
@@ -336,10 +325,10 @@ let globalScopeEpoch = 0;
 const scopeViewSelections = new Map();
 function rememberScopeViews() {
   const key=globalScope().key;
-  const selection={work:state.selectedPlatformTaskId,feedback:state.selectedFeedbackId,today:state.todaySelectedItemId};
+  const selection={work:state.selectedPlatformTaskId,feedback:state.selectedFeedbackId};
   scopeViewSelections.set(key,selection);
   try{localStorage.setItem(`arcorbit:scope-views:${key}`,JSON.stringify(selection));}catch{}
-  return {work:[...(state.workQuery.projection?.tasks||[]),...(state.platform.tasks||[])].find(t=>String(t.id)===selection.work),feedback:(state.platform.feedback_v1||[]).find(f=>String(f.id)===selection.feedback),today:todayWorkspaceView().selected_item};
+  return {work:[...(state.workQuery.projection?.tasks||[]),...(state.platform.tasks||[])].find(t=>String(t.id)===selection.work),feedback:(state.platform.feedback_v1||[]).find(f=>String(f.id)===selection.feedback)};
 }
 function rememberedScopeViews() { const key=globalScope().key;try{return scopeViewSelections.get(key)||JSON.parse(localStorage.getItem(`arcorbit:scope-views:${key}`)||'{}');}catch{return {};} }
 
@@ -358,28 +347,22 @@ async function performGlobalScopeChange(projectId, worksetId = '', {skipProduct 
   if (worksetId) await api.setActiveWorkset(worksetId);
   if (epoch !== globalScopeEpoch) return;
   state.selectedProjectId = String(projectId || 'all');
-  state.todaySelectedProjectId = state.selectedProjectId;
-  const todaySelectionEpoch = ++state.todaySelectionEpoch;
+  automationDecisionReviews.update();
   state.selectedTaskId = ''; setPlatformTaskSelectionIntent(''); state.selectedFeedbackId = '';
   state.workQueryOffset = 0; workQueryState.clear();
   state.workQuery = {key:'', projection:null, loading:false, error:''};
   if (!worksetId) {
-    projectWorkbenchSurface.scopeChanged();
     renderCommandBar(); renderWorkset(); renderChat();
   }
   await refreshSnapshot({quiet:true,afterMutation:true});
   if (epoch !== globalScopeEpoch) return;
   await chatScopeController.reconcile();
-  await projectWorkbenchSurface.scopeChanged();
   if (!skipProduct && ['product','product-detail','idea','idea-add'].includes(state.page)) await productSurface.scopeChanged();
   const remembered=rememberedScopeViews();
   const work=previousObjects.work&&includesProject(globalScope(),previousObjects.work.project_id)?String(previousObjects.work.id):remembered.work||'';
   setPlatformTaskSelectionIntent(work);
   state.selectedFeedbackId=previousObjects.feedback&&includesProject(globalScope(),previousObjects.feedback.project_id)?String(previousObjects.feedback.id):remembered.feedback||'';
-  if (todaySelectionEpoch === state.todaySelectionEpoch) {
-    state.todaySelectedItemId=previousObjects.today&&includesProject(globalScope(),previousObjects.today.project_id)?previousObjects.today.id:remembered.today||'';
-    scheduleTodayPreferencePersistence();
-  }
+
   if (state.page === 'work') await refreshWorkQuery();
   render();
 }
@@ -412,36 +395,167 @@ const productSurface = createProductSurface({
 });
 const releaseSurface = createReleaseSurface({
   api, normalizeChatSnapshot, formatTime, performAction: runAction,
-  navigateSetup: () => showPage("command")
-});
-const projectWorkbenchSurface = createProjectWorkbenchSurface({
-  root:document.getElementById('projectWorkbenchView'),api,navigate:showPage,getScope:globalScope,openTaskChat:openWorkTaskChat,
-  openSettings:()=>document.getElementById('settingsButton').click(),
-  onSyncHealth: snapshot => {
-    for (const key of ['source_status', 'synced_at', 'realtime']) if (snapshot[key] !== undefined) state.snapshot[key] = snapshot[key];
-    for (const key of ['enabled', 'queue_paused', 'queue', 'active_executions', 'attention_items', 'recovery_items']) {
-      if (snapshot.global_runtime?.[key] !== undefined) state.snapshot[key] = snapshot.global_runtime[key];
-    }
-    renderNavigation(); renderGlobalStatus();
+  navigateSetup: () => showPage("command"),
+  navigateChat: async project => {
+    if (!project?.local_project_id) throw new Error("请先关联本地工作区。");
+    await chatStateCoordinator.newDraft(project.local_project_id, state.settings.codex.chat);
+    showPage("chat");
   }
 });
 const engineeringSurface = createEngineeringSurface({root: document.getElementById('engineeringView'), api, navigate: showPage, chatButton: document.getElementById('chatSkillsButton')});
-document.getElementById('chatSidebarSessions').addEventListener('click', () => setChatTaskPanel('sessions'));
+const scheduledTasksPage = createScheduledTasksPage({
+  root: document.getElementById('scheduledTasksView'),
+  command: (action, input) => api.scheduledTasks(action, input),
+  async openChat(target) {
+    if (!includesProject(globalScope(), target.project_id)) await changeGlobalScope(target.project_id);
+    const snapshot = await chatStateCoordinator.selectSession(target.session_id);
+    if (snapshot.selected_session_id !== target.session_id) throw new Error('无法打开原待办 Chat。');
+    globalThis.arcorbitChatFiles?.showChat();
+    setChatTaskPanel('detail');
+    showPage('chat');
+  }
+});
+const scheduledSourceButton = document.getElementById('scheduledSourceButton');
+let scheduledSourceSession = '';
+function updateScheduledSource(session) {
+  const sessionId = session?.task_id && state.authentication.authenticated && api.scheduledTasks ? session.id : '';
+  if (sessionId === scheduledSourceSession) return;
+  scheduledSourceSession = sessionId;
+  scheduledSourceButton.hidden = true;
+  if (!sessionId) return;
+  api.scheduledTasks('source', { session_id: sessionId }).then(source => {
+    if (scheduledSourceSession === sessionId) scheduledSourceButton.hidden = !source;
+  }).catch(() => {});
+}
+function showScheduledPlan(planId) {
+  showPage('scheduled');
+  return scheduledTasksPage.open(planId);
+}
+scheduledSourceButton.onclick = () => runAction(async () => {
+  if (!els.chatSessionMenu.hidden) setChatSessionMenuOpen(false, { restoreFocus:true });
+  const sessionId = selectedChatSession()?.id;
+  const source = await api.scheduledTasks('source', { session_id: sessionId });
+  if (!source || sessionId !== selectedChatSession()?.id) throw new Error('来源计划不可用。');
+  await showScheduledPlan(source.plan_id);
+});
+els.chatTranscript.addEventListener('click', event => {
+  const button = event.target.closest('[data-scheduled-plan]');
+  if (button) void runAction(() => showScheduledPlan(button.dataset.scheduledPlan));
+});
+
 document.getElementById('chatSidebarTask').addEventListener('click', () => setChatTaskPanel('detail'));
+document.getElementById('chatSidebarAuto').addEventListener('click', () => setChatTaskPanel('auto'));
+document.getElementById('chatSidebarConsultation').addEventListener('click', () => setChatTaskPanel('consultation'));
+const chatInspectorAttention = { auto:0, consultation:0 };
+function setChatInspectorAttention(kind,count) {
+  if(chatInspectorAttention[kind]===count)return;
+  chatInspectorAttention[kind]=count;
+  const updateBadge=(id,value,label)=>{
+    const badge=document.getElementById(id);
+    badge.hidden=!value;
+    badge.textContent=value>99?'99+':value||'';
+    badge.parentElement.setAttribute('aria-label',value?`${label}，${value} 项待处理`:label);
+  };
+  updateBadge('chatAutoBadge',chatInspectorAttention.auto,'Auto 执行记录');
+  updateBadge('chatConsultationBadge',chatInspectorAttention.consultation,'协同');
+  updateBadge('chatDetailsBadge',chatInspectorAttention.auto+chatInspectorAttention.consultation,'展开右侧面板');
+}
+document.addEventListener('chat-details-reveal', () => {
+  const kind=chatInspectorAttention.auto?'auto':chatInspectorAttention.consultation?'consultation':'';
+  if(kind){chatTaskPanelMode=kind;renderChatTaskPanel();}
+});
 chatNativeSurface=createChatNativeSurface({api,coordinator:chatStateCoordinator,getProject:selectedChatProject,getSession:selectedChatSession,render:renderChat,performAction:runAction,closeList:()=>setChatSessionsOpen(false),onTaskOpened:()=>setChatTaskPanel("detail")});
+chatWorkSurface=createChatWorkSurface({api,coordinator:chatStateCoordinator,getSession:selectedChatSession,getProject:selectedChatProject,sendAuto:()=>sendChat({start_auto:true}),onDecisionAttention:count=>setChatInspectorAttention('auto',count),onDetail:renderAutoChat,render:renderChat});
+const automationDecisionReviews = createAutomationDecisionReviews({
+  root: document.getElementById('automationDecisionReviews'), api,
+  getScope: () => {
+    if (state.page !== 'command' || state.acceptanceFeedbackOnly || !state.authentication.authenticated || !api.automationDecisionReviews) return null;
+    const scope = globalScope();
+    return { projectIds: scope.projectIds, key: JSON.stringify([taskAttachmentIdentityKey(state), scope.key, scope.projectIds]) };
+  },
+  openChat: (task, isCurrent) => openWorkTaskChat(task, '', { existingOnly: true, isCurrent })
+});
+function chatAccountScope() {
+  const base = state.settings.task_source?.base_url;
+  const userId = state.platform.user?.id;
+  return state.authentication.authenticated && userId && base ? `${base}:${userId}` : '';
+}
+function conversationExecutionIdentity() {
+  return chatAccountScope() || (state.authentication.authenticated ? '' : 'local');
+}
+const chatSessionDecisions = createChatSessionDecisionStatus({
+  api,
+  getScope: () => {
+    const account = chatAccountScope();
+    if (!account || !api.automationDecisionReviews) return null;
+    const projectIds = state.platform.projects.map(project => String(project.id)).sort();
+    return projectIds.length ? { projectIds, key: JSON.stringify([account, projectIds]) } : null;
+  },
+  onChange: () => {
+    renderChatSessionStatuses();
+    conversationExecutions.render();
+  },
+});
+let conversationRuntimeAccount = '';
+const conversationExecutions = createConversationExecutionSurface({
+  document, storage: localStorage, escapeHtml, runAction,
+  loadChat: () => api.chatSnapshot({ session_id: '' }),
+  getIdentity: conversationExecutionIdentity,
+  getRuntime: () => conversationRuntimeAccount && conversationRuntimeAccount === chatAccountScope() ? state.snapshot : null,
+  getDecisions: chatSessionDecisions.records,
+  openChat: async (sessionId, projectId) => {
+    const opening = ++taskChatOpenVersion;
+    const scopeEpoch = globalScopeEpoch;
+    const scopeKey = globalScope().key;
+    const identity = conversationExecutionIdentity();
+    const isCurrent = () => opening === taskChatOpenVersion && scopeEpoch === globalScopeEpoch
+      && scopeKey === globalScope().key && identity === conversationExecutionIdentity();
+    await chatScopeController.selectDirectSession(sessionId, isCurrent);
+    if (!isCurrent() || chatState().owner.project_id !== projectId || chatState().owner.session_id !== sessionId) return false;
+    globalThis.arcorbitChatFiles?.showChat({ followOwner: true });
+    chatTaskPanelMode = 'detail';
+    showPage('chat');
+    els.chatInput.focus();
+    return true;
+  },
+});
+const consultationSurface = createChatConsultationSurface({
+  api, getSession: selectedChatSession,
+  pane:document.getElementById('chatConsultationPanel'),
+  onAttention:count=>setChatInspectorAttention('consultation',count),
+  onListChange: renderChatSessionStatuses,
+  getAccount: chatAccountScope,
+  openChat: async id => {
+    await chatStateCoordinator.flushDraft();
+    const target = await api.chatConsultationsOpen({ id });
+    await chatStateCoordinator.selectSession(target.session_id);
+    showPage('chat');
+  },
+  openTask: task => openWorkTaskReference(workTaskReference(task)),
+  performAction: runAction,
+});
+let chatWorkspaceProjectSwitch = null;
+async function selectChatWorkspaceProject(projectId) {
+  if (chatWorkspaceProjectSwitch) return chatWorkspaceProjectSwitch;
+  if (!chatProjectsInScope().some(project => project.id === projectId)) throw new Error('请选择当前范围内的项目。');
+  if (projectId === selectedChatProject()?.id) return;
+  chatWorkspaceProjectSwitch = globalThis.arcorbitChatFiles.chats.newPage(projectId, state.settings.codex.chat);
+  try { await chatWorkspaceProjectSwitch; } finally { chatWorkspaceProjectSwitch = null; renderChat(); }
+}
+document.getElementById('chatSidebarGit').addEventListener('click',()=>chatGitSurface.open(selectedChatProject()?.id||''));
 document.getElementById('chatSidebarFiles').addEventListener('click', () => setChatTaskPanel('files'));
-globalThis.arcorbitChatFiles=createChatFilesSurface({api,coordinator:chatStateCoordinator,
+globalThis.arcorbitChatFiles=createChatFilesSurface({api,getProjects:chatProjectsInScope,selectProject:selectChatWorkspaceProject,coordinator:chatStateCoordinator,onChatChanged:()=>renderChat(),getChatTitle:()=>selectedChatSession()?.title||'新对话',newChat:()=>globalThis.arcorbitChatFiles.chats.newPage(selectedChatProject()?.id||'',state.settings.codex.chat),
   setChatSuspended:value=>chatConversationSurface.setSuspended(value),
   getOwner:()=>({session_id:selectedChatSession()?.id||'',project_id:selectedChatProject()?.id||''}),
   isVisible:()=>state.page==='chat',getPanel:()=>chatTaskPanelMode,setPanel:setChatTaskPanel,
-  closeList:()=>setChatSessionsOpen(false),openList:()=>setChatSessionsOpen(true),notify:showToast,
+  closeList:()=>{if(window.innerWidth<=1100)document.dispatchEvent(new document.defaultView.Event('chat-details-close'));},openList:()=>document.dispatchEvent(new document.defaultView.Event('chat-details-open')),notify:showToast,
   getGitState:projectId=>globalThis.arcorbitChatGit?.get(projectId),
   refreshGit:projectId=>globalThis.arcorbitChatGit?.get(projectId)?.workspace?globalThis.arcorbitChatGit.refresh(projectId):globalThis.arcorbitChatGit?.retry()});
 globalThis.arcorbitChatGit = createChatGitState({ api,
   getContext: () => ({ active: state.page === 'chat', scope: globalScope().key,
     project_ids: chatProjectsInScope().map(p => p.id), selected_project_id: chatState().owner.project_id }),
   onChange: scheduleChatGitRender });
-const chatGitSurface = createChatGitSurface({api,states:globalThis.arcorbitChatGit,host:document.getElementById('chatGitPanel'),getProjects:chatProjectsInScope,getPanel:()=>chatTaskPanelMode,setPanel:setChatTaskPanel});
+const chatGitSurface = createChatGitSurface({api,selectProject:selectChatWorkspaceProject,states:globalThis.arcorbitChatGit,host:document.getElementById('chatGitPanel'),getProjects:chatProjectsInScope,getPanel:()=>chatTaskPanelMode,setPanel:setChatTaskPanel,getProjectId:()=>selectedChatProject()?.id||'',openDocument:doc=>globalThis.arcorbitChatFiles.openDocument(doc),refreshDocument:()=>globalThis.arcorbitChatFiles.refreshDocument(),editFile:path=>globalThis.arcorbitChatFiles.openFile(path),newChat:async projectId=>{await globalThis.arcorbitChatFiles.chats.newPage(projectId,state.settings.codex.chat);globalThis.arcorbitChatFiles.showChat();renderChat();els.chatInput.focus();},addReference:ref=>globalThis.arcorbitChatFiles.addGitReference(ref)});
 let chatGitRenderFrame = null;
 function scheduleChatGitRender() {
   if (state.page !== 'chat' || chatGitRenderFrame !== null) return;
@@ -459,20 +573,6 @@ function renderChatGitState() {
   }
   chatGitSurface.render();
 }
-const workbenchConversationSurface = createConversationSurface({
-  initialMessageCount: 80,
-  deferOffscreenLayout: true,
-  element: els.transcriptList,
-  jumpButton: els.jumpToLatestButton,
-  formatTime,
-  onExternalLink: (url) => runAction(() => api.openWorkExternalLink(url)),
-  performAction: runAction,
-});
-const todayDetailSurface = createKeyedDetailSurface({
-  host: els.todayOperator,
-  scrollSelector: ".today-operator-scroll"
-});
-
 initializeWindowControls({
   api,
   closeButton: els.windowCloseButton,
@@ -490,7 +590,10 @@ const stallDiagnostics = createStallDiagnostics({
     if (!chatProjectsInScope().some(p=>p.id === projectId)) throw new Error('所选工作区已不可用，请重新选择');
     if (chatState().sending) throw new Error('当前消息正在发送，请稍后重试');
     chatScopeController.capture();
+    await chatStateCoordinator.flushDraft();
+    globalThis.arcorbitChatFiles.chats.beforeNew();
     await chatStateCoordinator.newDraft(projectId, state.settings.codex.chat);
+    globalThis.arcorbitChatFiles.showChat();
     chatStateCoordinator.setDraft(text);
     chatScopeController.capture();
     closeSettings();
@@ -531,13 +634,7 @@ async function boot() {
     }
   }).catch(() => {});
   api.onSetupEvent((readiness) => {
-    if (state.todaySetupOperationProjectId) {
-      state.todaySetupByProject[state.todaySetupOperationProjectId] = readiness;
-      state.todayActionError = "";
-      updateTaskCreationAutomation();
-      if (state.page === "today") renderToday();
-      return;
-    }
+
     state.setup = readiness;
     state.setupActionError = "";
     updateTaskCreationAutomation();
@@ -556,10 +653,34 @@ async function boot() {
   });
   api.onAutomationEvent(() => {
     scheduleAutomationRefresh();
-    if (state.page === "chat" && selectedChatSession()?.task_id) scheduleChatRefresh();
+    conversationExecutions.scheduleRefresh();
+    if (state.page === "chat") { scheduleChatRefresh(); chatWorkSurface?.refresh(); }
   });
   api.onWorkSyncEvent((event) => {
+    if (event?.type === 'consultation.changed') { consultationSurface?.receive(event); return; }
+    if (event?.type === 'decision.changed') {
+      void automationDecisionReviews.refresh();
+      void chatSessionDecisions.sync(true);
+      if (state.page === 'chat') {
+        chatWorkSurface?.refresh();
+      }
+      return;
+    }
+    if (event?.type === 'work.changed' && state.page === 'command') void automationDecisionReviews.refresh();
+    if (event?.type === 'work.changed' && state.page === 'chat' &&
+      (!event.projectScoped || !event.projectIds?.length || event.projectIds.some(id => includesProject(globalScope(), id)))) {
+      void chatSessionDecisions.sync(true);
+    }
+    if (event?.type === 'work.changed' && state.page === 'work'
+      && state.snapshot.recent_completions?.some(item => item.task_state === 'completed'
+        && (!event.projectScoped || !event.projectIds?.length || event.projectIds.some(id => String(id) === String(item.project_id))))) {
+      scheduleAutomationRefresh();
+    }
+    if (event?.type === "work.error" && event.remote_committed === true) {
+      showToast(event.message || "远端写入已成功，本地同步失败，请勿重复提交。");
+    }
     if (applyWorkSyncHealth(state.snapshot, event)) {
+      state.workSyncHealthVersion = (state.workSyncHealthVersion || 0) + 1;
       updateTaskCreationAutomation();
       renderNavigation(); renderGlobalStatus();
       if (state.page === 'command') renderCommandSyncSummary();
@@ -579,28 +700,33 @@ async function boot() {
       const actor = event?.actor?.username ? `${event.actor.username} ` : "";
       showToast(`${actor}在${label}有新消息`);
     }
-    if (state.page === "chat") void chatNativeSurface?.refresh(false);
+    if (state.page === "chat") {
+      const projectId = String(selectedChatSession()?.remote_project_id || "");
+      if (!projectId || !event?.projectScoped || !event.projectIds?.length
+        || event.projectIds.some(id => String(id) === projectId)) {
+        void chatNativeSurface?.refreshAfterWorkChange();
+        chatWorkSurface?.refresh();
+      }
+    }
     scheduleRefresh();
   });
   api.onChatEvent((event) => {
-    if (state.page === "workbench") {
-      const sessionId = (state.workbenchRun || state.snapshot.active_run)?.session_id;
-      if (event.session_id === sessionId && event.type !== "chat.draft.changed") scheduleWorkbenchTranscriptRefresh();
+    if (event?.type === "chat.draft.changed") return;
+    if (event?.type === "chat.session.execution_changed") {
+      conversationExecutions.scheduleRefresh();
+      if (state.page === "chat") scheduleChatRefresh();
       return;
     }
-    if (event?.type === "chat.draft.changed") return;
     if (event?.type === "chat.conversation.updated" && (state.page !== "chat" || (event.session_id && event.session_id !== chatState().snapshot.selected_session_id))) return;
     if (event?.type === "chat.message.changed") {
       if (chatStateCoordinator.applyStreamEvent(event)) renderChat();
       return;
     }
-    if (state.page === "chat" && event.type !== "chat.conversation.updated") void chatNativeSurface?.refresh(false);
+    if (event?.type !== 'chat.conversation.updated') conversationExecutions.scheduleRefresh();
+    if (state.page === "chat" && event.type !== "chat.conversation.updated") { void chatNativeSurface?.refresh(false); chatWorkSurface?.refresh(); }
     scheduleChatRefresh();
   });
   api.onEvent((event) => {
-    if (["run.started", "run.finished", "message.added"].includes(event.type)) {
-      state.transcriptSessionId = "";
-    }
     if (event.type === "run.activity_changed") {
       scheduleActivityRefresh(event, 120);
       return;
@@ -610,12 +736,14 @@ async function boot() {
     }
   });
   window.setInterval(() => {
-    const refresh = state.page === "project-workbench" ? refreshProjectWorkbench()
-      : state.page === "work" ? refreshWorkQuery({ quiet: true }) : refreshSnapshot({ quiet: true });
+    const refresh = state.page === "work" ? refreshWorkQuery({ quiet: true }) : refreshSnapshot({ quiet: true });
     refresh.catch(() => {});
   }, 30_000);
   window.setInterval(() => {
     if (state.setup?.codex_setup?.operation?.started_at) renderCodexSetup();
+    renderSyncStatusText();
+    const cooldownLabel = syncCooldownLabel(state.snapshot);
+    if (state.lastRenderedCooldownLabel !== cooldownLabel) renderGlobalStatus();
   }, 1_000);
 }
 
@@ -627,8 +755,8 @@ function wireEvents() {
     button.disabled = true;
     els.settingsSyncFeedback.textContent = '正在同步项目与事情…';
     try {
-      await api.projectWorkbenchCommand('sync', {});
-      await projectWorkbenchSurface.refresh();
+      await api.syncWork();
+      await refreshSnapshot({ quiet: true, afterMutation: true });
       els.settingsSyncFeedback.textContent = '项目与事情已同步。';
       showToast('项目与事情已同步');
     } catch {
@@ -814,9 +942,10 @@ function wireEvents() {
   document.getElementById('chatSessionsToggle').addEventListener('click', () => {
     setChatProjectMenuOpen(false);
     setChatSessionMenuOpen(false);
-    setChatSessionsOpen(!document.body.classList.contains('chat-sessions-open'));
+    setChatSessionsOpen(true, true);
   });
   document.getElementById('chatSessionsClose').addEventListener('click', () => setChatSessionsOpen(false, true));
+  document.addEventListener('chat-sessions-close', () => setChatSessionsOpen(false));
   window.matchMedia('(max-width: 760px)').addEventListener('change', () => setChatSessionsOpen(false));
   els.chatProjectMenuButton.addEventListener('click', () => setChatProjectMenuOpen(els.chatProjectMenu.hidden, { focus: 'selected' }));
   els.chatProjectMenuButton.addEventListener('keydown', (event) => {
@@ -861,13 +990,17 @@ function wireEvents() {
     } else if (!els.chatSessionMenu.hidden) {
       event.preventDefault();
       setChatSessionMenuOpen(false, { restoreFocus: true });
-    } else if (document.body.classList.contains('chat-sessions-open')) setChatSessionsOpen(false, true);
+    } else if (document.body.classList.contains('chat-sessions-open')) {
+      event.preventDefault();
+      setChatSessionsOpen(false, true);
+    }
   });
   els.newChatButton.addEventListener("click", () => runAction(async () => {
     const projectId = defaultChatDraftProject()?.id || "";
     setChatSessionMenuOpen(false);
     chatScopeController.capture();
-    await chatStateCoordinator.newDraft(projectId, state.settings.codex.chat);
+    await globalThis.arcorbitChatFiles.chats.newPage(projectId, state.settings.codex.chat);
+    globalThis.arcorbitChatFiles.showChat();
     chatScopeController.capture();
     setChatSessionsOpen(false);
     renderChat();
@@ -936,7 +1069,6 @@ function wireEvents() {
     if (event.target === els.settingsOverlay) closeSettings();
   });
   els.saveTaskSourceButton.addEventListener("click", () => saveSettingsSection("task_source"));
-  els.saveProxySettingsButton.addEventListener("click", () => saveSettingsSection("codex_proxy"));
   document.querySelectorAll("[data-settings-tab]").forEach(button => button.addEventListener("click", () => selectSettingsSection(button.dataset.settingsTab)));
   els.taskSourceAuthMode.addEventListener("change", renderAuthMode);
   document.querySelectorAll("[data-auth-type]").forEach((button) => button.addEventListener("click", () => {
@@ -957,14 +1089,27 @@ function wireEvents() {
     runAction(() => resolveRecoveryAction(button));
   });
   els.backToCommandButton.addEventListener("click", () => showPage("command"));
-  els.backFromWorkbenchButton.addEventListener("click", () => showPage("command"));
-  els.backFromRecoveryButton.addEventListener("click", () => showPage("command"));
-  els.interveneCurrentButton.addEventListener("click", () => {
-    if (!state.snapshot.active_task || state.workbenchCompletion) return;
-    state.workbenchMode = "intervention";
-    renderWorkbench();
-    els.interventionInput.focus();
-  });
+  els.autoChatEvidence.ontoggle=renderAutoChat;
+  els.chatAutoHistorySelect.onchange=()=>{
+    chatAutoHistory.selected=els.chatAutoHistorySelect.value;
+    renderAutoChat();
+  };
+  els.autoChatBack.onclick=()=>showPage("command");
+  els.autoChatResume.onclick = () => runAction(resumeAutoChatHistory);
+  els.autoChatProject.onchange = () => {
+    autoChatListProject = els.autoChatProject.value;
+    renderAutoChat();
+  };
+  els.autoChatFilter.onchange=renderAutoChat;
+  els.autoChatRows.onclick=event=>{
+    const key=event.target.closest('[data-auto-chat-key]')?.dataset.autoChatKey;
+    const item=executionItems(state.snapshot).find(row=>(row.execution_id || row.history_id)===key);
+    if(item)runAction(()=>openAutoChat(item));
+  };
+  els.autoChatRecovery.onclick=event=>{
+    const button=event.target.closest('[data-recovery-action]');
+    if(button)runAction(()=>resolveRecoveryAction(button));
+  };
   els.taskFilterInput.addEventListener("input", () => {
     state.taskFilter = els.taskFilterInput.value.trim().toLowerCase();
     renderTaskTable();
@@ -1016,20 +1161,19 @@ function wireEvents() {
   });
   els.worksetSelect.addEventListener("change", () => runAction(() => changeGlobalScope('all', els.worksetSelect.value)));
   els.productScopeSelect.addEventListener("change", () => runAction(() => changeGlobalScope(els.productScopeSelect.value)));
-  document.getElementById('globalRuntimeObjects').addEventListener('click', event => {
-    const button=event.target.closest('[data-global-task]');if(!button)return;
-    void runAction(async()=>{
-      const projectId=button.dataset.globalProject;
-      if(!projectId)throw new Error('该运行记录缺少产品归属，请在 Automation 中核对。');
-      const workset=state.platform.worksets?.find(set=>set.project_ids.map(String).includes(projectId));
-      if(!includesProject(globalScope(),projectId)){
-        if(!workset)throw new Error('当前产品集不可访问该产品，请先调整产品集。');
-        await changeGlobalScope(projectId,workset.id===state.platform.active_workset?.id?'':workset.id);
-      }else if(state.selectedProjectId!==projectId)await changeGlobalScope(projectId);
-      document.getElementById('globalRuntimeMenu').open=false;
-      showPage('project-workbench');
-      await projectWorkbenchSurface.refresh();
-      await projectWorkbenchSurface.selectTask(button.dataset.globalTask);
+  document.getElementById('globalRuntimeObjects').addEventListener('click', (event) => {
+    const button = event.target.closest('[data-global-task]');
+    if (!button) return;
+    const opening = ++taskChatOpenVersion;
+    const scopeEpoch = globalScopeEpoch;
+    const scopeKey = globalScope().key;
+    const isCurrent = () => opening === taskChatOpenVersion && scopeEpoch === globalScopeEpoch
+      && scopeKey === globalScope().key;
+    void runAction(async () => {
+      const projectId = button.dataset.globalProject;
+      if (!projectId) throw new Error('该运行记录缺少产品归属，请在 Automation 中核对。');
+      document.getElementById('globalRuntimeMenu').open = false;
+      await openWorkTaskChat({ id: button.dataset.globalTask, project_id: projectId }, '', { direct: true, isCurrent });
     });
   });
   document.getElementById('globalOpenAutomation').addEventListener('click', () => { document.getElementById('globalRuntimeMenu').open=false; showPage('command'); });
@@ -1074,12 +1218,11 @@ function wireEvents() {
     }
     closePlatformAction(serializePlatformAction());
   });
-  els.submitInterventionButton.addEventListener("click", () => runAction(submitWorkbenchMessage));
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
       closePlatformAction(null);
       closeSettings();
-      if (["tasks", "workbench", "recovery"].includes(state.page)) showPage("command");
+      if (state.page === "tasks") showPage("command");
     }
   });
 }
@@ -1520,7 +1663,7 @@ async function refreshSnapshot({ quiet = false, surface = "all", afterMutation =
         state: state.page === "tasks" ? state.selectedState : ""
       }),
       api.platformSnapshot({
-        sections: workSurface ? ["tasks"] : ["overview", "organizations", "members", "tasks", "feedback", "today"],
+        sections: workSurface ? ["tasks"] : ["overview", "organizations", "members", "tasks", "feedback"],
         task_filters: state.page === "work" ? platformTaskFilters() : {},
         // 内部工作台不显示已解决的反馈
         feedback_filters: { show_resolved: false }
@@ -1543,7 +1686,6 @@ async function refreshSnapshot({ quiet = false, surface = "all", afterMutation =
     // 检索结果由 retrievalStore 按 feedback id 独立缓存，
     // 快照刷新替换 platform 对象不再丢失/闪烁（旧版把 retrieval 挂在对象上做拷贝保留）。
     state.platform = platform;
-    hydrateTodayPreference(platform.ui_preferences?.today);
     if (!workSurface) state.feedbackSnapshotEpoch += 1;
     syncWorkInspectorWidth(platform);
     const scopeIds = new Set((state.platform.organization_scopes || []).map((item) => String(item.id)));
@@ -1551,10 +1693,11 @@ async function refreshSnapshot({ quiet = false, surface = "all", afterMutation =
       state.organizationScopeId = String(state.platform.organization_scopes?.[0]?.id || "personal");
       state.organizationSection = state.organizationScopeId === "personal" ? "projects" : "overview";
     }
-    if (state.workbenchTask) {
-      state.workbenchTask = snapshot.tasks.find((task) => String(task.id) === String(state.workbenchTask.id)) || state.workbenchTask;
-    }
     state.authentication = authentication;
+    if (!workSurface) {
+      const account = chatAccountScope();
+      conversationRuntimeAccount = account && String(snapshot.user?.id) === String(platform.user?.id) ? account : '';
+    }
     taskCreationSourceReadFailed = false;
     updateTaskCreationAutomation({ refreshSetup: !workSurface });
     const visibleTasks = state.snapshot.tasks.filter(scopedTaskFilter);
@@ -1564,7 +1707,7 @@ async function refreshSnapshot({ quiet = false, surface = "all", afterMutation =
     if (!state.selectedTaskId && visibleTasks.length > 0) {
       state.selectedTaskId = visibleTasks[0].id;
     }
-    if (state.page === "workbench") await loadTranscript();
+
     if (!renderCurrentPage) { renderCommandBar(); renderWorkset(); }
     else if (workSurface && state.page === "work") renderWorkSurface();
     else render();
@@ -1581,6 +1724,7 @@ async function refreshSnapshot({ quiet = false, surface = "all", afterMutation =
 }
 
 async function refreshWorkQuery({ quiet = false } = {}) {
+  const healthVersion = state.workSyncHealthVersion || 0;
   const input = currentWorkQueryInput();
   const request = workQueryState.begin(input);
   state.workQuery = {
@@ -1596,6 +1740,9 @@ async function refreshWorkQuery({ quiet = false } = {}) {
     if (!result.accepted) throw new Error("Work 查询返回了不匹配的 query key。");
     if (!result.current) return projection;
     state.workQuery = { key: request.key, projection, loading: false, error: "" };
+    if (healthVersion === (state.workSyncHealthVersion || 0)) {
+      state.snapshot = { ...state.snapshot, synced_at: projection.synced_at, realtime: projection.realtime, errors: projection.errors || [] };
+    }
     if (state.page === "work") renderWorkSurface();
     return projection;
   } catch (error) {
@@ -1645,37 +1792,35 @@ function mergeWorkPlatformSnapshot(current, incoming) {
   };
 }
 
-// The workbench owns its event subscriptions. Only poll its data and account status;
-// rebuilding legacy snapshots here duplicates work on the same renderer thread.
-async function refreshProjectWorkbench() {
-  const authentication = normalizeAuthentication(await api.getAuthStatus());
-  if (state.page !== "project-workbench") return;
-  state.authentication = authentication;
-  renderPageVisibility();
-  renderNavigation();
-  routeAuthentication();
-  if (authentication.authenticated) await projectWorkbenchSurface.refresh();
-}
-
 function scheduleRefresh(delay = 80) {
-  if (state.page === "project-workbench") return;
-  if (refreshQueued) return;
+  if (refreshQueued) {
+    if (refreshRunning) refreshPending = true;
+    return;
+  }
   refreshQueued = true;
   window.setTimeout(async () => {
-    refreshQueued = false;
-    if (state.page === "project-workbench") return;
-    const refresh = state.page === "work" ? refreshWorkQuery({ quiet: true }) : refreshSnapshot({ quiet: true, afterMutation: state.page === "chat" });
-    await refresh.catch((error) => showToast(error.message));
+    refreshRunning = true;
+    try {
+      if (state.page === "work") await refreshWorkQuery({ quiet: true });
+      else await refreshSnapshot({ quiet: true, afterMutation: state.page === "chat" });
+    } catch (error) {
+      showToast(error.message);
+    } finally {
+      refreshRunning = false;
+      refreshQueued = false;
+      if (refreshPending) {
+        refreshPending = false;
+        scheduleRefresh(0);
+      }
+    }
   }, delay);
 }
 
 function scheduleAutomationRefresh(delay = 80) {
-  if (state.page === "project-workbench") return;
   if (automationRefreshQueued) return;
   automationRefreshQueued = true;
   window.setTimeout(async () => {
     automationRefreshQueued = false;
-    if (state.page === "project-workbench") return;
     if (state.refreshing) {
       scheduleAutomationRefresh(delay);
       return;
@@ -1689,11 +1834,7 @@ function scheduleActivityRefresh(event, delay = 120) {
 }
 
 function activityRunIsVisible(runId) {
-  if (!runId || !["command", "workbench"].includes(state.page)) return false;
-  const visibleRun = state.page === "workbench"
-    ? state.workbenchRun || state.snapshot.active_run
-    : state.snapshot.active_run;
-  return String(visibleRun?.id || "") === String(runId);
+  return Boolean(runId && visibleAutomationRun()?.id===runId);
 }
 
 async function refreshVisibleAutomationActivity(runId) {
@@ -1710,22 +1851,20 @@ async function refreshVisibleAutomationActivity(runId) {
   }
   if (state.page !== page || !activityEventOwnerIsVisible(event)) return;
   adoptVisibleAutomationRun(nextRun);
-  if (page === "workbench") {
-    await loadTranscript();
-    if (state.page === page && activityRunIsVisible(event.runId)) renderWorkbench();
-    return;
-  }
+  if(page==='chat'){renderAutoChat();return;}
   renderCurrentRun((state.snapshot.blocked_pending_tasks || []).filter(scopedTaskFilter));
 }
 
 function visibleAutomationRun() {
-  return state.page === "workbench"
-    ? state.workbenchRun || state.snapshot.active_run
-    : state.snapshot.active_run;
+  if(state.page==='chat'){
+    if(autoChatTarget)return autoChatTarget.run;
+    if(chatTaskPanelMode==='auto'&&document.body.classList.contains('chat-details-open')&&chatAutoHistory.owner===chatTaskOwner())return chatAutoHistory.run;
+  }
+  return state.page==='command'?state.snapshot.active_run:null;
 }
 
 function activityEventOwnerIsVisible(event) {
-  if (!event?.runId || !["command", "workbench"].includes(state.page)) return false;
+  if (!event?.runId) return false;
   const run = visibleAutomationRun();
   return String(run?.id || "") === String(event.runId) && activityOwnerMatchesRun(event.owner, run);
 }
@@ -1734,9 +1873,10 @@ function adoptVisibleAutomationRun(run) {
   if (String(state.snapshot.active_run?.id || "") === String(run?.id || "")) {
     state.snapshot = { ...state.snapshot, active_run: run };
   }
-  if (String(state.workbenchRun?.id || "") === String(run?.id || "")) {
-    state.workbenchRun = run;
+  if (autoChatTarget && autoChatTarget.run_id===run.id) {
+    autoChatTarget.run = run;
   }
+  if(!autoChatTarget&&state.page==='chat'&&chatAutoHistory.runId===run.id)chatAutoHistory.run=run;
 }
 
 function scheduleWorkFilterRefresh(delay = 280) {
@@ -1826,7 +1966,6 @@ async function refreshChat({ quiet = false, resetOwner = false } = {}) {
         await chatScopeController.reconcile();
       } finally {
         renderChat();
-        if (state.page === "today") renderToday();
       }
     }
     return result;
@@ -1849,23 +1988,52 @@ function scheduleChatRefresh(delay = 32) {
 
 function selectedChatSession() {
   const chat = chatState();
-  return chat.snapshot.sessions.find((session) => session.id === chat.owner.session_id && chatProjectsInScope().some(p=>p.id===session.project_id)) || null;
+  const session = chat.snapshot.sessions.find(item => item.id === chat.owner.session_id);
+  if (session && (chatScopeController.hasDirectSession(session.id)
+    || chatProjectsInScope().some(project => project.id === session.project_id))) return session;
+  return null;
 }
 
 function selectedChatProject() {
-  const chat=chatState(), projects=chatProjectsInScope();
+  const chat = chatState();
+  const projects = chatScopeController.hasDirectSession(chat.owner.session_id) ? chat.snapshot.projects : chatProjectsInScope();
   return projects.find(p=>p.id===chat.owner.project_id) || null;
 }
 function defaultChatDraftProject() {
-  return selectedChatProject() || chatProjectsInScope()[0] || null;
+  const projects = chatProjectsInScope();
+  return projects.find(project => project.id === chatState().owner.project_id) || projects[0] || null;
 }
 
 function renderChatSession(item, selectedSessionId) {
-  return `<button class="chat-session ${item.id === selectedSessionId ? "is-active" : ""}" data-chat-session-id="${escapeHtml(item.id)}" type="button" title="${escapeHtml(item.title)} · ${escapeHtml(chatStatusLabel(item.status))}"><strong>${escapeHtml(item.title)}</strong><span class="chat-session-status ${escapeHtml(item.status)}" aria-label="${escapeHtml(chatStatusLabel(item.status))}"></span></button>`;
+  return `<button class="chat-session ${item.id === selectedSessionId ? "is-active" : ""}" data-chat-session-id="${escapeHtml(item.id)}" type="button"><strong>${escapeHtml(item.title)}</strong><span class="chat-session-statuses" aria-hidden="true"></span></button>`;
+}
+
+function renderChatSessionStatuses() {
+  if (state.page !== 'chat') return;
+  const sessions = chatState().snapshot.sessions;
+  const runtime = chatAccountScope() && String(state.snapshot.user?.id) === String(state.platform.user?.id)
+    ? state.snapshot : null;
+  const statuses = chatSessionStatuses(sessions, {
+    runtime,
+    decisions: chatSessionDecisions.records(),
+    consultations: consultationSurface?.requests(),
+  });
+  for (const row of els.chatSessionList.querySelectorAll('[data-chat-session-id]')) {
+    const states = statuses.get(row.dataset.chatSessionId);
+    if (!states) continue;
+    const group = row.querySelector('.chat-session-statuses');
+    const key = states.map(({ key }) => key).join(' ');
+    if (group.dataset.statuses === key) continue;
+    group.dataset.statuses = key;
+    group.innerHTML = states.map(({ key, label }) => `<span class="chat-session-status ${key}">${label}</span>`).join('');
+    const label = [row.querySelector('strong').textContent, ...states.map(({ description }) => description)].join(' · ');
+    row.title = label;
+    row.setAttribute('aria-label', label);
+  }
 }
 
 function renderChatSessionGroups(chat) {
-  const groups = groupChatSessions({ sessions: chat.snapshot.sessions.filter(s=>chatProjectsInScope().some(p=>p.id===s.project_id)), projects: chatProjectsInScope() });
+  const groups = groupChatSessions({ sessions: chat.snapshot.sessions.filter(s=>s.has_messages!==false).filter(s=>chatProjectsInScope().some(p=>p.id===s.project_id)), projects: chatProjectsInScope() });
   return groups.map(group => {
     const visibility = chatSessionVisibility(group, {
       collapsed: collapsedChatProjectIds.has(group.project_id),
@@ -1874,17 +2042,21 @@ function renderChatSessionGroups(chat) {
     const id = escapeHtml(group.project_id);
     const history = !visibility.collapsed && visibility.hidden_count
       ? `<button class="chat-history-toggle" data-chat-history-project-id="${id}" type="button">查看更多（剩余 ${visibility.hidden_count} 个）</button>` : "";
-    return `<section class="chat-project-group" data-chat-project-group="${id}"><div class="chat-project-heading"><button type="button" class="chat-project-group-head" data-chat-project-toggle="${id}" aria-expanded="${!visibility.collapsed}"><span aria-hidden="true">${visibility.collapsed ? "▸" : "▾"}</span><strong>${escapeHtml(group.project_name)}</strong><span>${group.sessions.length}</span></button>${gitSummaryButton(group.project_id,group.project_name)}</div><div class="chat-project-sessions" ${visibility.collapsed ? "hidden" : ""}>${group.sessions.length ? visibility.sessions.map(item => renderChatSession(item, chat.owner.session_id)).join("") : `<button class="chat-session" data-chat-new-project-id="${id}" type="button" aria-label="在 ${escapeHtml(group.project_name)} 新建对话"><strong>＋ 新建对话</strong></button>`}</div>${history}</section>`;
+    return `<section class="chat-project-group" data-chat-project-group="${id}"><div class="chat-project-heading"><button type="button" class="chat-project-group-head" data-chat-project-toggle="${id}" aria-expanded="${!visibility.collapsed}"><span aria-hidden="true">${visibility.collapsed ? "▸" : "▾"}</span><strong>${escapeHtml(group.project_name)}</strong><span>${group.sessions.length}</span></button>${gitSummaryButton(group.project_id,group.project_name)}<button class="chat-project-add" type="button" data-chat-new-project-id="${id}" aria-label="在 ${escapeHtml(group.project_name)} 新建对话">＋</button></div><div class="chat-project-sessions" ${visibility.collapsed ? "hidden" : ""}>${group.sessions.length ? visibility.sessions.map(item => renderChatSession(item, chat.owner.session_id)).join("") : `<button class="chat-session" data-chat-new-project-id="${id}" type="button" aria-label="在 ${escapeHtml(group.project_name)} 新建对话"><strong>＋ 新建对话</strong></button>`}</div>${history}</section>`;
   }).join("");
 }
 
 function renderChat() {
+  void chatSessionDecisions.sync();
+  consultationSurface?.render();
+  if(autoChatTarget)renderAutoChat();
   if (!els.chatTranscript) return;
   renderChatTaskPanel();
   globalThis.arcorbitChatFiles?.sync();
   void globalThis.arcorbitChatGit?.sync();
   const chat = chatState();
   const session = selectedChatSession();
+  updateScheduledSource(session);
   const project = selectedChatProject();
   const bindableRemoteProjects = (state.platform.projects || []).filter(p=>includesProject(globalScope(),p.id));
   const projectOptions = chatProjectsInScope().length
@@ -1912,35 +2084,41 @@ function renderChat() {
     const listScroll = els.chatSessionList.scrollTop;
     const focused = els.chatSessionList.contains(document.activeElement) ? document.activeElement : null;
     const focusedProject = focused?.dataset.chatGitProject || focused?.dataset.chatProjectToggle || focused?.dataset.chatHistoryProjectId;
-    const focusedAction = focused?.dataset.chatGitProject ? 'chatGitProject' : focused?.dataset.chatHistoryProjectId ? 'chatHistoryProjectId' : 'chatProjectToggle';
+    const focusedAction = focused?.dataset.chatSessionId ? 'chatSessionId'
+      : focused?.dataset.chatGitProject ? 'chatGitProject' : focused?.dataset.chatHistoryProjectId ? 'chatHistoryProjectId' : 'chatProjectToggle';
+    const focusedId = focused?.dataset[focusedAction];
     els.chatSessionList.innerHTML = sessionList;
     els.chatSessionList.scrollTop = listScroll;
-    if (focusedProject) {
+    if (focusedId) {
       const buttons = [...els.chatSessionList.querySelectorAll('button')];
-      (buttons.find(button => button.dataset[focusedAction] === focusedProject)
-        || buttons.find(button => button.dataset.chatProjectToggle === focusedProject))?.focus({ preventScroll: true });
+      (buttons.find(button => button.dataset[focusedAction] === focusedId)
+        || (focusedProject && buttons.find(button => button.dataset.chatProjectToggle === focusedProject)))?.focus({ preventScroll: true });
     }
     renderedChatSessionList = sessionList;
     els.chatSessionList.querySelectorAll("[data-chat-session-id]").forEach((button) => button.addEventListener("click", () => runAction(async () => {
       setChatSessionMenuOpen(false);
       chatScopeController.capture();
+      globalThis.arcorbitChatFiles.chats.capture();
       await chatStateCoordinator.selectSession(button.dataset.chatSessionId);
+      globalThis.arcorbitChatFiles.showChat();
       chatScopeController.capture();
       setChatSessionsOpen(false);
       els.chatInput.focus();
       renderChat();
+      if (selectedChatSession()?.id === button.dataset.chatSessionId) conversationExecutions.markViewed(button.dataset.chatSessionId);
     })));
     els.chatSessionList.querySelectorAll("[data-chat-new-project-id]").forEach(button => button.addEventListener("click", () => runAction(async () => {
       const projectId = button.dataset.chatNewProjectId;
       if (!chatProjectsInScope().some(project => project.id === projectId)) return;
       chatScopeController.capture();
-      await chatStateCoordinator.newDraft(projectId, state.settings.codex.chat);
+      await globalThis.arcorbitChatFiles.chats.newPage(projectId, state.settings.codex.chat);
+      globalThis.arcorbitChatFiles.showChat();
       chatScopeController.capture();
       setChatSessionsOpen(false);
       renderChat();
       els.chatInput.focus();
     })));
-    els.chatSessionList.querySelectorAll("[data-chat-git-project]").forEach(button=>button.addEventListener("click",()=>chatGitSurface.open(button.dataset.chatGitProject)));
+    els.chatSessionList.querySelectorAll("[data-chat-git-project]").forEach(button=>button.addEventListener("click",()=>runAction(async()=>{const id=button.dataset.chatGitProject;if(id!==selectedChatProject()?.id){await globalThis.arcorbitChatFiles.chats.newPage(id,state.settings.codex.chat);renderChat();}chatGitSurface.open(id);})));
     els.chatSessionList.querySelectorAll("[data-chat-project-toggle]").forEach(button => button.addEventListener("click", () => {
       const id = button.dataset.chatProjectToggle;
       if (collapsedChatProjectIds.has(id)) collapsedChatProjectIds.delete(id);
@@ -1954,6 +2132,7 @@ function renderChat() {
       renderChat();
     }));
   }
+  renderChatSessionStatuses();
   // Update status groups in place so a background refresh cannot replace a pressed entry.
   renderChatGitState();
   els.chatTitle.textContent = session?.title || "新对话";
@@ -2021,7 +2200,7 @@ function renderChatComposer({ inputOnly = false } = {}) {
   chatComposer?.render({draft:chat.draft,hasContext:Boolean(chat.native_context?.capability || chat.native_context?.refs?.length),available:Boolean(project),active,allowSupplement:session?.execution?.mode === "automation",sending:chat.sending,
     stopping:session?.status === "interrupting",waiting:session?.status === "waiting_approval",
     placeholder:project ? "向 Codex 提问或说明希望它在当前项目中完成什么…" : "先配置本地 Product Workspace…"});
-  if (!inputOnly) chatNativeSurface?.render();
+  if (!inputOnly) { chatNativeSurface?.render(); chatWorkSurface?.render(); }
 }
 
 function setDatalistOptions(list, values) {
@@ -2084,12 +2263,13 @@ function persistChatComposerConfiguration() {
   }
 }
 
-async function sendChat() {
+async function sendChat(options) {
+  if(autoChatTarget && (selectedChatSession()?.id!==autoChatTarget.session_id || String(selectedChatSession()?.task_id)!==String(autoChatTarget.task_id))) throw Error("任务会话已变化，请重新选择执行。");
   if (!selectedChatProject()) throw new Error("请先选择当前范围内的本地工作区。");
   try {
     chatStateCoordinator.setConfiguration(readChatComposerConfiguration());
     renderChatComposer();
-    await chatStateCoordinator.send();
+    await chatStateCoordinator.send(options);
   } finally {
     renderChat();
   }
@@ -2099,10 +2279,6 @@ function isChatActive(status) {
   return ["starting", "running", "waiting_approval", "interrupting"].includes(status);
 }
 
-function chatStatusLabel(status) {
-  return ({ starting: "正在启动", running: "Codex 正在回答", waiting_approval: "等待审批", interrupting: "正在停止", completed: "已完成", interrupted: "已停止", failed: "失败" })[status] || "就绪";
-}
-
 function render() {
   updateTaskCreationAutomation();
   dismissStaleMemberAddSheet();
@@ -2110,17 +2286,15 @@ function render() {
   renderNavigation();
   renderCommandBar();
   renderWorkset();
-  if (state.page === "project-workbench") return;
   // Hidden workspaces are rendered when navigated to, using the latest state.
-  if (state.page === 'today') renderToday();
   if (state.page === 'chat') renderChat();
   if (state.page === 'organization') renderOrganization();
-  if (state.page === 'work') renderPlatformWork();
+  if (state.page === 'work') { renderSyncStatusText(); renderPlatformWork(); }
   if (state.page === 'feedback') renderPlatformFeedback();
   if (state.page === 'command') renderCommandCenter();
   if (state.page === 'tasks') renderTaskBrowser();
-  if (state.page === 'workbench') renderWorkbench();
-  if (state.page === 'recovery') renderRecovery();
+
+
 }
 
 function renderWorkSurface() {
@@ -2128,12 +2302,13 @@ function renderWorkSurface() {
   renderNavigation();
   renderCommandBar();
   renderWorkset();
+  renderSyncStatusText();
   renderPlatformWork();
 }
 
 let renderedWorkspaceSurface = "";
 function chatSessionMenuItems() {
-  return [...els.chatSessionMenu.querySelectorAll('[role="menuitem"]:not(:disabled)')];
+  return [...els.chatSessionMenu.querySelectorAll('[role="menuitem"]:not(:disabled):not([hidden])')];
 }
 
 function chatProjectMenuItems() {
@@ -2205,10 +2380,14 @@ function handleChatSessionMenuKeydown(event) {
 
 function setChatSessionsOpen(open, restoreFocus = false) {
   const narrow = window.matchMedia('(max-width: 760px)').matches;
-  const visible = Boolean(open && narrow && state.page === 'chat');
-  document.body.classList.toggle('chat-sessions-open', visible);
-  document.getElementById('chatSessionsToggle').setAttribute('aria-expanded', String(visible));
-  document.querySelector('#chatView .chat-main').inert = visible;
+  const visible = Boolean(open && state.page === 'chat');
+  if (!narrow && (restoreFocus || visible)) chatSessionsDesktopCollapsed=!visible;
+  if (visible && narrow) document.dispatchEvent(new Event('chat-details-close'));
+  const expanded=narrow?visible:!chatSessionsDesktopCollapsed;
+  document.body.classList.toggle('chat-sessions-collapsed', !expanded);
+  document.body.classList.toggle('chat-sessions-open', visible&&narrow);
+  document.getElementById('chatSessionsToggle').setAttribute('aria-expanded', String(expanded));
+  document.querySelector('#chatView .chat-main').inert = visible && narrow;
   if (visible) document.getElementById('chatSessionsClose').focus();
   else if (restoreFocus) document.getElementById('chatSessionsToggle').focus();
 }
@@ -2216,25 +2395,24 @@ function renderPageVisibility() {
   void globalThis.arcorbitChatGit?.sync();
   if(state.page!=='chat')chatConversationSurface.setSuspended(true);
   document.body.classList.toggle('chat-active', state.page === 'chat');
-  const workspaceSurface = state.page === 'project-workbench' ? 'workbench' : state.page === 'chat' ? 'chat' : 'legacy';
+  const workspaceSurface = state.page === 'chat' ? 'chat' : 'legacy';
   if (workspaceSurface !== renderedWorkspaceSurface) {
     renderedWorkspaceSurface = workspaceSurface;
     void api.setWorkspaceSurface?.(workspaceSurface);
   }
-  document.body.classList.toggle('project-workbench-active',state.page==='project-workbench');
-  projectWorkbenchSurface.show(state.page==='project-workbench' && state.authentication.authenticated);
   engineeringSurface.show(state.page === 'engineering', state.page === 'chat');
+  scheduledTasksPage.show(state.page === 'scheduled');
   if(state.page==='operations')renderOperationsScope();
   releaseSurface.show({active:state.page === "release", projectId:state.selectedProjectId, workset:state.platform.active_workset});
   document.querySelectorAll("[data-page-view]").forEach((view) => view.classList.toggle("is-active", view.dataset.pageView === state.page));
   if(state.page==='chat')chatConversationSurface.setSuspended(Boolean(globalThis.arcorbitChatFiles?.fileActive()));
-  const navigationPage = state.page === "product-detail" ? "product" : state.page === "idea-add" ? "idea" : state.page === "tasks" ? "work" : ["workbench", "recovery"].includes(state.page) ? "command" : state.page;
+  const navigationPage = autoChatTarget && state.page==="chat" ? "command" : state.page === "product-detail" ? "product" : state.page === "idea-add" ? "idea" : state.page === "tasks" ? "work" : state.page;
   document.querySelectorAll("[data-page]").forEach((button) => button.classList.toggle("is-active", button.dataset.page === navigationPage));
 }
 
 function renderNavigation() {
+  consultationSurface?.render();
   const snapshot = state.snapshot;
-  els.attentionNavCount.textContent = String(snapshot.attention_items.filter(scopedTaskFilter).length + snapshot.recovery_items.length);
   els.organizationNavCount.textContent = String((state.platform.organization_scopes || []).length);
   els.workNavCount.textContent = String(state.platform.tasks.filter((task) => !task.terminal && platformItemMatchesSelectedProject(task)).length);
   els.automationNavCount.textContent = String(snapshot.queue.filter(scopedTaskFilter).length + (snapshot.active_executions || []).length);
@@ -2250,29 +2428,41 @@ function renderGlobalStatus() {
   const summary=syncSummary(state.snapshot,state.platform,{authenticated:state.authentication.authenticated,syncing:state.manualSyncing});
   els.accountSync.className=`sync-state ${summary.errors.length?'error':summary.time?'healthy':''}`;
   els.accountSync.querySelector('span').textContent=summary.label+(summary.time&&!summary.busy?` · ${formatTime(summary.time)}`:'');
-  document.getElementById('globalSyncDetails').textContent=[summary.label,summary.time?`最近任务源同步：${formatDateTime(summary.time)}`:'尚无已确认同步时间',...summary.errors].join('\n');
-  document.getElementById('globalControlsSummary').textContent=summary.label;
+  const cooldown = syncCooldownLabel(state.snapshot);
+  state.lastRenderedCooldownLabel = cooldown;
+  const cooling = cooldown.startsWith('限流冷却中');
+  const tone = summary.label === '未登录' ? 'neutral' : summary.busy ? 'busy' : cooling ? 'warning' : summary.errors.length ? 'error' : summary.time ? 'success' : 'neutral';
+  const headline = cooling && !summary.busy && summary.label !== '未登录' ? '等待重试' : summary.label;
+  const description = {neutral: summary.label === '未登录' ? '登录后即可同步工作空间数据' : '首次同步完成后将在这里显示结果', busy: '正在获取最新数据，请稍候', warning: '请求暂时受限，冷却结束后可重试', error: '部分数据未更新，请查看下方详情', success: '工作空间数据已完成同步'}[tone];
+  const statusIcon = {success:'✓', busy:'↻', warning:'!', error:'!', neutral:'−'}[tone];
+  document.getElementById('globalSyncDetails').innerHTML = `
+    <div class="sync-overview" data-tone="${tone}"><span class="sync-overview-icon" aria-hidden="true">${statusIcon}</span><div><strong>${escapeHtml(headline)}</strong><p>${escapeHtml(description)}</p></div></div>
+    <dl class="sync-facts"><div><dt>最近更新</dt><dd>${escapeHtml(summary.time ? formatDateTime(summary.time) : '尚未同步')}</dd></div><div><dt>实时连接</dt><dd>${escapeHtml(realtimeStatusLabel(state.snapshot.realtime).replace(/^实时/, ''))}</dd></div><div><dt>请求状态</dt><dd>${escapeHtml(cooldown === '无请求冷却' ? '正常' : cooldown)}</dd></div></dl>
+    ${summary.errors.length ? `<section class="sync-issues"><h4>需要关注 <span>${summary.errors.length}</span></h4><ul>${summary.errors.map(error => `<li>${escapeHtml(error)}</li>`).join('')}</ul></section>` : ''}`;
+  document.getElementById('globalControlsSummaryText').textContent=summary.label;
   document.getElementById('globalControlsSummary').title=els.accountSync.querySelector('span').textContent;
   const snap=state.snapshot, runs=snap.active_executions||[], count=runs.length, queue=(snap.queue||[]).length, attention=(snap.attention_items||[]).length+(snap.recovery_items||[]).length;
   els.automationEnabled.checked = Boolean(snap.enabled);
-  document.getElementById('globalRuntimeSummary').textContent=attention?`运行 · ${attention} 项待处理`:count?`运行中 ${count}`:queue?`排队 ${queue}`:'运行空闲';
+  document.getElementById('globalRuntimeSummaryText').textContent=attention?`运行 · ${attention} 项待处理`:count?`运行中 ${count}`:queue?`排队 ${queue}`:'运行空闲';
   document.getElementById('globalRuntimeDetails').textContent=`执行 ${count} · 排队 ${queue} · 待处理 ${attention}`;
   document.getElementById('globalRuntimeObjects').innerHTML=[...runs,...snap.attention_items||[],...snap.recovery_items||[],...snap.queue||[]].filter((item,index,items)=>{const id=String(item.task_id||item.id||'');return id&&items.findIndex(other=>String(other.task_id||other.id||'')===id)===index;}).map(item=>`<button type="button" class="secondary-button" data-global-task="${escapeHtml(item.task_id||item.id)}" data-global-project="${escapeHtml(item.project_id||item.source_project_id||'')}">${escapeHtml(projectName(item.project_id||item.source_project_id))} · ${escapeHtml(taskDisplayTitle(item.task_title||item.title||item.content,item.task_id||item.id))}</button>`).join('');
   els.queuePauseButton.textContent=snap.queue_paused?'继续领取':'暂停领取';
   els.queuePauseButton.disabled=!snap.enabled;
+  void chatSessionDecisions.sync();
+  conversationExecutions.render();
 }
 
 function renderCommandBar() {
   const project = currentProject();
   const organizationScope = currentOrganizationScope();
   const organizationCapabilityPage = ["organization", "engineering"].includes(state.page);
-  els.scopeTitle.textContent = state.page === 'engineering' ? '本机全局配置' : organizationCapabilityPage
+  els.scopeTitle.textContent = state.page === 'scheduled' ? '所有项目' : state.page === 'engineering' ? '本机全局配置' : organizationCapabilityPage
     ? organizationScope?.name || "个人项目"
     : project?.name || state.platform.active_workset?.name || "项目集全部";
   els.pageTitle.textContent = {
-    "project-workbench":"Thing", today: "Today", chat: "Chat", product: "Product", "product-detail": "产品详情", "idea-add": "添加 Idea", idea: "Idea", organization: "Organization", engineering: "Engineering",
+    chat: "Chat", scheduled: "定时任务", product: "Product", "product-detail": "产品详情", "idea-add": "添加 Idea", idea: "Idea", organization: "Organization", engineering: "Engineering",
     work: "Work", feedback: "Feedback", command: "Automation", release: "Release", operations: "Operations",
-    tasks: STATE_LABELS[state.selectedState], workbench: "人工介入", recovery: "恢复中心"
+    tasks: STATE_LABELS[state.selectedState]
   }[state.page] || "ArcOrbit";
   els.automationEnabled.checked = Boolean(state.snapshot.enabled);
   els.automationEnabled.disabled = !state.authentication.authenticated;
@@ -2307,432 +2497,10 @@ function renderWorkset() {
   document.getElementById('globalScopeSummary').textContent=currentProject()?.name || state.platform.active_workset?.name || '产品范围';
 }
 
-function todayWorkspaceView() {
-  return deriveTodayWorkspace({
-    platform: state.platform,
-    automation: state.snapshot,
-    setup: state.setup,
-    setupByProject: state.todaySetupByProject,
-    chat: chatState().snapshot,
-    feedbackLinkRecoveries: state.feedbackLinkRecoveries,
-    selectedProjectId: state.todaySelectedProjectId,
-    projectScopeIds: globalScope().projectIds,
-    selectedMode: state.todayMode,
-    selectedItemId: state.todaySelectedItemId
-  });
-}
-
 function renderOperationsScope() {
   const names=(state.platform.projects||[]).filter(p=>includesProject(globalScope(),p.id)).map(p=>p.name);
   document.getElementById('operationsScope').textContent=names.length?`当前范围：${names.join('、')}`:'当前产品集没有产品';
   document.getElementById('operationsEmpty').textContent=names.length?'当前范围尚无已接入的运营记录。运营能力处于规划阶段。':'请先在顶部选择包含产品的产品集。';
-}
-
-function renderToday() {
-  productSurface.renderToday();
-  const view = todayWorkspaceView();
-  const projectSelectionChanged = state.todaySelectedProjectId !== view.selected_project_id;
-  state.todaySelectedProjectId = view.selected_project_id;
-  if (projectSelectionChanged) {
-    state.todaySelectionEpoch += 1;
-    state.todayActionError = "";
-    state.todayResult = null;
-    scheduleTodayPreferencePersistence();
-  }
-  state.todayMode = view.mode;
-  state.todaySelectedItemId = view.selected_item_id;
-  const visibleProjects = view.projects.filter((project) => !state.todayProjectSearch || `${project.name} ${project.id}`.toLowerCase().includes(state.todayProjectSearch.toLowerCase()));
-  const sourceTone = state.platform.source_status === "healthy" ? "success" : state.platform.source_status === "degraded" ? "warning" : "danger";
-  els.todaySummary.textContent = view.counts.responsibilities
-    ? `${view.counts.responsibilities} 项明确责任正在等待你；普通工作继续留在各自页面。`
-    : "当前没有需要你介入的责任；这里只展示必要的自动状态。";
-  els.platformHealthBadge.className = `health-badge ${sourceTone}`;
-  els.platformHealthBadge.textContent = state.platform.source_status === "healthy" ? "来源已同步" : state.platform.source_status === "degraded" ? "部分来源未知" : sourceStatusLabel(state.platform.source_status);
-  els.todayFreshness.textContent = state.platform.generated_at ? `读取于 ${formatDateTime(state.platform.generated_at)}` : "尚无可信快照";
-  els.platformErrorHost.innerHTML = view.counts.unknown_sources
-    ? `<div class="platform-error"><strong>${view.counts.unknown_sources} 个来源状态未知</strong><span>保留最近可信责任；不会用 0 覆盖未知。</span><button class="secondary-button compact" data-today-retry-sources type="button">重试失败来源</button></div>`
-    : "";
-  els.todayInterventionCount.textContent = String(view.counts.responsibilities);
-  els.todayConfigurationCount.textContent = String(view.counts.configuration_incomplete);
-  document.querySelectorAll("[data-today-mode]").forEach((button) => {
-    const active = button.dataset.todayMode === view.mode;
-    button.classList.toggle("is-active", active);
-    button.setAttribute("aria-selected", String(active));
-    button.addEventListener("click", () => {
-      state.todayMode = button.dataset.todayMode;
-      state.todaySelectedItemId = "";
-      state.todayActionError = "";
-      scheduleTodayPreferencePersistence();
-      renderToday();
-    }, { once: true });
-  });
-  els.todayProjectSearch.value = state.todayProjectSearch;
-  els.todayProjectSearch.oninput = () => { state.todayProjectSearch = els.todayProjectSearch.value; renderToday(); };
-  els.todayProjectRail.innerHTML = [
-    `<button class="today-project-row ${view.selected_project_id === "all" ? "is-active" : ""}" data-today-project="all" type="button"><span><strong>全部项目</strong><small>${view.projects.length} 个相关项目</small></span><em>${view.counts.responsibilities}</em></button>`,
-    ...visibleProjects.map((project) => `<button class="today-project-row ${view.selected_project_id === project.id ? "is-active" : ""}" data-today-project="${escapeHtml(project.id)}" type="button"><i>${escapeHtml((project.name || "P").slice(0, 1).toUpperCase())}</i><span><strong>${escapeHtml(project.name || project.id)}</strong><small>${todayProjectStatus(project)}</small></span>${project.responsibility_count ? `<em>${project.responsibility_count}</em>` : ""}</button>`)
-  ].join("");
-  els.todayProjectRail.querySelectorAll("[data-today-project]").forEach((button) => button.addEventListener("click", () => {
-    state.todaySelectedProjectId = button.dataset.todayProject;
-    state.todaySelectionEpoch += 1;
-    state.todayResult = null;
-    state.todaySelectedItemId = "";
-    state.todayActionError = "";
-    scheduleTodayPreferencePersistence();
-    renderToday();
-  }));
-  const items = view.mode === "configuration" ? view.configurations : view.interventions;
-  const readyHandoff = view.mode === "configuration" && view.non_human_summary.ready_projects > 0 && items.length
-    ? `<div class="today-ready-handoff"><span><strong>${view.non_human_summary.ready_projects} 个项目已可使用</strong><small>按真实需要到 Work 新建待办</small></span><button class="secondary-button compact" data-today-open-work type="button">前往 Work</button></div>`
-    : "";
-  els.todayResponsibilityList.innerHTML = items.length
-    ? `${readyHandoff}${items.map((item) => todayResponsibilityRow(item, view.selected_item_id)).join("")}`
-    : todayEmptyState(view);
-  els.todayResponsibilityList.querySelectorAll("[data-today-item]").forEach((button) => button.addEventListener("click", () => {
-    state.todaySelectedItemId = button.dataset.todayItem;
-    state.todayActionError = "";
-    scheduleTodayPreferencePersistence();
-    renderToday();
-  }));
-  els.todayAutomaticSummary.innerHTML = `<strong>系统状态</strong><span>${view.non_human_summary.ready_projects} 个项目可自动工作 · ${view.non_human_summary.running_projects} 个正在推进${view.non_human_summary.automatic_recovery_projects ? ` · ${view.non_human_summary.automatic_recovery_projects} 个自动恢复中` : ""}</span>`;
-  todayDetailSurface.render({
-    contextId: `${view.mode}:${view.selected_item?.id || "empty"}`,
-    html: `${renderTodayResult()}${renderTodayOperator(view.selected_item, view)}`
-  });
-  wireTodayOperatorDraft(view.selected_item);
-  els.todayOperator.querySelectorAll("[data-today-action]").forEach((button) => {
-    button.onclick = () => runAction(() => performTodayAction(view.selected_item, button.dataset.todayAction));
-  });
-  els.todayOperator.querySelector("[data-today-acceptance-issue]")?.addEventListener("click", () => {
-    runAction(() => openTodayAcceptanceIssue(view.selected_item));
-  });
-  els.todayOperator.querySelector("[data-today-edit-task]")?.addEventListener("click", () => {
-    runAction(() => editTodayTaskContent(view.selected_item));
-  });
-  els.todayResponsibilityList.querySelector("[data-today-open-work]")?.addEventListener("click", () => showPage("work"));
-  els.todayResponsibilityList.querySelector("[data-today-empty-add]")?.addEventListener("click", () => runAction(editCurrentWorkset));
-  els.todayAddProjectButton.onclick = () => runAction(editCurrentWorkset);
-  els.platformErrorHost.querySelector("[data-today-retry-sources]")?.addEventListener("click", () => runAction(() => refreshSnapshot()));
-  els.attentionNavCount.textContent = view.counts.unknown_sources ? `${view.counts.responsibilities}+?` : String(view.counts.responsibilities);
-}
-
-function renderTodayResult() {
-  if (!state.todayResult && !state.todayActionError) return "";
-  if (state.todayActionError) return `<div class="today-action-result is-error"><strong>来源未确认操作</strong><span>${escapeHtml(state.todayActionError)}</span></div>`;
-  return `<div class="today-action-result is-success"><strong>来源已确认</strong><span>${escapeHtml(state.todayResult.message)} · ${escapeHtml(state.todayResult.source_object_id || "")} · ${escapeHtml(formatDateTime(state.todayResult.confirmed_at))}</span></div>`;
-}
-
-function todayProjectStatus(project) {
-  if (!project.in_today_scope) return project.responsibility_count ? `${project.responsibility_count} 项需要你处理` : "责任来源项目";
-  if (project.configuration.blocker?.code === "project_source_unknown") return "状态未知";
-  if (!project.configuration.ready) return project.configuration.blocker?.label || "配置未完成";
-  if (project.automatic_status === "running") return "自动推进中";
-  return "配置完成 · 当前待命";
-}
-
-function todayResponsibilityRow(item, selectedId) {
-  const selected = item.id === selectedId ? "is-active" : "";
-  const label = todayKindLabel(item.kind);
-  return `<button class="today-responsibility-row ${selected}" data-today-item="${escapeHtml(item.id)}" type="button"><span class="today-responsibility-kind">${escapeHtml(label)}</span><strong>${escapeHtml(item.title || "需要处理")}</strong><p>${escapeHtml(item.reason || "")}</p><small>${escapeHtml(projectName(item.project_id))}${item.updated_at ? ` · ${escapeHtml(formatDateTime(item.updated_at))}` : ""}</small></button>`;
-}
-
-function todayKindLabel(kind) {
-  return ({ project_configuration: "项目配置", chat_approval: "Chat 授权", automation_attention: "Automation 决定", automation_recovery: "Automation 恢复", feedback_link_recovery: "Feedback 收口", work_replacement_recovery: "Work 移动收口", work_pending_review: "Work 确认", work_completed: "Work 验收", work_blocked: "Work 阻塞" })[kind] || "人工责任";
-}
-
-function todayEmptyState(view) {
-  if (view.mode === "configuration" && view.counts.configured_projects === 0) return `<div class="today-list-empty"><strong>产品集暂无项目</strong><p>在产品集管理中选择要展示的项目。</p><button class="primary-button" data-today-empty-add type="button">管理产品集</button></div>`;
-  if (view.mode === "configuration") return `<div class="today-list-empty"><strong>当前范围配置完成</strong><p>项目已满足 Automation 执行前置；创建待办请前往 Work。</p><button class="secondary-button" data-today-open-work type="button">前往 Work 新建待办</button></div>`;
-  return `<div class="today-list-empty"><strong>没有需要你处理的事情</strong><p>Automation 和其他页面会在责任明确交给你时发布到这里。</p></div>`;
-}
-
-function renderTodayOperator(item, view) {
-  if (!item) return `<div class="today-operator-empty"><span>✓</span><h2>${view.mode === "configuration" ? "选择一个项目继续配置" : "当前无需人工介入"}</h2><p>${view.mode === "configuration" ? "项目之间独立检查；配置一个项目不会中断其他项目。" : "普通待办、完整运行进度和已处理历史不会出现在 Today。"}</p></div>`;
-  const project = view.projects.find((candidate) => candidate.id === item.project_id) || item.context || {};
-  if (item.kind === "project_configuration") return renderTodayConfigurationOperator(item, project);
-  const automationTimeline = item.source === "automation" ? `<section class="today-operator-section"><h3>人机接力</h3><div class="today-handoff-timeline"><span class="is-complete">自动执行</span><span class="is-current">等待你</span><span>来源校验</span><span>恢复原执行</span></div></section>` : "";
-  const contextRows = [
-    ["项目", project.name || projectName(item.project_id)],
-    ["来源", todayKindLabel(item.kind)],
-    ["对象", item.source === "work" && item.kind !== "work_replacement_recovery"
-      ? `待办 ${item.source_object_id || ""} · ${displayTaskTitle(item)}`
-      : `${todayKindLabel(item.kind)} · ${item.source_object_id || "—"}`],
-    ["最近同步", item.updated_at ? formatDateTime(item.updated_at) : "当前快照"]
-  ];
-  const needsDraft = item.source === "automation";
-  const busy = state.todaySubmittingItemId === item.id;
-  const acceptanceIssueButton = item.actions.includes("raise_acceptance_issue")
-    ? `<button class="secondary-button" data-today-acceptance-issue type="button" ${busy ? "disabled aria-busy=\"true\"" : ""}>${busy ? "正在等待来源…" : "提出验收问题"}</button>`
-    : "";
-  const editTaskButton = item.source === "work" && canManagePlatformTask(item)
-    ? `<button class="secondary-button" data-today-edit-task="${escapeHtml(item.source_object_id || "")}" type="button" ${busy ? "disabled" : ""}>编辑待办</button>`
-    : "";
-  const directActions = item.actions.filter((action) => action !== "raise_acceptance_issue");
-  return `<div class="today-operator-scroll"><header class="today-operator-header"><div><p class="eyebrow">${escapeHtml(todayKindLabel(item.kind))}</p><h2>${escapeHtml(item.title)}</h2><p>${escapeHtml(project.name || projectName(item.project_id))}</p></div><span class="status-pill ${busy ? "in_progress" : "pending_review"}">${busy ? "提交中" : "等待你"}</span></header><section class="today-operator-section today-reason"><h3>为什么需要你</h3><p>${escapeHtml(item.reason)}</p><small>不处理会使当前来源对象保持等待或留下未收口事务。</small></section>${renderTodaySourceContext(item)}<section class="today-operator-section"><h3>关联身份</h3><dl class="today-facts">${contextRows.map(([label, value]) => `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}</dd></div>`).join("")}</dl></section>${automationTimeline}<section class="today-operator-section"><h3>操作</h3>${needsDraft ? `<label class="today-field"><span>补充说明</span><textarea data-today-draft data-detail-focus-key="draft" rows="4" placeholder="切换项目或责任项不会丢失当前输入。"></textarea></label>` : `<p class="today-action-explanation">提交后由来源确认新状态；确认前不会从 Today 移除。</p>`}</section></div><footer class="today-operator-actions">${acceptanceIssueButton}${editTaskButton}${directActions.map((action, index) => `<button class="${index === 0 ? "primary-button" : "secondary-button"}" data-today-action="${escapeHtml(action)}" type="button" ${busy ? "disabled aria-busy=\"true\"" : ""}>${busy ? "正在等待来源…" : escapeHtml(todayActionLabel(action))}</button>`).join("")}</footer>`;
-}
-
-function renderTodaySourceContext(item) {
-  if (item.source === "chat") return todayContextSection("请求边界", [
-    ["会话", item.context?.session_title || item.context?.session_id],
-    ["Turn", item.context?.turn_id],
-    ["Request", item.source_object_id],
-    ["工具动作", item.context?.approval_method || item.context?.content],
-    ["授权范围", "仅当前请求；拒绝结果同样返回原 turn"]
-  ]);
-  if (item.kind === "work_replacement_recovery") return todayContextSection("部分成功事务", [
-    ["源待办", item.source_task_id],
-    ["目标待办", item.target_task_id],
-    ["目标项目", projectName(item.target_project_id)],
-    ["恢复边界", "只删除源待办，绝不再次创建目标待办"]
-  ]);
-  if (item.source === "work") {
-    const feedbackItems = item.acceptance_feedback_items || [];
-    const acceptanceIssues = item.state === "completed" ? `<div class="acceptance-feedback-panel"><div class="section-title-row"><div><h3>验收问题与进展</h3><p>${feedbackItems.length} 项验收问题</p></div></div><div class="acceptance-feedback-list">${feedbackItems.length ? feedbackItems.map((issue) => `<div class="acceptance-feedback-item" data-today-acceptance-feedback="${escapeHtml(issue.feedback_id || "")}"><span><strong>${escapeHtml(issue.original_feedback || issue.title || issue.feedback_id || "验收问题")}</strong><small>${escapeHtml(issue.feedback_id || "")}${issue.progress ? ` · ${escapeHtml(issue.progress)}` : ""}</small></span><span class="status-pill ${feedbackTone(issue.status)}">${escapeHtml(issue.status || "unknown")}</span></div>`).join("") : `<div class="empty-state compact">尚未提出验收问题。</div>`}</div></div>` : "";
-    return `<section class="today-operator-section"><h3>完整待办上下文</h3><p class="today-source-copy">${escapeHtml(item.content || item.blocked_reason || "来源未提供更多内容。")}</p><dl class="today-facts">${todayFactRows([["状态", STATE_LABELS[item.state] || item.state], ["提交者", taskCreatorName(item)], ["执行人", taskExecutorName(item)], ["版本", item.version], ["优先级", formatPriority(item.task_priority)]])}</dl>${acceptanceIssues}</section>`;
-  }
-  if (item.source === "feedback") return todayContextSection("关联事务", [
-    ["Feedback", item.feedback_id || item.source_object_id],
-    ["已创建 Task", item.task_id],
-    ["事务身份", item.transaction_id || item.idempotency_key || item.source_item_id],
-    ["恢复边界", "只重试关联，不创建第二个 Task"]
-  ]);
-  if (item.source === "automation") return todayContextSection(item.kind === "automation_recovery" ? "恢复证据" : "决定上下文", [
-    ["Task", item.task_id],
-    ["Run / Execution", item.run_id || item.execution_id],
-    ["Case", item.case_id],
-    ["Thread / Session", item.thread_id || item.session_id],
-    ["冻结范围", item.freeze_scope || "当前项目 lane"],
-    ["恢复类型", item.source_kind || item.type]
-  ]);
-  return "";
-}
-
-function todayFactRows(rows) {
-  return rows.filter(([, value]) => value !== undefined && value !== null && String(value) !== "").map(([label, value]) => `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(String(value))}</dd></div>`).join("");
-}
-
-function todayContextSection(title, rows) {
-  const facts = todayFactRows(rows);
-  return facts ? `<section class="today-operator-section"><h3>${escapeHtml(title)}</h3><dl class="today-facts">${facts}</dl></section>` : "";
-}
-
-function renderTodayConfigurationOperator(item, project) {
-  const configuration = item.configuration;
-  const setup = todayProjectSetup(project);
-  const setupDetails = configuration.blocker?.code === "setup_action_required" ? renderTodaySetupDetails(setup) : "";
-  const actions = todayConfigurationActions(item, setup);
-  return `<div class="today-operator-scroll"><header class="today-operator-header"><div><p class="eyebrow">PROJECT CONFIGURATION</p><h2>${escapeHtml(project.name || item.project_id)}</h2><p>当前设备上的 Automation 执行前置</p></div><span class="status-pill ${configuration.ready ? "accepted" : "pending_review"}">${configuration.ready ? "READY" : "待配置"}</span></header><section class="today-operator-section today-reason"><h3>当前唯一阻塞</h3><p>${escapeHtml(configuration.blocker?.label || "配置完成")}</p><small>待办数量、全局自动领取、队列和第一次运行不属于项目配置。</small></section><section class="today-operator-section"><h3>四项完成口径</h3><div class="today-readiness-list">${configuration.steps.map((step) => `<div class="${step.complete ? "is-complete" : ""}"><i>${step.complete ? "✓" : "○"}</i><span><strong>${escapeHtml(step.label)}</strong><small>${step.complete ? "已确认" : step.id === configuration.blocker?.code ? "当前" : "等待前置"}</small></span></div>`).join("")}</div></section>${setupDetails}<section class="today-operator-section"><h3>项目与设备</h3><dl class="today-facts"><div><dt>项目</dt><dd>${escapeHtml(project.name || item.project_id)}</dd></div><div><dt>本地目录</dt><dd>${escapeHtml(project.local_project_path || "尚未选择")}</dd></div><div><dt>参与范围</dt><dd>当前用户 · 当前设备</dd></div></dl></section></div><footer class="today-operator-actions">${actions.map((action, index) => `<button class="${index === 0 ? "primary-button" : "secondary-button"}" data-today-action="${escapeHtml(action)}" type="button">${escapeHtml(todayActionLabel(action))}</button>`).join("")}</footer>`;
-}
-
-function todayProjectSetup(project = {}) {
-  const projectId = String(project.id || "");
-  const localProjectId = String(project.local_project_id || "");
-  return state.todaySetupByProject[projectId] || state.todaySetupByProject[localProjectId] || null;
-}
-
-function todayConfigurationActions(item, setup) {
-  if (item.configuration?.blocker?.code !== "setup_action_required" || !setup) return item.actions;
-  if (setup.can_apply) return ["apply_project_setup", "check_setup"];
-  if (setup.can_recover) return ["recover_project_setup", "check_setup"];
-  if (["blocked", "conflict"].includes(setup.status)) return ["copy_project_setup_guide", "check_setup"];
-  return item.actions;
-}
-
-function renderTodaySetupDetails(setup) {
-  if (!setup) return "";
-  const counts = setup.drift?.counts || {};
-  const targets = (setup.plan?.project_roots || []).slice(0, 4);
-  const conflicts = setup.source_upgrade?.items || setup.drift?.conflicts || [];
-  return `<section class="today-operator-section"><h3>项目 Setup 事实</h3><dl class="today-facts"><div><dt>检查状态</dt><dd>${escapeHtml(String(setup.status || "unknown"))}</dd></div><div><dt>变更摘要</dt><dd>新增 ${Number(counts.missing || 0)} · 变化 ${Number(counts.changed || 0)} · 冲突 ${conflicts.length}</dd></div>${targets.length ? `<div class="wide"><dt>写入目标</dt><dd>${targets.map((target) => escapeHtml(target)).join("<br>")}</dd></div>` : ""}${setup.error?.message ? `<div class="wide"><dt>阻塞原因</dt><dd>${escapeHtml(setup.error.message)}</dd></div>` : ""}</dl><p class="today-action-explanation">写入或恢复会先显示准确边界并要求确认；操作完成后只重新计算此项目。</p></section>`;
-}
-
-function todayActionLabel(action) {
-  return ({ bind_workspace: "选择本地目录", check_setup: "重新检查项目环境", apply_project_setup: "确认写入项目环境", recover_project_setup: "备份并恢复", copy_project_setup_guide: "复制恢复说明", enable_project: "允许本机参与", retry_project_source: "重试项目来源", allow_once: "本次允许", decline_and_continue: "拒绝并继续", submit_intervention: "提交决定", confirm_external_dependency: "已处理，重新检查", retry_start: "重试同一启动", feedback_continue: "补充说明并继续", retry_case_reuse: "复用已有 Case", retry_as_new_case: "作为新事项继续", retry_sync: "重新同步", retry_cli_handoff: "重试交接", retry_complete: "重试写回", accept_server_state: "接受服务器事实", mark_blocked: "标记阻塞", confirm_work: "确认可处理", accept_work: "标记已验收", raise_acceptance_issue: "提出验收问题", return_work: "返回待处理", cancel_work: "取消待办", retry_feedback_link: "仅重试关联", retry_task_replacement: "重试删除源待办", keep_task_replacement: "保留两份" })[action] || action;
-}
-
-function wireTodayOperatorDraft(item) {
-  const textarea = els.todayOperator.querySelector("[data-today-draft]");
-  if (textarea && item) {
-    const draft = state.todayDrafts[item.id] || "";
-    if (textarea !== document.activeElement && textarea.value !== draft) textarea.value = draft;
-    textarea.oninput = () => {
-      state.todayDrafts[item.id] = textarea.value;
-      scheduleTodayPreferencePersistence(300);
-    };
-  }
-}
-
-async function openTodayAcceptanceIssue(item) {
-  if (!item?.actions?.includes("raise_acceptance_issue")) throw new Error("当前待办不再允许提出验收问题，请刷新后重试。");
-  const returnFocus = document.activeElement;
-  const action = openPlatformAction({
-    title: "提出验收问题",
-    lead: "待办保持已完成；提交后问题进入独立处理队列，并在当前详情中显示状态与进展。",
-    confirmLabel: "提出验收问题",
-    fields: [platformField("message", "验收问题", {
-      type: "textarea",
-      required: true,
-      placeholder: "描述结果与验收标准的差异…"
-    })],
-    onSubmit: async (values) => {
-      state.todayDrafts[item.id] = String(values.message || "");
-      await performTodayAction(item, "raise_acceptance_issue");
-      return { close: true };
-    }
-  });
-  await action;
-  (els.todayOperator.querySelector("[data-today-acceptance-issue]") || returnFocus)?.focus({ preventScroll: true });
-}
-
-function todayPreference() {
-  return {
-    selected_project_id: state.todaySelectedProjectId,
-    selected_mode: state.todayMode,
-    selected_item_id: state.todaySelectedItemId,
-    drafts: state.todayDrafts
-  };
-}
-
-function hydrateTodayPreference(preference = {}) {
-  if (state.todayPreferenceHydrated) return;
-  state.todaySelectedProjectId = String(preference.selected_project_id || "all");
-  state.todayMode = ["intervention", "configuration"].includes(preference.selected_mode) ? preference.selected_mode : "";
-  state.todaySelectedItemId = String(preference.selected_item_id || "");
-  state.todayDrafts = preference.drafts && typeof preference.drafts === "object" ? { ...preference.drafts } : {};
-  state.todayPreferenceHydrated = true;
-  state.todayLastPersistedPreference = JSON.stringify(todayPreference());
-}
-
-function scheduleTodayPreferencePersistence(delay = 80) {
-  window.clearTimeout(state.todayPreferenceTimer);
-  state.todayPreferenceTimer = window.setTimeout(async () => {
-    const preference = todayPreference();
-    const serialized = JSON.stringify(preference);
-    if (serialized === state.todayLastPersistedPreference) return;
-    try {
-      await api.setTodayPreference(preference);
-      state.todayLastPersistedPreference = serialized;
-    } catch (error) {
-      showToast(`Today 状态保存失败：${error?.message || String(error)}`, true);
-    }
-  }, delay);
-}
-
-async function performTodayAction(item, action) {
-  if (!item || state.todaySubmittingItemId) return;
-  state.todaySubmittingItemId = item.id;
-  state.todayActionError = "";
-  state.todayResult = null;
-  renderToday();
-  try {
-    const draft = String(state.todayDrafts[item.id] || "").trim();
-    if (action === "allow_once" || action === "decline_and_continue") {
-      await api.decideChatApproval({ session_id: item.context?.session_id, request_id: item.source_object_id, decision: action === "allow_once" ? "accept" : "decline" });
-      await refreshChat({ quiet: true });
-    } else if (action === "submit_intervention") {
-      if (!draft) throw new Error("请先填写要交给 Agent 的决定或事实。");
-      await api.submitIntervention({ execution_id: item.execution_id || state.snapshot.selected_execution_id, taskId: item.task_id, message: draft });
-      await refreshSnapshot({ quiet: true });
-    } else if (action === "confirm_external_dependency") {
-      await api.confirmAutomationExternalDependency({ execution_id: item.execution_id || state.snapshot.selected_execution_id });
-      await refreshSnapshot({ quiet: true });
-    } else if (item.kind === "automation_recovery") {
-      if (action === "feedback_continue" && !draft) throw new Error("请先填写补充说明。");
-      await api.resolveAutomationRecovery({ recoveryId: item.source_item_id, action, message: action === "feedback_continue" ? draft : "" });
-      await refreshSnapshot({ quiet: true });
-    } else if (action === "confirm_work") {
-      await executeManagedAction("task.update", { task_id: item.source_object_id, state: "pending", expected_state: "pending_review" }, "待办已确认为待处理");
-    } else if (action === "accept_work") {
-      const openIssues = (item.acceptance_feedback_items || []).filter((issue) => !["resolved", "cancelled"].includes(issue.status));
-      if (openIssues.length) throw new Error(`仍有 ${openIssues.length} 个验收问题未解决，暂不能标记已验收。`);
-      await executeManagedAction("task.update", { task_id: item.source_object_id, state: "accepted", expected_state: "completed" }, "待办已验收");
-    } else if (action === "raise_acceptance_issue") {
-      if (!draft) throw new Error("请先描述验收问题。");
-      const idempotencyKey = globalThis.crypto?.randomUUID?.() || `${item.source_object_id}-${Date.now()}`;
-      await api.submitAcceptanceFeedback({ taskId: item.source_object_id, message: draft, idempotencyKey });
-      await refreshSnapshot({ quiet: true, afterMutation: true });
-    } else if (action === "return_work" || action === "cancel_work") {
-      const nextState = action === "return_work" ? "pending" : "cancelled";
-      await executeManagedAction("task.update", { task_id: item.source_object_id, state: nextState, expected_state: "blocked" }, action === "return_work" ? "待办已返回待处理" : "待办已取消");
-    } else if (action === "retry_feedback_link") {
-      await retryFeedbackTaskLink(item.source_object_id);
-    } else if (action === "retry_task_replacement") {
-      await retryTaskProjectReplacement(item.source_object_id);
-    } else if (action === "keep_task_replacement") {
-      await keepTaskProjectReplacement(item.source_object_id);
-    } else if (action === "bind_workspace") {
-      await bindProjectWorkspace(item.context, { surface: "today" });
-    } else if (action === "check_setup") {
-      await checkSetupReadinessForSelection(item.context?.local_project_id, { presentSetup: false });
-      await refreshSnapshot({ quiet: true });
-    } else if (["apply_project_setup", "recover_project_setup", "copy_project_setup_guide"].includes(action)) {
-      const completed = await performTodayProjectSetupAction(item, action);
-      if (!completed) return;
-      await refreshSnapshot({ quiet: true });
-    } else if (action === "enable_project") {
-      await api.setProjectParticipation(item.project_id, true);
-      await refreshSnapshot({ quiet: true, afterMutation: true });
-    } else if (action === "retry_project_source") {
-      await refreshSnapshot({ quiet: true });
-    } else {
-      throw new Error(`Today 尚不支持动作 ${action}。`);
-    }
-    delete state.todayDrafts[item.id];
-    if (action !== "raise_acceptance_issue") state.todaySelectedItemId = "";
-    scheduleTodayPreferencePersistence();
-    state.todayResult = { item_id: item.id, source_object_id: item.source_object_id, message: `${todayKindLabel(item.kind)}已完成，来源状态已更新`, confirmed_at: new Date().toISOString() };
-  } catch (error) {
-    state.todayActionError = error?.message || String(error);
-    throw error;
-  } finally {
-    state.todaySubmittingItemId = "";
-    renderToday();
-    if (state.todayResult) window.setTimeout(() => { state.todayResult = null; if (state.page === "today") renderToday(); }, 4200);
-  }
-}
-
-async function performTodayProjectSetupAction(item, action) {
-  const localProjectId = String(item.context?.local_project_id || "");
-  const setup = todayProjectSetup(item.context);
-  if (!localProjectId || !setup) throw new Error("项目 Setup 事实已变化，请重新检查。");
-  if (action === "copy_project_setup_guide") {
-    await navigator.clipboard.writeText(setupRecoveryGuide(setup));
-    showToast("项目恢复说明已复制。", false);
-    return true;
-  }
-  state.todaySetupOperationProjectId = localProjectId;
-  try {
-    if (action === "apply_project_setup") {
-      const targets = (setup.plan?.project_roots || []).join("\n") || item.context?.local_project_path || localProjectId;
-      if (!window.confirm(`将按当前 fresh plan 写入此项目的受管理能力：\n\n${targets}\n\nPlan digest：${setup.plan?.digest || "未提供"}\n\n未列出的项目和目录不会改变。是否继续？`)) return false;
-      state.todaySetupByProject[localProjectId] = await api.applySetupPlan({ planDigest: setup.plan?.digest });
-      return true;
-    }
-    const upgrade = setup.source_upgrade || {};
-    const recoveryAction = upgrade.can_backup_and_restore
-      ? "backup-and-restore"
-      : upgrade.can_backup_and_reinstall
-        ? "backup-and-reinstall"
-        : upgrade.can_backup_and_overwrite_selected ? "backup-and-overwrite-selected" : "";
-    if (!recoveryAction) throw new Error("当前检查没有可执行的安全恢复路径，请复制恢复说明。");
-    let selectedPaths = [];
-    if (recoveryAction === "backup-and-overwrite-selected") {
-      const eligible = (upgrade.items || []).filter((entry) => entry.recovery_eligible);
-      const values = await openPlatformAction({
-        title: `恢复 ${item.context?.name || "项目"} 的 Setup`,
-        lead: `先备份所选同名能力，再使用当前 ArcOrbit 应用包恢复。备份位置：${upgrade.recovery_root || "由主进程确定"}`,
-        confirmLabel: "备份并恢复所选",
-        fields: [platformCheckboxGroup("paths", "选择可安全恢复的目标", eligible.map((entry) => ({ value: entry.path, label: entry.name || entry.path, detail: entry.reason || entry.path })))]
-      });
-      if (!values) return false;
-      selectedPaths = Array.isArray(values.paths) ? values.paths : values.paths ? [values.paths] : [];
-      if (!selectedPaths.length) throw new Error("请至少选择一个可恢复目标。");
-    } else if (!window.confirm("ArcOrbit 会先完整备份当前内容，再按 fresh assessment 恢复此项目的受管理能力。未列出的内容不会改变。是否继续？")) return false;
-    state.todaySetupByProject[localProjectId] = await api.recoverSetupUpgrade({ assessmentDigest: upgrade.digest, action: recoveryAction, selectedPaths });
-    return true;
-  } finally {
-    state.todaySetupOperationProjectId = "";
-  }
 }
 
 async function performGuidanceAction(guidance, { task = guidance.task, workspace = guidance.workspace } = {}) {
@@ -2740,8 +2508,11 @@ async function performGuidanceAction(guidance, { task = guidance.task, workspace
     case "open_auth":
       await openSettings({ loginGate: true });
       return;
-    case "open_recovery": showPage("recovery"); return;
-    case "open_attention": openWorkbench("intervention"); return;
+    case "open_recovery": case "open_attention": {
+      const items=guidance.action_id==="open_recovery"?state.snapshot.recovery_items:state.snapshot.attention_items;
+      return openAutoChat(guidance.item || items.find(item=>task ? String(item.task_id)===String(task.id) : scopedTaskFilter(item)));
+    }
+
     case "review_completion": openWorkGuidanceTask(task, "completed"); return;
     case "manage_workset":
       if (state.platform.active_workset) await editCurrentWorkset();
@@ -2749,7 +2520,7 @@ async function performGuidanceAction(guidance, { task = guidance.task, workspace
       return;
     case "bind_workspace": await bindProjectWorkspace(workspace); return;
     case "check_setup": await checkSetupReadinessForSelection(workspace?.local_project_id, {
-      presentSetup: !["organization", "today", "chat"].includes(state.page)
+      presentSetup: !["organization", "chat"].includes(state.page)
     }); return;
     case "enable_project":
       await api.setProjectParticipation(workspace.id, true);
@@ -2809,7 +2580,7 @@ async function bindAutomationWorkspace(remoteProjectId, localProjectId, { surfac
   if (localProjectId) {
     try {
       // 本地目录绑定是个人工作区设置：默认原位检查，不弹全屏 Setup/登录检测页。
-      // 仅显式 surface === "setup" 才呈现全屏（与 Today/organization/Chat 原位语义一致）。
+      // 仅显式 surface === "setup" 才呈现全屏（与 organization/Chat 原位语义一致）。
       await checkSetupReadinessForSelection(localProjectId, { presentSetup: surface === "setup" });
     } catch (error) {
       setupError = error;
@@ -3108,20 +2879,30 @@ function workInspectorRuntimeNavigation(task, automationTask, workspace) {
     : { destination: "recovery", execution: null };
 }
 
-async function openWorkTaskChat(task, initialDraft = "") {
-  const workspace = state.platform.product_workspaces.find(item => String(item.id) === String(task.project_id));
+async function openWorkTaskChat(task, initialDraft = "", { existingOnly = false, direct = false, isCurrent = () => true } = {}) {
+  const matchesProject = item => String(item.id) === String(task.project_id);
+  const workspace = state.platform.product_workspaces.find(matchesProject)
+    || (direct && state.platform.projects.find(matchesProject));
   if (!workspace?.local_project_id) throw new Error("请先为该待办所属项目绑定本地工作区，再打开 Chat。");
   await chatStateCoordinator.flushDraft();
-  const result = await api.chatNativeOpen({ project_id: workspace.local_project_id, task_id: String(task.id) });
-  await chatStateCoordinator.selectSession(result.session_id);
+  if (!isCurrent()) return;
+  const result = await api.chatNativeOpen({ project_id: workspace.local_project_id, task_id: String(task.id),
+    ...(existingOnly ? { existing_only: true, remote_project_id: String(task.project_id) } : {}) });
+  if (!isCurrent()) return;
+  if (direct) await chatScopeController.selectDirectSession(result.session_id, isCurrent);
+  else await chatStateCoordinator.selectSession(result.session_id);
+  if (!isCurrent()) return;
   if(initialDraft) {const prior=chatState().draft;chatStateCoordinator.setDraft(prior ? `${prior}\n\n${initialDraft}` : initialDraft);await chatStateCoordinator.flushDraft();}
+  if (direct) globalThis.arcorbitChatFiles?.showChat({ followOwner: true });
+  else if (existingOnly) globalThis.arcorbitChatFiles?.showChat();
   chatTaskPanelMode = 'detail';
   showPage('chat');
-  setChatSessionsOpen(true);
+  if (!direct) setChatSessionsOpen(true);
 }
 
 function setChatTaskPanel(mode) {
-  chatTaskPanelMode = mode;
+  chatTaskPanelMode = mode === "sessions" ? "detail" : mode;
+  document.dispatchEvent(new document.defaultView.Event("chat-details-open"));
   renderChatTaskPanel();
   globalThis.arcorbitChatFiles?.sync();
 }
@@ -3154,16 +2935,20 @@ async function refreshChatTaskDetail() {
 function renderChatTaskPanel() {
   const host = document.getElementById('chatTaskInspector');
   const detail = chatTaskPanelMode === 'detail', files = chatTaskPanelMode === 'files', git = chatTaskPanelMode === 'git';
-  const panel = document.getElementById('chatSessionsPanel');
+  const auto = chatTaskPanelMode === 'auto', consultation = chatTaskPanelMode === 'consultation';
+  const panel = document.getElementById('chatDetailsPanel');
   panel.classList.toggle('is-task-detail', detail);
   panel.classList.toggle('is-files', files);
   panel.classList.toggle('is-git', git);
   chatGitSurface.render();
-  document.getElementById('chatSidebarFiles').setAttribute('aria-pressed', String(files));
-  document.getElementById('chatSidebarSessions').setAttribute('aria-pressed', String(!detail&&!files&&!git));
-  document.getElementById('chatSidebarTask').setAttribute('aria-pressed', String(detail));
-  els.chatSessionList.hidden = detail || files || git;
-  els.newChatButton.hidden = detail || files || git;
+  for(const [name,active] of [['Task',detail],['Auto',auto],['Consultation',consultation],['Files',files],['Git',git]]){
+    document.getElementById('chatSidebar'+name).setAttribute('aria-pressed', String(active));
+  }
+  document.getElementById('chatAutoPanel').hidden=!auto;
+  document.getElementById('chatConsultationPanel').hidden=!consultation;
+  if(auto)renderAutoChat();
+  els.chatSessionList.hidden = false;
+  els.newChatButton.hidden = false;
   host.hidden = !detail;
   const owner = chatTaskOwner();
   if (owner !== chatTaskDetailOwner) {
@@ -3175,7 +2960,7 @@ function renderChatTaskPanel() {
   if (!detail) return;
   const session = selectedChatSession();
   if (!owner) {
-    updateTaskInspector(host, '', '<div class="empty-state">当前会话尚未关联待办。可通过“整理为待办”建立关联。</div>');
+    updateTaskInspector(host, '', '<div class="empty-state">当前会话尚未关联待办。</div>');
     return;
   }
   if (chatTaskDetailStatus === 'idle' || chatTaskDetailStatus === 'loading') return;
@@ -3188,6 +2973,7 @@ function renderChatTaskPanel() {
     return;
   }
   renderTaskDetail(task, host);
+  chatWorkSurface?.paintSidebars();
 }
 
 function refreshTaskInspectors(taskId) {
@@ -3227,7 +3013,8 @@ function renderTaskDetail(task, host) {
     ? `<div class="feedback-link-recovery task-replacement-recovery"><span><strong>目标待办 ${escapeHtml(replacement.target_task_id)} 已创建，源待办 ${escapeHtml(replacement.source_task_id)} 尚未删除</strong><small>${escapeHtml(replacement.error || "可以安全重试删除源待办，或明确保留两条待办。重试不会再次创建目标待办。")}</small></span><span class="task-replacement-recovery-actions"><button class="primary-button" data-task-replacement-retry="${escapeHtml(replacement.id)}" type="button">重试删除源待办</button><button class="secondary-button" data-task-replacement-keep="${escapeHtml(replacement.id)}" type="button">保留两者</button></span></div>`
     : "";
   const acceptanceFeedback = automationTask?.state === "completed" ? `<section class="acceptance-feedback-panel"><div class="section-title-row"><div><h3>验收问题与进展</h3><p>${feedbackItems.length} 项验收问题</p></div></div><div class="acceptance-feedback-list">${feedbackItems.length ? feedbackItems.map((item) => `<button class="acceptance-feedback-item" data-work-task-feedback="${escapeHtml(item.feedback_id)}" type="button"><span><strong>${escapeHtml(item.original_feedback)}</strong><small>${escapeHtml(item.feedback_id)} · ${escapeHtml(item.progress)}</small></span><span class="status-pill ${feedbackTone(item.status)}">${escapeHtml(item.status)}</span></button>`).join("") : `<div class="empty-state compact">尚未发现验收问题。</div>`}</div><label class="acceptance-feedback-composer"><span>提出验收问题</span><textarea id="workAcceptanceFeedbackInput" rows="3" placeholder="描述验收中发现的问题…"></textarea><small>待办保持已完成；问题进入 Automation 独立队列并复用同一 Agent 对话。</small><button id="submitWorkAcceptanceFeedbackButton" class="primary-button" type="button">提出验收问题</button></label></section>` : automationTask?.state === "accepted" ? `<section class="acceptance-feedback-panel acceptance-clear"><div class="section-title-row"><div><h3>验收通过</h3><p>当前没有待处理的验收问题</p></div></div><div class="empty-state compact">该待办已验收，不再接受新的验收问题。</div></section>` : "";
-  const inspectorHtml = `<section class="work-inspector-section work-inspector-identity"><div class="work-inspector-identity-row"><div class="work-inspector-identity-copy"><h2>待办 ${escapeHtml(task.id)}</h2><p class="work-inspector-identity-product">${escapeHtml(task.project_name || projectName(task.project_id))}</p></div><span class="status-pill ${escapeHtml(task.state)}">${escapeHtml(STATE_LABELS[task.state] || task.state)}</span></div>${replacementRecovery}${renderInlineGuidance(eligibilityGuidance)}${inspectorActions.length ? `<div class="task-actions platform-work-state-actions">${inspectorActions.map((action) => `<button class="${action.primary ? "primary-button" : "secondary-button"}" data-work-task-action="${action.id}" type="button">${action.label}</button>`).join("")}</div>` : ""}</section><section class="work-inspector-section work-inspector-content"><div class="work-inspector-section-heading"><h3>内容</h3></div><article class="task-markdown-detail">${renderRestrictedMarkdown(task.content)}</article></section><section class="work-inspector-section work-inspector-properties"><div class="work-inspector-section-heading"><h3>属性</h3></div><div class="work-inspector-facts">${factRows([
+  const inChat=host===els.chatTaskInspector;
+  const inspectorHtml = `<section class="work-inspector-section work-inspector-identity"><div class="work-inspector-identity-row"><div class="work-inspector-identity-copy"><h2>待办 ${escapeHtml(task.id)}</h2><p class="work-inspector-identity-product">${escapeHtml(task.project_name || projectName(task.project_id))}</p></div><span class="status-pill ${escapeHtml(task.state)}">${escapeHtml(STATE_LABELS[task.state] || task.state)}</span></div>${replacementRecovery}${renderInlineGuidance(eligibilityGuidance)}${inspectorActions.length ? `<div class="task-actions platform-work-state-actions">${inspectorActions.map((action) => `<button class="${action.primary ? "primary-button" : "secondary-button"}" data-work-task-action="${action.id}" type="button">${action.label}</button>`).join("")}</div>` : ""}</section><section class="work-inspector-section work-inspector-content"><div class="work-inspector-section-heading"><h3>内容</h3></div><article class="task-markdown-detail">${renderRestrictedMarkdown(task.content)}</article>${inChat?'<div data-chat-brief-history hidden></div>':''}</section><section class="work-inspector-section work-inspector-properties"><div class="work-inspector-section-heading"><h3>属性</h3></div><div class="work-inspector-facts">${factRows([
     ["待办标识", task.id],
     ["创建人", taskCreatorName(task)],
     ["执行人", taskExecutorName(task)],
@@ -3241,7 +3028,10 @@ function renderTaskDetail(task, host) {
     ["自动执行资格", automationTask ? (automationTask.eligible ? `队列第 ${automationTask.queue_position} 项` : automationTask.eligibility_reason || "不适用于当前状态") : "不在当前用户 Automation 范围", { wide: true }],
     ["关联 Runtime", workInspectorRuntimeSummary(task.id), { wide: true }]
   ])}</div></section><section class="work-inspector-section work-inspector-collaboration"><div class="work-inspector-section-heading"><h3>协作</h3></div><div class="task-actions platform-work-management"><button class="secondary-button" data-work-inspector-chat="${escapeHtml(task.id)}" type="button">打开 Chat</button><button class="secondary-button" data-work-inspector-copy-reference="${escapeHtml(task.id)}" type="button">复制任务引用</button>${canManage ? `<button class="secondary-button" data-work-inspector-edit="${escapeHtml(task.id)}" type="button">编辑</button><button class="secondary-button" data-work-inspector-subtask="${escapeHtml(task.id)}" type="button">创建子待办</button><button class="secondary-button" data-work-inspector-reparent="${escapeHtml(task.id)}" type="button">调整父待办</button>` : ""}<button class="secondary-button" data-work-inspector-attachment="${escapeHtml(task.id)}" type="button">管理附件</button>${canManage ? `<button class="secondary-button danger-action" data-work-inspector-delete="${escapeHtml(task.id)}" type="button">删除</button>` : ""}</div>${taskAttachmentPanel(task)}</section>${acceptanceFeedback}`;
-  if (!updateTaskInspector(host, String(task.id), inspectorHtml)) {
+  const hasUpdates = updateTaskInspector(host, String(task.id), inspectorHtml +
+    (inChat ? '' : '<section class="task-consultation-links" data-task-consultations hidden></section>'));
+  if(!inChat)consultationSurface?.mountTaskLinks(host.querySelector('[data-task-consultations]'), task);
+  if (!hasUpdates) {
     if (!state.platformTaskAttachments[String(task.id)]) loadTaskAttachments(task.id);
     else loadMissingTaskAttachmentPreviews(task);
     return;
@@ -3336,8 +3126,8 @@ async function copyWorkTaskReference(task) {
   showToast("任务引用已复制，可恢复同一产品和待办上下文。");
 }
 
-async function openWorkTaskReference() {
-  const reference = window.prompt("粘贴 ArcOrbit 任务引用");
+async function openWorkTaskReference(suppliedReference) {
+  const reference = suppliedReference ?? window.prompt("粘贴 ArcOrbit 任务引用");
   if (reference === null) return;
   const platform = await api.platformSnapshot({
     sections: ["tasks"],
@@ -4548,7 +4338,7 @@ async function editCurrentWorkset() {
   const selected = new Set(activeWorkset.project_ids || []);
   const values = await openPlatformAction({
     title: `管理 ${activeWorkset.name}`,
-    lead: "同时选择要在 Today、Work、Automation 和 Feedback 展示的产品；不会改变组织治理或 Automation participation。",
+    lead: "同时选择要在 Work、Automation 和 Feedback 展示的产品；不会改变组织治理或 Automation participation。",
     confirmLabel: "保存推进范围",
     fields: [platformCheckboxGroup("project_ids", "展示产品", (state.platform.projects || []).map((project) => ({ value: project.id, label: project.name, detail: project.organization_id ? organizationName(project.organization_id) : "个人项目", checked: selected.has(String(project.id)) })))]
   });
@@ -4662,7 +4452,7 @@ function currentTaskCreationSettingsKey() {
   return taskCreationSettingsKey({ authentication: state.authentication, platform: state.platform, taskSource: state.settings.task_source });
 }
 
-async function createTask(trigger = document.activeElement) {
+async function createTask(trigger = document.activeElement, chatDefaults = null) {
   if (!state.authentication.authenticated) throw new Error("请在设置中登录 Workshop 后创建待办。");
   const projects = workspaceOptions().filter(project=>includesProject(globalScope(),project.value));
   if (!projects.length) throw new Error("当前范围没有可创建待办的产品，请在顶部管理产品集。");
@@ -4675,6 +4465,13 @@ async function createTask(trigger = document.activeElement) {
     candidatesForProject: projectId => ({ executor_id: memberSelectOptions(projectId), father_id: taskSelectOptions(projectId), tag_ids: projectTags(projectId).map(tag => tag.id) })
   });
   const defaults = restored.values;
+  if (chatDefaults) {
+    const projectId=String(chatDefaults.project_id);
+    if (!projects.some(p=>String(p.value)===projectId)) throw new Error("当前项目不可创建待办，请刷新后重试。");
+    const executorId=projectCurrentUserExecutorId(projectId);
+    if (!executorId) throw new Error("无法确认当前项目的执行人身份，请刷新后重试。");
+    Object.assign(defaults,{project_id:projectId,executor_id:executorId,state:"pending_review",father_id:"",tag_ids:[],priority:""});
+  }
   const defaultProjectId = defaults.project_id;
   const action = openPlatformAction({
     title: "创建待办",
@@ -4710,6 +4507,7 @@ async function createTask(trigger = document.activeElement) {
         // Refresh shared facts without rebuilding unrelated editors beneath the Sheet.
         await refreshSnapshot({ quiet: true, surface: "work", afterMutation: true, renderCurrentPage: false });
         if (state.page === "work") await refreshWorkQuery({ quiet: true });
+        if (state.page === "chat") chatWorkSurface?.refresh(true);
       } catch (error) {
         warnings.push(`刷新失败，请使用顶部同步恢复显示：${error?.message || String(error)}`);
       }
@@ -4738,6 +4536,7 @@ async function createTask(trigger = document.activeElement) {
 }
 
 async function editTask(taskId, { focusField = "" } = {}) {
+  if((state.snapshot.active_executions||[]).some(e=>String(e.task_id)===String(taskId)))throw new Error("Auto 尚未释放执行，请先暂停再编辑待办。");
   const task = findPlatformTask(taskId);
   const projects = workspaceOptions();
   const action = openPlatformAction({
@@ -4761,13 +4560,6 @@ async function editTask(taskId, { focusField = "" } = {}) {
   });
   if (focusField) els.platformActionForm.querySelector(`[name="${focusField}"]`)?.focus();
   await action;
-}
-
-async function editTodayTaskContent(item) {
-  if (!item || item.source !== "work" || !canManagePlatformTask(item)) throw new Error("当前待办不可编辑。");
-  const taskId = String(item.source_object_id || "");
-  if (!taskId) throw new Error("当前待办缺少来源身份。");
-  await editTask(taskId);
 }
 
 async function submitTaskEdit(task, rawValues) {
@@ -5533,7 +5325,9 @@ function renderCommandSyncSummary() {
 }
 
 function renderCommandCenter() {
+  automationDecisionReviews.update();
   const snapshot = state.snapshot;
+  renderRecovery(els.recoveryList, (snapshot.recovery_items || []).filter(item => !item.task_id || !autoWorkspace(item)));
   const worksetProjects = automationProjectsInActiveWorkset();
   const scopedProjects = state.selectedProjectId === "all" ? worksetProjects : worksetProjects.filter((project) => String(project.id) === state.selectedProjectId);
   const scopedQueue = snapshot.queue.filter(scopedTaskFilter);
@@ -5553,7 +5347,7 @@ function renderCommandCenter() {
 
   const runningCount = (snapshot.active_executions || []).length;
   const humanAttentionCount = snapshot.attention_items.filter(scopedTaskFilter).length;
-  const recoveryCount = snapshot.recovery_items.length;
+  const recoveryCount = snapshot.recovery_items.filter(item=>item.freeze_scope==="global" || scopedTaskFilter(item)).length;
   const attentionCount = humanAttentionCount + recoveryCount;
   const metrics = [
     metric("自动领取", snapshot.health?.label || "待命", sourceStatusLabel(snapshot.source_status), snapshot.health?.tone === "success" ? "healthy" : ""),
@@ -5577,32 +5371,6 @@ function renderCommandCenter() {
   renderCommandInspector(scopedProjects);
 }
 
-async function submitWorkbenchMessage() {
-  const target = currentWorkbenchExecution();
-  if (!els.interventionInput.value.trim()) throw new Error("请输入要发送的说明，或点击恢复执行。");
-  if (!target || target.status === "resolved") throw new Error("请选择需要继续的执行；新问题请在待办详情中提出。");
-  state.interventionSubmitting = true;
-  renderWorkbench();
-  try {
-    await api.manageAutomationExecution({ history_id: target.history_id, action: "resume", message: els.interventionInput.value });
-    els.interventionInput.value = "";
-    await refreshSnapshot();
-    showPage("command");
-  } finally {
-    state.interventionSubmitting = false;
-    if (state.page === "workbench") renderWorkbench();
-  }
-}
-
-function currentWorkbenchExecution() {
-  return workbenchExecutionTarget(state.snapshot, {
-    historyId: state.workbenchHistoryId || "",
-    taskId: state.workbenchTask?.id || state.workbenchCompletion?.task_id || "",
-    feedbackId: state.workbenchFeedbackId || "",
-    runId: state.workbenchRun?.id || state.workbenchCompletion?.run_id || ""
-  });
-}
-
 function executionActionButtons(item) {
   const button = (action, label) => `<button class="secondary-button" type="button" data-execution-action="${action}" data-execution-history="${escapeHtml(item.history_id)}">${label}</button>`;
   if (item.archived_at) return button("unarchive", "取消归档");
@@ -5619,6 +5387,7 @@ function wireExecutionActions(host) {
     if (!item) throw new Error("执行已变化，请刷新后重试。");
     button.disabled = true;
     try {
+      if (button.dataset.executionAction === "resume") return await openAutoChat(item);
       if (button.dataset.executionAction === "stop") await api.stopAutomationRun({ execution_id: item.execution_id });
       else await api.manageAutomationExecution({ history_id: item.history_id, action: button.dataset.executionAction });
       await refreshSnapshot();
@@ -5676,7 +5445,7 @@ function renderAttention(blockedPendingTasks = []) {
     return;
   }
   const attention = state.snapshot.attention_items.find(scopedTaskFilter);
-  const recovery = state.snapshot.recovery_items[0];
+  const recovery = state.snapshot.recovery_items.find(item=>item.task_id && autoWorkspace(item) && scopedTaskFilter(item));
   const blocked = blockedPendingTasks.find((task) => task.eligibility_code === "project_not_participating") || blockedPendingTasks[0];
   if (!attention && !recovery && state.snapshot.enabled && blocked) {
     const project = state.snapshot.projects.find((item) => String(item.id) === String(blocked.project_id));
@@ -5694,27 +5463,18 @@ function renderAttention(blockedPendingTasks = []) {
     }));
     return;
   }
+  if (!attention && !recovery && state.snapshot.recovery_items.some(item=>!item.task_id || !autoWorkspace(item))) {els.attentionHost.replaceChildren();return;}
   if (!attention && !recovery) {
     els.attentionHost.innerHTML = `<div class="attention-strip"><span>✓</span><div class="attention-copy"><strong>当前无需处理</strong><p>Chat 保持按需隐藏，自动化可以继续运行。</p></div></div>`;
     return;
   }
   if (recovery) {
-    els.attentionHost.innerHTML = `<div class="attention-strip danger"><span>!</span><div class="attention-copy"><strong>${escapeHtml(RECOVERY_LABELS[recovery.type] || "需要恢复")}</strong><p>${escapeHtml(recovery.message)}</p></div><button id="openRecoveryButton" class="primary-button" type="button">进入恢复中心</button></div>`;
-    document.getElementById("openRecoveryButton").addEventListener("click", () => showPage("recovery"));
+    els.attentionHost.innerHTML = `<div class="attention-strip danger"><span>!</span><div class="attention-copy"><strong>${escapeHtml(RECOVERY_LABELS[recovery.type] || "需要恢复")}</strong><p>${escapeHtml(recovery.message)}</p></div><button id="openRecoveryButton" class="primary-button" type="button">打开 Auto 对话</button></div>`;
+    document.getElementById("openRecoveryButton").addEventListener("click", () => runAction(()=>openAutoChat(recovery)));
     return;
   }
-  const externalDependency = attention.kind === "external_dependency";
-  els.attentionHost.innerHTML = `<div class="attention-strip"><span>?</span><div class="attention-copy"><strong>${externalDependency ? "等待外部结果" : escapeHtml(attention.reason || "Runtime 需要人工判断")}</strong><p>${escapeHtml(externalDependency ? `${attention.reason || "存在 Automation 无法自行完成的外部依赖。"} 恢复条件：${attention.question || "请协调依赖完成后确认。"}` : attention.question || "查看请求并提供处理结果。")}</p></div><button id="openAttentionButton" class="primary-button" type="button">${externalDependency ? "已处理，重新检查" : "处理"}</button></div>`;
-  document.getElementById("openAttentionButton").addEventListener("click", () => {
-    if (!externalDependency) {
-      openWorkbench("intervention");
-      return;
-    }
-    runAction(async () => {
-      await api.confirmAutomationExternalDependency({ execution_id: state.snapshot.selected_execution_id });
-      await refreshSnapshot();
-    });
-  });
+  els.attentionHost.innerHTML=`<div class="attention-strip"><div class="attention-copy"><strong>${escapeHtml(attention.reason || '等待处理')}</strong><p>${escapeHtml(attention.question || '')}</p></div><button id="openAttentionButton" class="primary-button" type="button">打开 Auto 对话</button></div>`;
+  document.getElementById("openAttentionButton").onclick=()=>runAction(()=>openAutoChat(attention));
 }
 
 function renderCurrentRun(blockedPendingTasks = []) {
@@ -5780,7 +5540,7 @@ function renderCurrentRun(blockedPendingTasks = []) {
     if (!window.confirm("停止请求会在安全停止点中断 Runtime，远端任务仍保持进行中。继续吗？")) return;
     await api.stopAutomationRun({ execution_id: state.snapshot.selected_execution_id });
     await refreshSnapshot();
-    showPage("recovery");
+    showPage("command");
   }));
 }
 
@@ -5814,9 +5574,10 @@ function renderCommandInspector(projects) {
   els.projectSourceSummary.innerHTML = factRows([
     ["任务源", sourceStatusLabel(snapshot.source_status)],
     ["实时连接", realtimeStatusLabel(snapshot.realtime)],
+    ["请求冷却", syncCooldownLabel(snapshot)],
     ["认证用户", snapshot.user?.name || "未确认"],
     ["远端项目", String(projects.length)],
-    ["最近同步", snapshot.synced_at ? formatDateTime(snapshot.synced_at) : "尚未同步"]
+    ["数据更新时间", snapshot.synced_at ? formatDateTime(snapshot.synced_at) : "尚未同步"]
   ]);
   els.executionBoundary.innerHTML = factRows([
     ["自动领取总闸", snapshot.enabled ? snapshot.queue_paused ? "已开启 · 暂停领取" : "已开启" : "已关闭"],
@@ -5871,10 +5632,14 @@ function renderCommandInspector(projects) {
   });
 }
 
+function renderSyncStatusText() {
+  els.taskSnapshotTime.textContent = `${state.snapshot.synced_at ? `数据更新 ${formatDateTime(state.snapshot.synced_at)}` : "尚未同步"} · ${realtimeStatusLabel(state.snapshot.realtime)} · ${syncCooldownLabel(state.snapshot)}`;
+}
+
 function renderTaskBrowser() {
   els.taskBrowserHeading.textContent = STATE_LABELS[state.selectedState];
   els.taskBrowserSummary.textContent = `${currentProject()?.name || "项目集全部"} · ${state.snapshot.tasks.filter(scopedTaskFilter).length} 项 · 选择只改变观察范围`;
-  els.taskSnapshotTime.textContent = state.snapshot.synced_at ? `服务器快照 ${formatDateTime(state.snapshot.synced_at)}` : "尚未同步";
+  renderSyncStatusText();
   els.taskFilterInput.value = state.taskFilter;
   renderTaskTable();
   renderTaskInspector();
@@ -5946,7 +5711,7 @@ async function executeWorkTaskAction(task, automationTask, workspace, action) {
   if (action === "review") {
     if (task.state === "in_progress") {
       const target = workInspectorRuntimeNavigation(task, automationTask, workspace);
-      if (target.destination === "recovery") return showPage("recovery");
+      if (target.destination === "recovery") return openAutoChat({...task,task_id:task.id,local_project_id:workspace?.local_project_id});
       state.snapshot = await api.selectAutomationExecution(target.execution.execution_id);
       return openWorkbench("review", target.execution.run_id || "", { task: automationTask || task });
     }
@@ -5985,132 +5750,158 @@ function workAcceptanceSelectionTarget(taskId) {
   return nextCompletedAcceptanceTaskId(orderedVisibleTasks, taskId);
 }
 
+function autoWorkspace(item) {
+  return item.local_project_id || state.platform.product_workspaces?.find(p => String(p.id) === String(item.project_id))?.local_project_id || state.snapshot.projects?.find(p => p.local_project_id === item.workspace_key)?.local_project_id;
+}
+
+async function openAutoChat(item) {
+  const owner=item && executionItems(state.snapshot).find(row=>item.execution_id && row.execution_id===item.execution_id);
+  if(item)item={...owner,...item};
+  if(!item?.task_id || !autoWorkspace(item)) {
+    showPage('command');
+    if(item?.task_id)showToast("请先绑定待办所属的本地工作区。");
+    els.recoveryList.scrollIntoView({block:'nearest'});
+    return;
+  }
+  const opening=++taskChatOpenVersion;
+  await chatStateCoordinator.flushDraft();
+  const result=await api.chatNativeOpen({project_id:autoWorkspace(item),task_id:String(item.task_id)});
+  if(opening!==taskChatOpenVersion)return;
+  await chatStateCoordinator.selectSession(result.session_id);
+  if(opening!==taskChatOpenVersion)return;
+  chatTaskPanelMode='detail';
+  globalThis.arcorbitChatFiles?.showChat();
+  const target={...item,session_id:result.session_id,run:item.active_run || null};
+  autoChatListProject = String(item.project_id || item.source_project_id || state.selectedProjectId);
+  showPage('chat',target);
+  if(target.run_id){
+    const detail=await api.runActivitySnapshot(target.run_id);
+    if(autoChatTarget===target && detail?.run?.id===target.run_id){target.run=detail.run;renderAutoChat();}
+  }
+}
+
+function renderAutoChat() {
+  if(state.page!=='chat')return;
+  if(!autoChatTarget){renderChatAutoHistory();return;}
+  const workspace=els.chatView.querySelector('.chat-workspace');
+  if(els.autoChatDetails.parentElement!==workspace)workspace.insertBefore(els.autoChatDetails,els.chatView.querySelector('.chat-main'));
+  els.autoChatDetails.hidden=false;
+  els.chatAutoHistoryPicker.hidden=true;
+  const snapshot=state.snapshot;
+  const rows=executionItems(snapshot);
+  const current = rows.find(row => (autoChatTarget.execution_id && row.execution_id === autoChatTarget.execution_id) || (autoChatTarget.history_id && row.history_id === autoChatTarget.history_id)) || autoChatTarget;
+  const needsAction=row=>[...(snapshot.attention_items||[]),...(snapshot.recovery_items||[])].some(item=>belongsToAutoChat(item,row));
+  const projects = automationProjectsInActiveWorkset();
+  const options = projects.map(project => `<option value="${escapeHtml(project.id)}">${escapeHtml(project.name || project.id)}</option>`).join('');
+  if (els.autoChatProject._options !== options) {
+    els.autoChatProject.innerHTML = options;
+    els.autoChatProject._options = options;
+  }
+  if (!projects.some(project => String(project.id) === autoChatListProject)) autoChatListProject = String(projects[0]?.id || "");
+  els.autoChatProject.value = autoChatListProject;
+  const html = rows.filter(row => String(row.project_id || row.source_project_id) === autoChatListProject && (!els.autoChatFilter.checked || needsAction(row))).map(row => {
+    const title = taskDisplayTitle(row.task_title || row.title, row.task_id);
+    const status = automationPhaseLabel(row.phase || row.status);
+    const description = escapeHtml(`#${row.task_id} · ${title} · ${status}`);
+    return `<button type="button" data-auto-chat-key="${escapeHtml(row.execution_id || row.history_id)}" aria-current="${row === current}" title="${description}" aria-label="${description}"><strong>${escapeHtml(title)}</strong><small>${escapeHtml(status)}</small></button>`;
+  }).join('') || `<p class="empty-state">${els.autoChatFilter.checked ? '当前项目没有需要处理的执行' : '当前项目暂无执行记录'}</p>`;
+  if(els.autoChatRows._html!==html){els.autoChatRows.innerHTML=html;els.autoChatRows._html=html;}
+  const run=autoChatTarget.run?.id===current.run_id ? autoChatTarget.run : current.active_run;
+  renderAutoExecutionDetails(current,run,snapshot.recovery_items,snapshot.attention_items);
+}
+
+function renderChatAutoHistory() {
+  if(chatTaskPanelMode!=='auto')return;
+  if(els.autoChatDetails.parentElement!==els.chatAutoPanel)els.chatAutoPanel.prepend(els.autoChatDetails);
+  els.autoChatDetails.hidden=false;
+  const owner=chatTaskOwner();
+  if(chatAutoHistory.owner!==owner)chatAutoHistory={owner,selected:'',runId:'',run:null};
+  const detail=chatWorkSurface?.getDetail();
+  const executions=detail?.executions||[],history=detail?.history||[];
+  const key=row=>row.execution_id||row.history_id;
+  const rows=executionItems({active_executions:executions,execution_history:history},{includeArchived:true});
+  const current=rows.find(row=>key(row)===chatAutoHistory.selected)
+    || rows.find(row=>executions.some(active=>key(active)===key(row))) || rows[0];
+  const options=rows.map(row=>({value:key(row),label:[automationPhaseLabel(row.phase||row.status),formatDateTime(row.updated_at||row.started_at)].filter(Boolean).join(' · ')}));
+  setChatSelectOptions(els.chatAutoHistorySelect,options,key(current||{}));
+  els.chatAutoHistoryPicker.hidden=rows.length<2;
+  if(!current){
+    renderAutoExecutionDetails(null,null);
+    const error=chatWorkSurface?.getDetailError();
+    els.autoChatFacts.textContent=owner ? (detail?'当前待办暂无执行记录。':error||'正在读取执行记录…') : '关联待办后可查看执行记录。';
+    if(owner&&error){
+      const retry=document.createElement('button');
+      retry.type='button';
+      retry.className='secondary-button';
+      retry.textContent='重试读取';
+      retry.onclick=()=>chatWorkSurface.refresh();
+      els.autoChatFacts.append(retry);
+    }
+    return;
+  }
+  const runId=current.run_id||current.active_run?.id||'';
+  if(chatAutoHistory.runId!==runId){
+    chatAutoHistory={...chatAutoHistory,runId,run:current.active_run||null};
+    if(runId&&api.runActivitySnapshot){
+      const selection=chatAutoHistory;
+      void api.runActivitySnapshot(runId).then(result=>{
+        if(chatAutoHistory!==selection||chatAutoHistory.runId!==runId||chatTaskOwner()!==owner||result?.run?.id!==runId)return;
+        chatAutoHistory.run=result.run;
+        renderAutoChat();
+      }).catch(()=>{});
+    }
+  }
+  const control=detail?.auto_control;
+  const canResume=control?.action==='auto.resume' && [current.history_id,current.execution_id].includes(control.history_id);
+  renderAutoExecutionDetails(current,chatAutoHistory.run||current.active_run,detail.recovery,detail.attention,canResume);
+}
+
+function renderAutoExecutionDetails(current,run,recoveries=[],attentions=[],canResume=true) {
+  const recovery=recoveries.filter(item=>belongsToAutoChat(item,current));
+  const attention=attentions.find(item=>belongsToAutoChat(item,current));
+  const question=attention?.question || recovery[0]?.message || attention?.reason || '';
+  if(els.autoChatQuestion.textContent!==question)els.autoChatQuestion.textContent=question;
+  els.autoChatQuestion.hidden=!question;
+  els.autoChatEvidence.hidden=!current;
+  els.autoChatResume.hidden = !current || !canResume || !(current.history_id||current.execution_id) || current.archived_at || current.status === 'resolved' || recovery.length > 0 || (current.active && ['starting', 'running', 'continuing', 'closeout_running', 'closeout_starting', 'switching_to_cli'].includes(current.status));
+  renderRecovery(els.autoChatRecovery,recovery);
+  if(!current){els.autoChatEvidenceBody.replaceChildren();return;}
+  const activity=run?.activity || {};
+  const facts=factRows([['待办','#'+current.task_id],['状态',automationPhaseLabel(current.phase || current.status)],['Run',current.run_id || '尚未启动'],['Case',current.case_id || '尚未绑定'],['当前步骤',activity.current_step || current.progress || '—'],['结果',activity.agent_loop_result?.summary || current.execution_outcome?.reason || current.summary || '—']]);
+  if(els.autoChatFacts._html!==facts||!els.autoChatFacts.firstElementChild){els.autoChatFacts.innerHTML=facts;els.autoChatFacts._html=facts;}
+  if(els.autoChatEvidence.open)renderAutoEvidence(current,run);
+}
+
+async function resumeAutoChatHistory() {
+  const target = autoChatTarget;
+  if(!target){if(!els.autoChatResume.hidden)await sendChat({start_auto:true});return;}
+  if (!target?.history_id || selectedChatSession()?.id !== target.session_id) return;
+  const message = els.chatInput.value;
+  await api.manageAutomationExecution({ history_id: target.history_id, action: "resume", message });
+  clearSubmittedAutoDraft(target, message);
+  await refreshSnapshot();
+}
+
+function clearSubmittedAutoDraft(target, message) {
+  if (autoChatTarget === target && selectedChatSession()?.id === target.session_id && els.chatInput.value === message) {
+    chatStateCoordinator.setDraft("");
+    renderChatComposer();
+  }
+}
+
 async function openWorkbench(mode = "review", runId = "", context = {}) {
-  const opening = state.workbenchOpenRequest = (state.workbenchOpenRequest || 0) + 1;
-  const originPage = state.page;
-  const selectedRun = runId && state.snapshot.active_run?.id !== runId
-    ? (await api.listRuns({ runId })).find((run) => run.id === runId) || null
-    : null;
-  if (opening !== state.workbenchOpenRequest || state.page !== originPage) return;
-  state.workbenchMode = mode;
-  state.workbenchHistoryId = context.historyId || "";
-  state.workbenchCompletion = runId
-    ? state.snapshot.recent_completions.find((item) => item.run_id === runId) || null
-    : null;
-  state.workbenchTask = context.task || null;
-  state.workbenchFeedbackId = context.feedbackId || "";
-  state.workbenchRun = selectedRun;
-  const selectedHistory = currentWorkbenchExecution();
-  if (selectedHistory && !state.workbenchRun && state.snapshot.active_run?.id !== selectedHistory.run_id) {
-    state.workbenchRun = { id: selectedHistory.run_id, project_id: selectedHistory.local_project_id,
-      session_id: selectedHistory.session_id, task_id: selectedHistory.task_id, activity: {} };
-  }
-  state.transcriptSessionId = "";
-  state.transcript = [];
-  state.transcriptRuns = [];
-  workbenchConversationSurface.followLatest();
-  showPage("workbench");
-  await loadTranscript({ force: true });
-  if (state.page === "workbench") renderWorkbench();
+  const rows=executionItems(state.snapshot);
+  const item=context.historyId ? state.snapshot.execution_history?.find(r=>r.history_id===context.historyId) : context.feedbackId ? rows.find(r=>r.feedback_id===context.feedbackId) : runId ? rows.find(r=>r.run_id===runId) : null;
+  const completion=runId && state.snapshot.recent_completions.find(r=>r.run_id===runId);
+  const target=item || completion || (context.task ? {...context.task,task_id:context.task.id,run_id:runId} : state.snapshot.active_task);
+  await openAutoChat(target);
 
 }
 
-async function loadTranscript({ force = false } = {}) {
-  const request = state.workbenchTranscriptRequest = (state.workbenchTranscriptRequest || 0) + 1;
-  const selectedExecution = currentWorkbenchExecution();
-  const active = selectedExecution?.active
-    ? (state.snapshot.active_executions || []).find(item => item.execution_id === selectedExecution.execution_id) || null
-    : null;
-  const run = state.workbenchRun || active?.active_run || (active?.run_id === state.snapshot.active_run?.id ? state.snapshot.active_run : null);
-  const localProjectId = state.workbenchTask?.local_project_id || state.workbenchCompletion?.local_project_id || active?.local_project_id || run?.project_id || "";
-  if (!localProjectId || !run?.session_id) {
-    state.transcript = [];
-    state.transcriptSessionId = "";
-    state.transcriptSessionMessages = [];
-    state.transcriptRuns = [];
-    return;
-  }
-  const taskId = state.workbenchTask?.id || state.workbenchCompletion?.task_id || active?.task_id || run?.task_id || "";
-  const sessionKey = `${localProjectId}:${run.session_id}:${taskId}`;
-  const [messages, runs] = await Promise.all([
-    api.listMessages(localProjectId, run.session_id),
-    force || state.transcriptSessionId !== sessionKey
-      ? api.listRuns({ projectId: localProjectId, sessionId: run.session_id }) : state.transcriptRuns
-  ]);
-  if (request !== state.workbenchTranscriptRequest || state.page !== "workbench") return;
-  state.transcriptSessionId = sessionKey;
-  state.transcriptSessionMessages = messages;
-  state.transcriptRuns = runs.filter(item => !item.task_id || String(item.task_id) === String(taskId));
-  const currentRunIndex = state.transcriptRuns.findIndex(item => item.id === run.id);
-  if (currentRunIndex >= 0) state.transcriptRuns[currentRunIndex] = run;
-  else state.transcriptRuns.push(run);
-  // Main process provides the same live/persisted messages used by Chat.
-  state.transcript = messages.filter(message => !message.task_id || String(message.task_id) === String(taskId));
-
-}
-
-function scheduleWorkbenchTranscriptRefresh() {
-  if (state.workbenchTranscriptRefreshRunning) {
-    state.workbenchTranscriptRefreshAgain = true;
-    return;
-  }
-  if (state.page !== "workbench" || state.workbenchTranscriptRefreshQueued) return;
-  state.workbenchTranscriptRefreshQueued = true;
-  window.setTimeout(async () => {
-    state.workbenchTranscriptRefreshQueued = false;
-    if (state.page !== "workbench") return;
-    state.workbenchTranscriptRefreshRunning = true;
-    try { await loadTranscript(); if (state.page === "workbench") renderWorkbench(); }
-    catch (error) { showToast(error.message); }
-    finally {
-      state.workbenchTranscriptRefreshRunning = false;
-      if (state.workbenchTranscriptRefreshAgain) {
-        state.workbenchTranscriptRefreshAgain = false;
-        scheduleWorkbenchTranscriptRefresh();
-      }
-    }
-  }, 120);
-}
-
-function renderWorkbench() {
-  const selectedExecution = currentWorkbenchExecution();
-  const active = selectedExecution?.active
-    ? (state.snapshot.active_executions || []).find(item => item.execution_id === selectedExecution.execution_id) || null
-    : null;
-  const completion = state.workbenchCompletion;
-  const sourceTask = state.workbenchTask || (completion ? state.snapshot.tasks.find((item) => String(item.id) === String(completion.task_id)) : null);
-  const feedbackItem = sourceTask?.acceptance_feedback_items?.find((item) => item.feedback_id === state.workbenchFeedbackId) || null;
-  const run = state.workbenchRun || active?.active_run || (active?.run_id === state.snapshot.active_run?.id ? state.snapshot.active_run : null);
-  const activity = run?.activity || {};
-  const attention = state.snapshot.attention_items.find((item) => !active || item.task_id === active.task_id);
-  const taskId = sourceTask?.id || completion?.task_id || active?.task_id || "";
-  const projectId = sourceTask?.project_id || completion?.project_id || active?.project_id || "";
-  const acceptanceReview = Boolean(sourceTask && sourceTask.state === "completed");
-  els.workbenchTitle.textContent = sourceTask
-    ? displayTaskTitle(sourceTask)
-    : taskDisplayTitle(completion?.title || active?.task_title, "执行对话审查");
-  els.workbenchMode.className = `status-pill ${state.workbenchMode === "intervention" ? "pending" : acceptanceReview ? "completed" : "pending_review"}`;
-  els.workbenchMode.textContent = state.workbenchMode === "intervention" ? "人工处理" : acceptanceReview ? "验收问题" : "只读审查";
-  const executionTarget = currentWorkbenchExecution();
-  const canSend = executionTarget && !["resolved", "cancelled"].includes(executionTarget.status) && !executionTarget.archived_at;
-  els.interventionComposer.classList.toggle("hidden", !canSend);
-  els.interveneCurrentButton.classList.add("hidden");
-  els.interventionInput.disabled = state.interventionSubmitting;
-  els.submitInterventionButton.disabled = state.interventionSubmitting;
-  els.interventionInput.placeholder = "向当前执行补充说明；发送后继续处理该执行…";
-  els.submitInterventionButton.textContent = state.interventionSubmitting ? "正在提交…" : executionTarget?.status === "running" ? "发送给当前执行" : "发送并恢复执行";
-  if (els.workbenchExecutionActions) {
-    const html = executionTarget ? executionActionButtons(executionTarget) : `<p>查看历史对话；提出新验收问题请返回待办详情。</p>`;
-    if (els.workbenchExecutionActions._renderedMarkup !== html) {
-      els.workbenchExecutionActions._renderedMarkup = html;
-      els.workbenchExecutionActions.innerHTML = html;
-      wireExecutionActions(els.workbenchExecutionActions);
-    }
-  }
-  const selectedGap = activity.controller_frame?.selected_gap || null;
-  const sourceFacts = activity.artifact_ownership_scan?.source_facts_changed || [];
-  const implementationEvidence = activity.artifact_ownership_scan?.implementation_evidence || [];
-  const taskSessionId = completion?.session_id || active?.session_id || run?.session_id || "";
+function renderAutoEvidence(active,run) {
+  const activity=run?.activity || {};
+  const executionSummary=summarizeAutomationExecution(run?[run]:[]);
+  const automationMessages=(activity.messages||[]).filter(message=>!isConversationSurfaceMessageVisible(message));
   const tokenUsage = activity.token_usage?.summary || {};
   const cachedShare = tokenUsage.input_tokens > 0
     ? tokenUsage.cached_input_tokens / tokenUsage.input_tokens
@@ -6120,30 +5911,10 @@ function renderWorkbench() {
   const performance = activity.performance || {};
   const slowestCommand = [...(performance.commands || [])].sort((left, right) => Number(right.duration_ms || 0) - Number(left.duration_ms || 0))[0] || null;
   const usageBaseline = state.snapshot.usage_baseline || {};
-  const executionSummary = summarizeAutomationExecution(state.transcriptRuns.length ? state.transcriptRuns : run ? [run] : []);
-  els.workbenchContext.innerHTML = taskId ? factRows([
-    ["任务", taskId],
-    ["Task Session", taskSessionId || "未建立"],
-    ["远端项目", projectId],
-    ["本地工作区", active?.local_project_path || completion?.local_project_id || "已归档"],
-    ["审查范围", acceptanceReview ? "历史执行只读 · 可提出验收问题" : completion ? "历史完成 Run · 只读" : state.workbenchMode === "intervention" ? "当前 Run · 人工处理" : "当前 Run · 只读"],
-    ["验收问题", acceptanceReview ? `${sourceTask.acceptance_feedback_items?.length || 0} 项${feedbackItem ? ` · 当前 ${feedbackItem.feedback_id}` : ""}` : "不适用"],
-    ["Selected Gap", selectedGap?.id || "尚未选择"],
-    ["已加载事实", `${sourceFacts.length} 项源事实 · ${implementationEvidence.length} 项实现证据`],
-    ["执行边界", activity.controller_frame?.round_goal || run?.task || "由当前任务与 Case 限定"],
-    ["人工请求", completion ? "不适用" : attention?.reason || "无"],
-    ["恢复条件", completion ? "只读审查不改变任务状态" : attention?.question || "返回自动化观察"]
-  ]) : `<div class="empty-state">没有可审查的任务上下文。</div>`;
-  workbenchConversationSurface.render({
-    contextId: state.transcriptSessionId,
-    messages: state.transcript,
-    emptyHtml: `<div class="chat-empty"><strong>当前没有已加载的对话</strong><p>Runtime 产生用户、Agent、reasoning 或 tool 消息后会显示在这里；Automation 轮次与结构化结果保留在右栏。</p></div>`,
-  });
-  const automationMessages = state.transcript.filter((message) => !isConversationSurfaceMessageVisible(message));
-  els.workbenchEvidence.innerHTML = `${renderAutomationExecutionOverview(executionSummary)}<section class="workbench-evidence-section"><h4>当前 Run 与证据</h4>${factRows([
+  els.autoChatEvidenceBody.innerHTML = `${renderAutomationExecutionOverview(executionSummary)}<section class="workbench-evidence-section"><h4>当前 Run 与证据</h4>${factRows([
     ["Run", run?.id || "无"],
     ["Run 状态", run?.status || "未启动"],
-    ["远端任务", sourceTask?.state_label || (completion ? "已完成" : active?.phase || "无活动任务")],
+    ["远端任务", active.phase || active.status || "—"],
     ["当前步骤", activity.current_step || "无"],
     ["Codex Thread", activity.thread_id || active?.thread_id || "尚未绑定"],
     ["Agent Loop", activity.agent_loop_result?.summary || "尚未收束"],
@@ -6220,26 +5991,26 @@ function renderAutomationPanelActivity(messages) {
   }).join("")}</section>`;
 }
 
-function renderRecovery() {
-  const items = state.snapshot.recovery_items;
+function renderRecovery(host,items) {
+
   if (!items.length) {
-    els.recoveryList.innerHTML = `<div class="panel-card empty-state"><div><strong>没有待恢复事项</strong><p>服务器事实、本地 Runtime 与队列状态一致。</p></div></div>`;
+    host.replaceChildren();
     return;
   }
   const existingCards = new Map(
-    [...els.recoveryList.querySelectorAll(":scope > [data-recovery-item]")]
+    [...host.querySelectorAll(":scope > [data-recovery-item]")]
       .map((card) => [card.dataset.recoveryItem, card])
   );
   items.forEach((item, index) => {
     const itemId = String(item.id);
     const card = existingCards.get(itemId) || createRecoveryCard(itemId);
     updateRecoveryCard(card, item);
-    const currentCard = els.recoveryList.children[index];
-    if (currentCard !== card) els.recoveryList.insertBefore(card, currentCard || null);
+    const currentCard = host.children[index];
+    if (currentCard !== card) host.insertBefore(card, currentCard || null);
     existingCards.delete(itemId);
   });
   existingCards.forEach((card) => card.remove());
-  [...els.recoveryList.children].slice(items.length).forEach((child) => child.remove());
+  [...host.children].slice(items.length).forEach((child) => child.remove());
 }
 
 function createRecoveryCard(itemId) {
@@ -6262,7 +6033,7 @@ function updateRecoveryCard(card, item) {
   meta[2].textContent = `责任方 ${item.responsibility === "operator" ? "Runtime 操作员" : item.responsibility}`;
 
   let feedback = body.querySelector(":scope > .recovery-feedback");
-  if (item.actions.includes("feedback_continue")) {
+  if (!autoChatTarget && item.actions.includes("feedback_continue")) {
     if (!feedback) {
       feedback = document.createElement("div");
       feedback.className = "recovery-feedback";
@@ -6285,7 +6056,7 @@ function updateRecoveryCard(card, item) {
     button.dataset.recoveryId = itemId;
     button.dataset.recoveryAction = action;
     button.type = "button";
-    button.textContent = RECOVERY_ACTION_LABELS[action] || action;
+    button.textContent = autoChatTarget && action==="feedback_continue" ? "使用输入框中的说明恢复" : RECOVERY_ACTION_LABELS[action] || action;
     return button;
   });
   actions.replaceChildren(...buttons);
@@ -6294,13 +6065,17 @@ function updateRecoveryCard(card, item) {
 async function resolveRecoveryAction(button) {
   const action = button.dataset.recoveryAction;
   if (action === "mark_blocked" && !window.confirm("标记阻塞会更新远端任务状态并释放活动任务。继续吗？")) return;
-  const feedback = action === "feedback_continue"
-    ? els.recoveryList.querySelector(`[data-recovery-feedback="${CSS.escape(button.dataset.recoveryId)}"]`)?.value || ""
+  const target=autoChatTarget;
+  if(target && selectedChatSession()?.id!==target.session_id)throw Error("任务会话已变化，请重新选择执行。");
+  const feedback = target && action==="feedback_continue" ? els.chatInput.value.trim() : action === "feedback_continue"
+    ? button.closest(".recovery-card").querySelector(`[data-recovery-feedback="${CSS.escape(button.dataset.recoveryId)}"]`)?.value || ""
     : "";
+  if(action==="feedback_continue" && !feedback){els.chatInput.focus();throw Error("请先填写继续执行的说明。");}
+  const draft = els.chatInput.value;
   await api.resolveAutomationRecovery({ recoveryId: button.dataset.recoveryId, action, message: feedback });
+  if (target && action === "feedback_continue") clearSubmittedAutoDraft(target, draft);
   await refreshSnapshot();
-  if (action === "feedback_continue") await openWorkbench("review");
-  else if (!state.snapshot.recovery_items.length) showPage("command");
+  if(autoChatTarget)renderAutoChat();
 }
 
 function openTaskBrowser(taskState = "pending", taskId = "") {
@@ -6332,15 +6107,26 @@ function invalidatePlatformTaskSelectionContext() {
   setPlatformTaskSelectionIntent("");
 }
 
-function showPage(page) {
+function showPage(page, autoTarget=null) {
+  taskChatOpenVersion++;
+  autoChatTarget=autoTarget;
+  if(autoTarget){
+    els.autoChatHeading.after(scheduledSourceButton);
+    scheduledSourceButton.removeAttribute('role');
+  }else{
+    els.chatSessionMenu.prepend(scheduledSourceButton);
+    scheduledSourceButton.setAttribute('role','menuitem');
+  }
+  els.chatView.classList.toggle('auto-chat',Boolean(autoTarget));
+  els.autoChatList.hidden=els.autoChatDetails.hidden=!autoTarget;
+  els.autoChatQuestion.hidden=true;
   renderWorkset();
   setChatSessionsOpen(false);
-  const leavingProjectWorkbench = state.page === "project-workbench" && page !== state.page;
   document.body.classList.remove('page-navigation-open');
   document.getElementById('legacyPagesButton').setAttribute('aria-expanded','false');
   state.page = page;
-  if (leavingProjectWorkbench) void refreshSnapshot({ quiet: true, afterMutation: true }).catch(error => showToast(error.message));
-  if(page==='project-workbench') { renderPageVisibility();renderNavigation();renderCommandBar();renderWorkset();return; }
+  void chatSessionDecisions.sync();
+  automationDecisionReviews.update();
   if (["product", "product-detail", "idea", "idea-add"].includes(page)) {
     renderPageVisibility(); renderNavigation(); renderCommandBar();
     productSurface.show(page).catch(error => showToast(error.message));
@@ -6353,7 +6139,14 @@ function showPage(page) {
     renderChat();
     void refreshChatTaskDetail();
     void chatNativeSurface?.refresh(false);
+    chatWorkSurface?.refresh();
     refreshChat().catch((error) => showToast(error.message));
+    return;
+  }
+  if (page === 'scheduled') {
+    renderPageVisibility();
+    renderNavigation();
+    renderCommandBar();
     return;
   }
   if (page === "work") {
@@ -6408,6 +6201,7 @@ function routeAuthentication() {
 
 function showLoginGate() {
   state.loginGate = true;
+  automationDecisionReviews.update();
   renderSettingsForm();
   renderSettingsSurface();
   els.settingsOverlay.classList.remove("hidden");
@@ -6446,8 +6240,7 @@ function renderSettingsForm() {
   els.taskSourceAppId.value = settings.task_source.app_id;
   els.taskSourceSessionId.value = settings.task_source.session_id;
   codexSettingsForm.reset(settings);
-  els.codexProxyEnabled.checked = settings.codex_proxy.enabled;
-  els.codexProxyUrl.value = settings.codex_proxy.url;
+  networkSettingsForm.reset(settings.network);
   renderAuthMode();
   renderAuthPanel();
 }
@@ -6511,6 +6304,7 @@ async function login() {
     chatGitSurface.reset();
     productSurface.reset();
     releaseSurface.reset();
+    scheduledTasksPage.clear();
     workQueryState.clear();
     state.workQuery = { key: "", projection: null, loading: false, error: "" };
     els.authCode.value = "";
@@ -6543,6 +6337,7 @@ async function logout() {
     chatGitSurface.reset();
     productSurface.reset();
     releaseSurface.reset();
+    scheduledTasksPage.clear();
     invalidatePlatformTaskSelectionContext();
     state.settings = normalizeSettings(await api.getSettings());
     state.snapshot = emptySnapshot();
@@ -6601,7 +6396,7 @@ async function saveSettingsSection(section) {
     service_name: els.taskSourceServiceName.value, auth_mode: els.taskSourceAuthMode.value,
     access_token: els.taskSourceToken.value, user_id: els.taskSourceUserId.value,
     username: els.taskSourceUsername.value, app_id: els.taskSourceAppId.value, session_id: els.taskSourceSessionId.value
-  } : { enabled: els.codexProxyEnabled.checked, url: els.codexProxyUrl.value };
+  } : {};
   const disabled = controls.map(control => control.disabled);
   controls.forEach(control => { control.disabled = true; });
   feedback.textContent = "正在保存…";
@@ -6649,13 +6444,11 @@ async function checkSetupReadinessForSelection(projectId = selectedSetupProjectI
   state.setupActionError = "";
   resetSetupCleanupSelection();
   const readiness = await api.checkSetupReadiness(projectId ? { projectId } : undefined);
-  if (projectId) state.todaySetupByProject[String(projectId)] = readiness;
   state.setup = readiness;
   if (presentSetup || isBlockingSetupStatus(readiness)) {
     state.setupPresentationRequested = true;
     renderSetup();
   } else if (state.page === "organization") renderOrganization();
-  else if (state.page === "today") renderToday();
   else render();
   return readiness;
 }
@@ -6816,7 +6609,7 @@ function workInspectorActions(task, automationTask, workspace, canManage) {
   return taskActions({ ...task, acceptance_feedback_items: automationTask?.acceptance_feedback_items || [] })
     .filter((action) => action.id === "review" ? task.state === "in_progress" || Boolean(automationTask) : canManage)
     .map((action) => action.id === "review" && runtimeNavigation
-      ? { ...action, label: runtimeNavigation.destination === "runtime" ? "打开运行" : "进入恢复中心" }
+      ? { ...action, label: "打开 Auto 对话" }
       : action);
 }
 
@@ -6900,9 +6693,22 @@ function sourceStatusLabel(value) {
   }[value] || "未知";
 }
 
+function syncCooldownLabel(snapshot = {}) {
+  const deadline = Math.max(0, ...(snapshot.errors || []).map(error => Number(error.retry_at) || 0),
+    ...Object.values(snapshot.realtime?.projects || {}).map(project => Date.parse(project.retry_at) || 0));
+  if (deadline > Date.now()) return `限流冷却中 · ${formatDateTime(new Date(deadline).toISOString())} 后可重试`;
+  return deadline > 0 || (snapshot.errors || []).some(error => error.code === "rate_limited")
+    ? "冷却已结束 · 等待同步恢复" : "无请求冷却";
+}
+
 function realtimeStatusLabel(value = {}) {
   const status = typeof value === "string" ? value : value?.status;
   const mode = typeof value === "object" ? value?.mode : "unknown";
+  const connections = Object.values(value?.projects || {});
+  if (connections.length && connections.every(project => project.connection_status === "connected")) {
+    if (status === "degraded") return "实时已连接 · 数据同步异常";
+    if (status === "recovering") return "实时已连接 · 数据恢复中";
+  }
   if (status === "connected" && mode === "legacy") return "实时兼容连接";
   if (status === "connected" && mode === "mixed") return "实时混合连接";
   return {
@@ -6911,7 +6717,7 @@ function realtimeStatusLabel(value = {}) {
     recovering: mode === "legacy" ? "兼容同步中" : "实时补取中",
     connected: "实时已连接",
     reconnecting: "实时重连中",
-    degraded: "实时连接异常 · 可立即同步"
+    degraded: "实时同步异常"
   }[status] || "实时未订阅";
 }
 
@@ -6975,7 +6781,6 @@ async function syncAutomationNow() {
     await api.syncWork();
     await refreshSnapshot({ quiet: true, afterMutation: true });
     if(state.page==='chat') await refreshChat({quiet:true});
-    if(state.page==='project-workbench') await projectWorkbenchSurface.refresh();
     if(['product','product-detail','idea','idea-add'].includes(state.page)) await productSurface.show(state.page);
     showToast("工作空间同步已完成，请查看顶部各来源状态。");
   } finally {
@@ -7018,7 +6823,7 @@ function normalizeSettings(value = {}) {
   const defaults = defaultSettings();
   return {
     codex: normalizeCodexSettings(value.codex),
-    codex_proxy: { ...defaults.codex_proxy, ...(value.codex_proxy || {}) },
+    network: value.network || defaults.network,
     task_source: { ...defaults.task_source, ...(value.task_source || {}) }
   };
 }
@@ -7026,7 +6831,7 @@ function normalizeSettings(value = {}) {
 function defaultSettings() {
   return {
     codex: normalizeCodexSettings(),
-    codex_proxy: { enabled: false, url: "http://127.0.0.1:7890" },
+    network: { application: { mode: 'system', manual_url: '' }, agents: { codex: { mode: 'system', manual_url: '' } } },
     task_source: { enabled: true, base_url: "https://api.feitianchengzi.com", service_name: "workshop", auth_mode: "nebula", access_token_configured: false, user_id: "", username: "", app_id: "arckit-runtime", session_id: "" }
   };
 }
@@ -7071,6 +6876,7 @@ function normalizeChatSnapshot(value = {}) {
     sessions: Array.isArray(value.sessions) ? value.sessions.map((session) => ({
       id: String(session.id || ""),
       project_id: String(session.project_id || ""),
+      auto_associate_task: session.auto_associate_task !== false,
       task_id:session.task_id || "",remote_project_id:session.remote_project_id || "",source_session_id:session.source_session_id || "",
       native_context:session.native_context, execution:session.execution || null,
       title: String(session.title || "新对话"),
@@ -7086,10 +6892,12 @@ function normalizeChatSnapshot(value = {}) {
     messages: Array.isArray(value.messages) ? value.messages.map((message) => ({
       id: String(message.id || ""),
       role: String(message.role || "system"),
+      start_auto:message.start_auto,task_text:message.task_text,
       native_context:message.native_context,native_result:message.native_result, delivery_status:message.delivery_status,delivery_error:message.delivery_error,actor:message.actor,actor_label:message.actor_label,
       kind: String(message.kind || "text"),
       content: String(message.content || ""),
       status: String(message.status || "completed"),
+      client_request_id: String(message.client_request_id || ""),
       approval_request_id: String(message.approval_request_id || ""),
       created_at: String(message.created_at || ""),
       updated_at: String(message.updated_at || message.created_at || "")
@@ -7156,8 +6964,7 @@ function emptyPlatformSnapshot() {
     user: null,
     worksets: [],
     active_workset: null,
-    today_project_ids: [],
-    ui_preferences: { work_inspector_width_px: WORK_INSPECTOR_DEFAULT_WIDTH, today: { selected_project_id: "all", selected_mode: "", selected_item_id: "", drafts: {} } },
+    ui_preferences: { work_inspector_width_px: WORK_INSPECTOR_DEFAULT_WIDTH },
     projects: [],
     organizations: [],
     organization_scopes: [],
@@ -7167,7 +6974,6 @@ function emptyPlatformSnapshot() {
     product_workspaces: [],
     members: [],
     tasks: [],
-    today_tasks: [],
     task_trees: [],
     task_replacements: [],
     feedback_v1: [],

@@ -172,6 +172,7 @@ export function createChatFilesState({ api, changed = () => {}, loadingDelayMs =
       const file = await command(s, 'read', {path});
       if (request !== epoch || current !== s) return null;
       const tab = {...file, base: file.text, error: '', saving: false, id: crypto.randomUUID(), model: null, view: null};
+      for(const old of [...s.tabs]) { if(!old.retained&&!fileDirty(old)&&!old.saving) close(s,old); else if(fileDirty(old)||old.saving)old.retained=true; }
       s.tabs.push(tab); s.active = path; emit(); return tab;
     })();
     s.opening.set(path, promise); emit();

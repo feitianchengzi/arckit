@@ -54,10 +54,10 @@ test("window chrome uses native macOS traffic lights and frameless controls else
 
 test("main window actions minimize, toggle maximize and close only the supplied window", () => {
   const window = new FakeWindow();
-  assert.deepEqual(mainWindowState(window), { maximized: false, minimized: false });
-  assert.deepEqual(performMainWindowAction(window, "minimize"), { maximized: false, minimized: true });
-  assert.deepEqual(performMainWindowAction(window, "toggle-maximize"), { maximized: true, minimized: true });
-  assert.deepEqual(performMainWindowAction(window, "toggle-maximize"), { maximized: false, minimized: true });
+  assert.deepEqual(mainWindowState(window), { fullscreen: false, maximized: false, minimized: false });
+  assert.deepEqual(performMainWindowAction(window, "minimize"), { fullscreen: false, maximized: false, minimized: true });
+  assert.deepEqual(performMainWindowAction(window, "toggle-maximize"), { fullscreen: false, maximized: true, minimized: true });
+  assert.deepEqual(performMainWindowAction(window, "toggle-maximize"), { fullscreen: false, maximized: false, minimized: true });
   assert.deepEqual(performMainWindowAction(window, "close"), { closed: true });
   assert.equal(window.closed, true);
   assert.throws(() => performMainWindowAction(window, "inspect"), /Unsupported/);
@@ -75,11 +75,11 @@ test("main window state observation covers native maximize, minimize and fullscr
   unsubscribe();
   window.emit("restore");
   assert.deepEqual(states, [
-    { maximized: true, minimized: false },
-    { maximized: false, minimized: false },
-    { maximized: false, minimized: true },
-    { maximized: true, minimized: true },
-    { maximized: false, minimized: true }
+    { fullscreen: false, maximized: true, minimized: false },
+    { fullscreen: false, maximized: false, minimized: false },
+    { fullscreen: false, maximized: false, minimized: true },
+    { fullscreen: true, maximized: true, minimized: true },
+    { fullscreen: false, maximized: false, minimized: true }
   ]);
 });
 
@@ -93,8 +93,8 @@ test("renderer titlebar controls call the bounded API and reflect maximize state
   let maximized = false;
   const api = {
     windowControlMode: "custom",
-    getWindowState: async () => ({ maximized: false, minimized: false }),
-    minimizeWindow: async () => { calls.push("minimize"); return { maximized: false, minimized: true }; },
+    getWindowState: async () => ({ fullscreen: false, maximized: false, minimized: false }),
+    minimizeWindow: async () => { calls.push("minimize"); return { fullscreen: false, maximized: false, minimized: true }; },
     toggleMaximizeWindow: async () => { calls.push("toggle-maximize"); maximized = !maximized; return { maximized, minimized: false }; },
     closeWindow: async () => { calls.push("close"); return { closed: true }; },
     onWindowState(listener) { stateListener = listener; return () => calls.push("unsubscribe"); }
@@ -146,7 +146,7 @@ test("renderer leaves macOS window actions to native traffic lights", async () =
     minimizeButton.dispatch("click");
     maximizeButton.dispatch("click");
     dragRegion.dispatch("dblclick");
-    assert.deepEqual(calls, []);
+    assert.deepEqual(calls, ["observe", "state"]);
     assert.equal(globalThis.document.documentElement.dataset.windowControlMode, "native-macos");
     for (const button of [closeButton, minimizeButton, maximizeButton]) {
       assert.equal(button.attributes.get("aria-hidden"), "true");
@@ -155,6 +155,28 @@ test("renderer leaves macOS window actions to native traffic lights", async () =
   } finally {
     globalThis.document = originalDocument;
   }
+});
+
+test("native fullscreen notifications move the logo without conflating maximization or stale initial state", async () => {
+  const previous = globalThis.document;
+  globalThis.document = { documentElement: { dataset: {} } };
+  let listener, resolveInitial;
+  try {
+    const dispose = initializeWindowControls({
+      api: { windowControlMode: "native-macos",
+        getWindowState: () => new Promise(resolve => { resolveInitial = resolve; }),
+        onWindowState: callback => { listener = callback; return () => {}; } },
+      closeButton: new FakeElement(), minimizeButton: new FakeElement(),
+      maximizeButton: new FakeElement(), dragRegion: new FakeElement()
+    });
+    listener({ maximized: true, fullscreen: true });
+    resolveInitial({ maximized: false, fullscreen: false });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(document.documentElement.dataset.windowFullscreen, "true");
+    listener({ maximized: true, fullscreen: false });
+    assert.equal(document.documentElement.dataset.windowFullscreen, "false");
+    dispose();
+  } finally { globalThis.document = previous; }
 });
 
 test("production window chrome branches by platform and exposes no generic Electron bridge", async () => {

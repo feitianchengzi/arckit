@@ -256,7 +256,8 @@
           ![
             "runtime-save",
             "source-save",
-            "proxy-save",
+            "app-proxy-save",
+            "agent-proxy-save",
             "product-feedback",
             "logout",
           ].includes(kind)) ||

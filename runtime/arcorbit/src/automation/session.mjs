@@ -1,7 +1,9 @@
+import { runAutoDelivery } from '../auto/delivery.mjs';
 import { writePromptContext } from "../prompt-compiler.mjs";
 import { executionControlPath, createExecutionControl } from "../kernel/execution-control.mjs";
 import { startLifecycleSpan, endLifecycleSpan } from '../observability/lifecycle-trace.mjs';
 import { createAgentAdapter } from '../agent-adapter.mjs';
+import { runAutoSession } from '../auto/session.mjs';
 import { runStateDrivenSession } from '../state-driven-runner.mjs';
 import { compactSessionThread } from '../kernel/session-thread.mjs';
 import { createExecutionCheckpoint, acceptCloseoutCheckpoint, executionRuntimeContext,
@@ -19,6 +21,9 @@ export async function runAutomationSession({ projectRoot, stateStore, options = 
   }
   const deliveryPolicy = requireAutomationDeliveryPolicy(options.runtimeContext?.delivery_policy);
   let checkpoint = createExecutionCheckpoint(options.runtimeContext);
+  // Revalidate durable Auto state and the current goal even when an old checkpoint says closeout.
+  if (options.runtimeContext?.auto_binding && !dependencies.runRound && options.legacyAuto !== true) checkpoint = { ...checkpoint, phase: 'loop' };
+  // Historical closeout-only checkpoints have no Auto binding and retain their delivery recovery path.
   const adapter = options.agentAdapter || (dependencies.createAdapter || createAgentAdapter)(
     options.dryRun ? 'dry-run' : options.adapter || 'codex-app-server', options);
   const threadKey = `agent-loop:${String(options.taskId || options.lifecycleRunId || 'active-session').trim() || 'active-session'}`;
@@ -37,18 +42,34 @@ export async function runAutomationSession({ projectRoot, stateStore, options = 
     for (;;) {
       if (checkpoint.phase === 'loop') {
         const { execution_checkpoint, closeout_only, delivery_policy, ...context } = executionRuntimeContext(options.runtimeContext, checkpoint);
-        envelope = await runStateDrivenSession({ projectRoot, stateStore, dependencies, agentAdapter: adapter, threadState,
+        const runLoop = dependencies.runRound || options.legacyAuto === true ? runStateDrivenSession : runAutoSession;
+        envelope = await runLoop({ projectRoot, stateStore, dependencies, agentAdapter: adapter, threadState,
           options: { ...options, automationLoop: true, threadId, roundIndexOffset: rounds.length,
             runtimeContext: { ...context, case_checkpoint: caseCheckpointFromExecution(checkpoint) },
             onEvent(event) {
+              if (['runtime.auto.observed', 'runtime.auto.settled'].includes(event.type) && event.status?.domain?.case_id) {
+                const domain = event.status.domain;
+                persist({ ...checkpoint, case_id: domain.case_id, case_chain: domain.case_chain,
+                  phase: event.type === 'runtime.auto.settled' && event.stop_reason === 'completed' ? 'closeout' : 'loop',
+                  pending_continuation: domain.case_id === checkpoint.pending_continuation?.source_case_id ? checkpoint.pending_continuation : null, closeout_result: null });
+              }
+              if (event.type === 'runtime.auto.binding') {
+                // The recovery grant applies to capability resolution once. Delivery and
+                // subsequent Loop turns must use the newly validated binding strictly.
+                const { auto_recovery, ...boundContext } = options.runtimeContext || {};
+                options.runtimeContext = { ...boundContext, auto_binding: event.binding };
+              }
               if (event.type === 'runtime.case_checkpoint') persist(executionCheckpointFromCase(event.checkpoint));
               else options.onEvent?.(event);
             } } });
+        if (envelope.auto_binding) options.runtimeContext = { ...options.runtimeContext, auto_binding: envelope.auto_binding };
         threadId = envelope.thread_id || adapter.threadId?.(threadKey) || threadId;
-        rounds.push(...envelope.session_rounds);
+        if (envelope.auto_status) rounds.splice(0, rounds.length, ...envelope.session_rounds);
+        else rounds.push(...envelope.session_rounds);
         repairs += envelope.agent_repair_attempt_count || 0;
         if (envelope.stop_reason !== 'completed') return finish(envelope.stop_reason);
       }
+      if (options.runtimeContext?.decision_feedback_only) return finish('completed');
       // A previously completed delivery is durable: restarting must not invoke Git again.
       let result = checkpoint.closeout_result?.status === 'completed' ? checkpoint.closeout_result : null;
       if (!result) {
@@ -83,6 +104,7 @@ export async function runAutomationSession({ projectRoot, stateStore, options = 
 }
 
 async function runGitCloseout({ adapter, projectRoot, threadKey, threadId, checkpoint, deliveryPolicy, options }) {
+  if (options.runtimeContext?.auto_binding) return runAutoDelivery({ adapter, projectRoot, threadKey, threadId, checkpoint, deliveryPolicy, options });
   if (checkpoint.phase !== 'closeout' || !checkpoint.case_id) throw new Error('Git delivery requires an accepted bound Case completion.');
   const contextPath = await writePromptContext({
     current_instruction: options.task || "",

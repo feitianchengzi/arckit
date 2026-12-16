@@ -1,7 +1,10 @@
 package handler
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"sort"
@@ -15,10 +18,14 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
+
+var errScheduledTaskConflict = errors.New("计划运行标识已用于不同内容")
 
 // CreateTaskRequest 创建任务请求结构
 type CreateTaskRequest struct {
+	RequestID  string  `json:"request_id,omitempty"`
 	ProjectID  uint    `json:"project_id" binding:"required"` // 项目ID（必填）
 	FatherID   *uint   `json:"father_id,omitempty"`           // 父任务ID（可选，用于创建子任务）
 	Content    string  `json:"content" binding:"required"`    // 任务内容（必填）
@@ -53,6 +60,15 @@ type CreateTaskResponse struct {
 // 4. 如果指定了执行者，验证执行者是否是项目成员
 // 5. 创建任务
 func CreateTask(c *gin.Context) {
+	createTask(c, false)
+}
+
+// CreateScheduledTask provides a durable receipt for one ArcOrbit plan occurrence.
+func CreateScheduledTask(c *gin.Context) {
+	createTask(c, true)
+}
+
+func createTask(c *gin.Context, scheduled bool) {
 	// 1. 解析请求体
 	var req CreateTaskRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -71,6 +87,19 @@ func CreateTask(c *gin.Context) {
 	userID, ok := middleware.RequireUserID(c)
 	if !ok {
 		return
+	}
+	if scheduled {
+		key, err := hex.DecodeString(req.RequestID)
+		if err != nil || len(key) != sha256.Size || req.RequestID != strings.ToLower(req.RequestID) {
+			c.JSON(http.StatusBadRequest, response.NewErrorResponse(response.CodeBadRequest, "缺少有效的计划运行标识", nil))
+			return
+		}
+		if req.FatherID != nil || (req.ExecutorID != nil && *req.ExecutorID != userID) ||
+			(req.State != "" && req.State != models.TaskStatePendingReview) {
+			c.JSON(http.StatusBadRequest, response.NewErrorResponse(response.CodeBadRequest, "定时派发必须为当前执行人创建待评审的主待办", nil))
+			return
+		}
+		req.ExecutorID, req.State = &userID, models.TaskStatePendingReview
 	}
 
 	// 4. 直接查询项目成员表验证权限（项目成员都可以创建任务）
@@ -147,25 +176,76 @@ func CreateTask(c *gin.Context) {
 	}
 
 	var resp CreateTaskResponse
+	created := false
 	if err := db.Transaction(func(tx *gorm.DB) error {
+		var dispatch models.ScheduledTaskDispatch
+		if scheduled {
+			encoded, err := json.Marshal(req)
+			if err != nil {
+				return err
+			}
+			dispatch = models.ScheduledTaskDispatch{CreatorID: userID, RequestID: req.RequestID, Fingerprint: fmt.Sprintf("%x", sha256.Sum256(encoded))}
+			result := tx.Clauses(clause.OnConflict{
+				Columns: []clause.Column{{Name: "creator_id"}, {Name: "request_id"}}, DoNothing: true,
+			}).Create(&dispatch)
+			if result.Error != nil {
+				return result.Error
+			}
+			if result.RowsAffected == 0 {
+				var previous models.ScheduledTaskDispatch
+				if err := tx.Take(&previous, "creator_id = ? AND request_id = ?", userID, req.RequestID).Error; err != nil {
+					return err
+				}
+				if previous.Fingerprint != dispatch.Fingerprint {
+					return errScheduledTaskConflict
+				}
+				if err := tx.Take(&task, "id = ? AND project_id = ?", previous.TaskID, req.ProjectID).Error; err != nil {
+					return err
+				}
+				resp = taskCreationResponse(task)
+				return nil
+			}
+		}
 		if err := tx.Create(&task).Error; err != nil {
 			return err
 		}
-		var completionAt *string
-		if task.CompletionAt != nil {
-			completionAtStr := task.CompletionAt.Format("2006-01-02T15:04:05Z07:00")
-			completionAt = &completionAtStr
+		if scheduled {
+			if err := tx.Model(&dispatch).Update("task_id", task.ID).Error; err != nil {
+				return err
+			}
 		}
-		resp = CreateTaskResponse{ID: task.ID, ProjectID: task.ProjectID, FatherID: task.FatherID, Content: task.Content, State: task.State, CreatorID: task.CreatorID, ExecutorID: task.ExecutorID, Priority: task.Priority, Tags: task.Tags, CreatedAt: task.CreatedAt.Format("2006-01-02T15:04:05Z07:00"), UpdatedAt: task.UpdatedAt.Format("2006-01-02T15:04:05Z07:00"), CompletionAt: completionAt}
+		created = true
+		resp = taskCreationResponse(task)
 		return recordProjectEvent(c, tx, task.ProjectID, userID, "task.created", resp)
 	}); err != nil {
+		if scheduled && errors.Is(err, errScheduledTaskConflict) {
+			c.JSON(http.StatusConflict, response.NewErrorResponse(response.CodeBadRequest, err.Error(), nil))
+			return
+		}
+		if scheduled && errors.Is(err, gorm.ErrRecordNotFound) {
+			c.JSON(http.StatusNotFound, response.NewErrorResponse(response.CodeTaskNotFound, "原派发待办已删除或不再可访问", nil))
+			return
+		}
 		c.JSON(http.StatusInternalServerError, response.NewErrorResponse(response.CodeTaskCreateFailed, "创建任务失败: "+err.Error(), nil))
+		return
+	}
+	if !created {
+		c.JSON(http.StatusOK, response.NewSuccessResponse(resp))
 		return
 	}
 	queueTaskNotificationDelivery(db, taskNotificationMutation{Task: task, Created: true, ActorUserID: userID})
 
 	// 10. 返回成功响应
 	c.JSON(http.StatusCreated, response.NewSuccessResponse(resp))
+}
+
+func taskCreationResponse(task models.Task) CreateTaskResponse {
+	var completionAt *string
+	if task.CompletionAt != nil {
+		value := task.CompletionAt.Format(time.RFC3339)
+		completionAt = &value
+	}
+	return CreateTaskResponse{ID: task.ID, ProjectID: task.ProjectID, FatherID: task.FatherID, Content: task.Content, State: task.State, CreatorID: task.CreatorID, ExecutorID: task.ExecutorID, Priority: task.Priority, Tags: task.Tags, CreatedAt: task.CreatedAt.Format(time.RFC3339), UpdatedAt: task.UpdatedAt.Format(time.RFC3339), CompletionAt: completionAt}
 }
 
 // checkCircularReference 检查循环引用
@@ -258,16 +338,23 @@ func canModifyTask(db *gorm.DB, userID uint, task models.Task) (bool, error) {
 }
 
 // UpdateTaskRequest 更新任务请求结构
+type taskStatePrecondition struct {
+	ProjectID uint   `json:"project_id" binding:"required"`
+	State     string `json:"state" binding:"required"`
+	Content   string `json:"content" binding:"required"`
+}
+
 type UpdateTaskRequest struct {
-	Content       *string `json:"content,omitempty"`     // 任务内容（可选）
-	State         *string `json:"state,omitempty"`       // 任务状态（可选）
-	ExecutorID    *uint   `json:"executor_id,omitempty"` // 执行者ID（可选，可设置为null来清空）
-	FatherID      *uint   `json:"father_id,omitempty"`   // 父任务ID（可选，可设置为null来清空）
-	Priority      *int    `json:"priority,omitempty"`    // 优先级（可选，0为最高，数值越大优先级越低）
-	Tags          *string `json:"tags,omitempty"`        // 标签（可选，用逗号分割）
-	executorIDSet bool    `json:"-"`                     // 内部标志：executor_id是否在JSON中被显式设置
-	fatherIDSet   bool    `json:"-"`                     // 内部标志：father_id是否在JSON中被显式设置
-	prioritySet   bool    `json:"-"`                     // 内部标志：priority是否在JSON中被显式设置
+	Expected      *taskStatePrecondition `json:"expected,omitempty"`
+	Content       *string                `json:"content,omitempty"`     // 任务内容（可选）
+	State         *string                `json:"state,omitempty"`       // 任务状态（可选）
+	ExecutorID    *uint                  `json:"executor_id,omitempty"` // 执行者ID（可选，可设置为null来清空）
+	FatherID      *uint                  `json:"father_id,omitempty"`   // 父任务ID（可选，可设置为null来清空）
+	Priority      *int                   `json:"priority,omitempty"`    // 优先级（可选，0为最高，数值越大优先级越低）
+	Tags          *string                `json:"tags,omitempty"`        // 标签（可选，用逗号分割）
+	executorIDSet bool                   `json:"-"`                     // 内部标志：executor_id是否在JSON中被显式设置
+	fatherIDSet   bool                   `json:"-"`                     // 内部标志：father_id是否在JSON中被显式设置
+	prioritySet   bool                   `json:"-"`                     // 内部标志：priority是否在JSON中被显式设置
 }
 
 // UnmarshalJSON 自定义JSON反序列化，用于检测可清空字段是否被显式设置
@@ -288,12 +375,13 @@ func (r *UpdateTaskRequest) UnmarshalJSON(data []byte) error {
 
 	// 使用临时结构体避免递归调用
 	type Alias struct {
-		Content    *string `json:"content,omitempty"`
-		State      *string `json:"state,omitempty"`
-		ExecutorID *uint   `json:"executor_id,omitempty"`
-		FatherID   *uint   `json:"father_id,omitempty"`
-		Priority   *int    `json:"priority,omitempty"`
-		Tags       *string `json:"tags,omitempty"`
+		Expected   *taskStatePrecondition `json:"expected,omitempty"`
+		Content    *string                `json:"content,omitempty"`
+		State      *string                `json:"state,omitempty"`
+		ExecutorID *uint                  `json:"executor_id,omitempty"`
+		FatherID   *uint                  `json:"father_id,omitempty"`
+		Priority   *int                   `json:"priority,omitempty"`
+		Tags       *string                `json:"tags,omitempty"`
 	}
 
 	var aux Alias
@@ -302,6 +390,7 @@ func (r *UpdateTaskRequest) UnmarshalJSON(data []byte) error {
 	}
 
 	// 复制字段
+	r.Expected = aux.Expected
 	r.Content = aux.Content
 	r.State = aux.State
 	r.ExecutorID = aux.ExecutorID
@@ -387,6 +476,13 @@ func UpdateTask(c *gin.Context) {
 	if !canModify {
 		c.JSON(http.StatusForbidden, response.NewErrorResponse(response.CodeTaskNoPermission, "您没有权限修改此任务", nil))
 		return
+	}
+	if expected := req.Expected; expected != nil {
+		if task.ProjectID != expected.ProjectID || task.State != expected.State || task.Content != expected.Content ||
+			task.ExecutorID == nil || *task.ExecutorID != userID {
+			c.JSON(http.StatusConflict, response.NewErrorResponse(response.CodeTaskUpdateFailed, "待办项目、状态、正文或当前执行人已变化", nil))
+			return
+		}
 	}
 
 	// 7. 如果指定了父任务，验证父任务是否存在且属于同一项目
@@ -495,9 +591,19 @@ func UpdateTask(c *gin.Context) {
 
 	var feedbackEvents []feedbackWorkflowEvent
 	if len(updates) > 0 {
+		preconditionFailed := errors.New("待办项目、状态、正文或当前执行人已变化")
 		if err := db.Transaction(func(tx *gorm.DB) error {
-			if err := tx.Model(&task).Updates(updates).Error; err != nil {
-				return err
+			query := tx.Model(&task)
+			if expected := req.Expected; expected != nil {
+				query = query.Where("project_id = ? AND state = ? AND content = ? AND executor_id = ?",
+					expected.ProjectID, expected.State, expected.Content, userID)
+			}
+			write := query.Updates(updates)
+			if write.Error != nil {
+				return write.Error
+			}
+			if req.Expected != nil && write.RowsAffected != 1 {
+				return preconditionFailed
 			}
 			if err := tx.First(&task, task.ID).Error; err != nil {
 				return err
@@ -522,6 +628,10 @@ func UpdateTask(c *gin.Context) {
 			}
 			return nil
 		}); err != nil {
+			if errors.Is(err, preconditionFailed) {
+				c.JSON(http.StatusConflict, response.NewErrorResponse(response.CodeTaskUpdateFailed, err.Error(), nil))
+				return
+			}
 			c.JSON(http.StatusInternalServerError, response.NewErrorResponse(response.CodeTaskUpdateFailed, "更新任务失败: "+err.Error(), nil))
 			return
 		}

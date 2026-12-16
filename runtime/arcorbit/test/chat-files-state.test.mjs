@@ -39,7 +39,7 @@ test('root replacement keeps invalid draft until explicit discard; no writes to 
  const f=fixture(),m=f.state;await m.select({project_id:'p'});const s=m.current(),t=await m.openFile(s,'a.txt');t.text='valuable';f.setRoot('replacement');await m.select({project_id:'p'},true);assert.equal(m.current(),s);assert.equal(s.invalid,true);await assert.rejects(m.save(s,t),/失效/);assert.equal(t.text,'valuable');m.discardSession(s);await m.select({project_id:'p'});assert.notEqual(m.current(),s);assert.equal(m.current().tabs.length,0);
 });
 test('rename migrates paths while retaining model identity, undo carrier and view; close disposes only selected resource',async()=>{
- const f=fixture(),m=f.state;await m.select({project_id:'p'});const s=m.current(),a=await m.openFile(s,'dir/a.txt'),b=await m.openFile(s,'other.txt');a.text='draft';const resource={dispose(){this.disposed=true;}};a.model=resource;a.view={line:9};s.active=a.path;await m.rename(s,'dir','new');assert.equal(a.path,'new/a.txt');assert.equal(a.text,'draft');assert.equal(a.model,resource);assert.deepEqual(a.view,{line:9});assert.equal(s.active,'new/a.txt');m.close(s,b);assert.equal(resource.disposed,undefined);m.close(s,a);assert.equal(resource.disposed,true);assert.equal(s.active,'');
+ const f=fixture(),m=f.state;await m.select({project_id:'p'});const s=m.current(),a=await m.openFile(s,'dir/a.txt');a.retained=true;const b=await m.openFile(s,'other.txt');a.text='draft';const resource={dispose(){this.disposed=true;}};a.model=resource;a.view={line:9};s.active=a.path;await m.rename(s,'dir','new');assert.equal(a.path,'new/a.txt');assert.equal(a.text,'draft');assert.equal(a.model,resource);assert.deepEqual(a.view,{line:9});assert.equal(s.active,'new/a.txt');m.close(s,b);assert.equal(resource.disposed,undefined);m.close(s,a);assert.equal(resource.disposed,true);assert.equal(s.active,'');
 });
 
 test('filesystem invalidation preserves cached rows and atomically reconciles the current workspace',async()=>{
@@ -114,4 +114,9 @@ test('deactivation releases after an in-flight observe and discards a late direc
  assert.equal(listCalls,beforeLists+2,'the stale read is followed by one awaited current-generation reconciliation');
  assert.deepEqual(operations.slice(beforeRelease),['list-start','release','list-result']);
  assert.equal(typeof listener,'function');
+});
+
+test('clean preview is replaced, retained and dirty pages survive with one temporary file',async()=>{
+ const f=fixture(),m=f.state;await m.select({project_id:'p'});const s=m.current();await m.openFile(s,'a');await m.openFile(s,'b');assert.deepEqual(s.tabs.map(t=>t.path),['b']);
+ s.tabs[0].text='keep draft';await m.openFile(s,'c');assert.equal(s.tabs[0].retained,true);assert.equal(s.tabs[0].text,'keep draft');await m.openFile(s,'d');assert.deepEqual(s.tabs.map(t=>t.path),['b','d']);
 });

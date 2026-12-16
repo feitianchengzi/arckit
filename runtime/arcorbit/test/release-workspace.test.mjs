@@ -15,3 +15,69 @@ test('merge conflict remains visible and abort restores original branch',async t
 test('monorepo directories resolve to one repository identity and stale revisions fail',async t=>{const f=await fixture(t),service=createRepositoryService();await mkdir(join(f.root,'sub'));assert.deepEqual(await service.identity(f.root),await service.identity(join(f.root,'sub')));await writeFile(join(f.root,'new.txt'),'first');const before=await service.snapshot(f.root);await writeFile(join(f.root,'new.txt'),'second');await assert.rejects(service.execute(f.root,'stage',{paths:['new.txt'],revision:before.revision}),/状态已变化/);});
 test('Git diff never follows a repository symlink into external file',async t=>{const f=await fixture(t),service=createRepositoryService();await writeFile(join(f.dir,'secret'),'do not expose');await symlink(join(f.dir,'secret'),join(f.root,'link'));const diff=await service.diff(f.root,{path:'link'});assert(!diff.modified.includes('do not expose'));assert.equal(diff.modified,join(f.dir,'secret'));});
 test('Release binds Agent tools and executions to original workspace and rejects rebind',async t=>{const f=await fixture(t);let bound=f.root;let options;const c=createReleaseCoordinator({dataDir:join(f.dir,'state'),getPlatform:async()=>({projects:[{id:'11',name:'A',local_project_path:bound}]}),getAccountScope:async()=> 'user',getSettings:async()=>({codex:{yolo_mode:true}}),getCodexExecutable:()=> 'codex',createAdapter:()=>({async *runTurn(call){options=call.options;await options.onThreadBound({threadId:'release-thread'});yield {type:'codex.turn.started',turn_id:'turn'};yield {type:'codex.item.completed',params:{item:{type:'agentMessage',id:'reply',text:'Ready'}}};yield {type:'codex.turn.completed',turn:{status:'completed'}};},close(){},async interrupt(){}})});t.after(()=>c.close());await c.chatAction({project_id:'11',action:'send',text:'read project',client_request_id:'request'});for(let n=0;n<100&&!options;n++)await new Promise(r=>setTimeout(r,20));assert.equal(options.yoloMode,true);assert(options.dynamicTools.some(t=>t.name==='release_git'));const state=await options.dynamicToolProvider({tool:'release_context',arguments:{}});assert.equal(state.project.path,f.root);bound=f.dir;await assert.rejects(options.dynamicToolProvider({tool:'release_context',arguments:{}}),/已变化/);});
+
+test('release definitions travel by Git and old runs retain the executed definition',async t=>{
+ const f=await fixture(t);
+ const remote=join(f.dir,'clone');
+ const command="printf '%s\n' 'ARCORBIT_RELEASE_RECEIPT={\"kind\":\"ci\",\"id\":\"fixture-run-99\"}'";
+ const original={version:1,id:'pipeline-b',name:'渠道 B',purpose:'触发验证',source:'clean-head',
+  executor:{kind:'command',command},completion:{kind:'external'}};
+ let root=f.root;
+ const open=()=>createReleaseCoordinator({dataDir:join(f.dir,'releases'),getPlatform:async()=>({projects:[{id:'11',name:'A',local_project_path:root}]}),
+  getAccountScope:async()=> 'user',getSettings:async()=>({}),confirm:async()=>true});
+ let c=open();
+ t.after(()=>c.close());
+ const invoke=(action,input)=>c.command(action,{...input,project_id:'11'});
+ const saved=await c.projectTool('11',f.root,{action:'save',definition:original,revision:null});
+ await f.git.add(saved.path);
+ await f.git.commit('Add project release method');
+ await simpleGit(f.dir).clone(f.root,remote);
+ root=remote;
+ assert.equal((await invoke('publication.list')).find(item=>item.definition.id==='pipeline-b').revision,saved.revision);
+ await writeFile(join(remote,'.arcorbit/releases/other.json'),'not json');
+ assert((await invoke('publication.list')).find(x=>x.path.endsWith('other.json')).error);
+ await rm(join(remote,'.arcorbit/releases/other.json'));
+ const started=await invoke('publication.start',{id:original.id,revision:saved.revision});
+ let run;
+ for(let n=0;n<100;n++){
+  run=await invoke('publication.read',{id:started.id});
+  if(run.status==='awaiting_evidence')break;
+  await new Promise(resolve=>setTimeout(resolve,30));
+ }
+ assert.equal(run.status,'awaiting_evidence');
+ assert.equal(run.evidence.find(item=>item.kind==='ci')?.verification,'reported');
+ assert.equal(run.evidence.find(item=>item.kind==='process')?.exit_code,0);
+ const updated=await invoke('publication.save',{definition:{...original,name:'验证 B'},revision:saved.revision});
+ await assert.rejects(invoke('publication.save',{definition:original,revision:saved.revision}),/其他操作/);
+ assert.notEqual(updated.revision,saved.revision);
+ await c.close(); c=open();
+ assert.equal((await invoke('publication.read',{id:started.id})).definition.name,'渠道 B');
+ assert.equal((await c.detail('11')).definitions[0].definition.name,'验证 B');
+});
+
+test('a Git release verifies a real isolated remote ref and records that precise completion',async t=>{
+ const f=await fixture(t);
+ const remote=join(f.dir,'remote.git');
+ await mkdir(remote);
+ await simpleGit(remote).init(true);
+ await f.git.addRemote('origin',remote);
+ const c=createReleaseCoordinator({dataDir:join(f.dir,'state'),getPlatform:async()=>({projects:[{id:'11',name:'A',local_project_path:f.root}]}),
+  getAccountScope:async()=> 'user',getSettings:async()=>({}),confirm:async()=>true});
+ t.after(()=>c.close());
+ const command=(action,input)=>c.command(action,{...input,project_id:'11'});
+ const saved=await command('publication.save',{revision:null,definition:{version:1,id:'git-publish',name:'Git 验收',purpose:'核验隔离远端',
+  executor:{kind:'command',command:'git push origin HEAD:refs/heads/deploy'},source:'clean-head',
+  completion:{kind:'git-ref',remote:'origin',ref:'refs/heads/deploy'}}});
+ await f.git.add(saved.path);await f.git.commit('Add isolated release definition');
+ const started=await command('publication.start',{id:'git-publish',revision:saved.revision});
+ let run;
+ for(let n=0;n<120;n++){
+  run=await command('publication.read',{id:started.id});
+  if(run.status==='completed')break;
+  await new Promise(resolve=>setTimeout(resolve,25));
+ }
+ assert.equal(run.status,'completed',run.message);
+ const evidence=run.evidence.find(item=>item.kind==='git_ref');
+ assert.equal(evidence.id,(await f.git.revparse(['HEAD'])).trim());
+ assert.equal(evidence.verification,'observed');
+});

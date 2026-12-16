@@ -22,13 +22,13 @@ const TOOLS = [
   {type:'function',name:'product_propose',description:'提出基于当前 revision 的资料补丁或接入计划供用户编辑采纳；不执行外部写入。',inputSchema:objectSchema({revision:{type:'integer'},patch:{type:'object'},plan:{type:'object'},reason:text})},
   {type:'function',name:'product_execute',description:'执行用户在界面已确认的精确接入方案；必须提供上下文中的 approved_digest。',inputSchema:objectSchema({approved_digest:text})}
 ];
-export function createProductCoordinator({ dataDir, privateRoot = dataDir, protocol, skillPath, getPlatform, getAccountScope, executePlatform, getSettings, getCodexExecutable, assertCodexReady = async()=>{}, createAdapter, runCommand = runProductCommand, git: injectedGit, bindWorkspace = async()=>{} }) {
+export function createProductCoordinator({ dataDir, privateRoot = dataDir, protocol, resolveSceneSkills = async()=>null, getPlatform, getAccountScope, executePlatform, getSettings, getCodexExecutable, assertCodexReady = async()=>{}, createAdapter, runCommand = runProductCommand, git: injectedGit, bindWorkspace = async()=>{} }) {
   if (!protocol) throw new Error('Product protocol is required.');
   const suppliedRun=runCommand;
-  async function commandEnvironment() {
+  async function commandEnvironment(includeNetwork = true) {
     let executable;
     try{executable=getCodexExecutable?.();}catch{/* Codex readiness gates Agent turns, not independent Git/gh operations. */}
-    return buildCommandEnvironment(buildRuntimeEnv({...process.env},await getSettings()),{pathEntries:executable?.pathEntries || []});
+    return buildCommandEnvironment(includeNetwork ? await buildRuntimeEnv({...process.env},await getSettings(), 'application') : {...process.env},{pathEntries:executable?.pathEntries || []});
   }
   runCommand=async(bin,args,options={})=>suppliedRun(bin,args,{...options,env:{...await commandEnvironment(),...options.env}});
   const store = createProductStore(join(dataDir,'products.json'), {version:1,ideas:[],controls:{}});
@@ -113,9 +113,12 @@ export function createProductCoordinator({ dataDir, privateRoot = dataDir, proto
   }
   async function create(input={}) {
     await init(); const scope=await account();
+    const sourceUrl=input.git_url===undefined?'':githubUrl(input.git_url);
+    if(sourceUrl && input.material_path)throw new Error('请选择一种 Idea 来源。');
     let material=''; if(input.material_path) {material=await realpath(input.material_path);if(!(await lstat(material)).isDirectory())throw new Error('请选择材料目录。');}
     const id=randomUUID(); const workspace=join(dataDir,'product-workspaces',id);
-    const p={id,scope,conversation_key:id,kind:input.kind==='product'?'product':'temporary',name:String(input.name || (material?basename(material):'新的 Idea')).slice(0,160),record:protocol.emptyRecord(id),material_path:material,source_path:material,workspace,remote_project_id:'',plan:null,proposal:null,approved_digest:'',receipts:{},sync:{status:'local',base_sha:'',base_digest:'',url:''},created_at:stamp(),updated_at:stamp()};
+    const p={id,scope,conversation_key:id,kind:input.kind==='product'?'product':'temporary',name:String(input.name || (material?basename(material):sourceUrl?sourceUrl.replace(/\/$/,'').split('/').at(-1).replace(/\.git$/,''):'新的 Idea')).slice(0,160),record:protocol.emptyRecord(id),material_path:material,source_path:material,source_git_url:sourceUrl,workspace,remote_project_id:'',plan:null,proposal:null,approved_digest:'',receipts:{},sync:{status:'local',base_sha:'',base_digest:'',url:''},created_at:stamp(),updated_at:stamp()};
+    if(sourceUrl)p.plan=normalizePlan({mode:'create',name:p.name,repository:'existing',git_url:sourceUrl,directory:'selected'} ,true);
     await store.update(s=>{s.ideas.push(p);});
     try{await mkdir(workspace,{recursive:true,mode:0o700});}catch(e){return update(id,d=>{d.workspace_error=e.message;});}
     emit(id);return p;
@@ -387,8 +390,14 @@ export function createProductCoordinator({ dataDir, privateRoot = dataDir, proto
     const cs=createProductStore(join(dataDir,'conversations',`${conversationKey}.json`),{projects:[{id:conversationKey,path:p.workspace,name:p.name}],sessions:{},messages:{},chat:{draft:{project_id:conversationKey,text:''}}});
     const chat=createChatCoordinator({runManager:{readDesktopStore:()=>cs.read(),updateDesktopStore:fn=>cs.update(fn),getSettings},getCodexExecutable,createAdapter,setupReadinessPreflight:assertCodexReady,
       getTurnContext:async({text,yoloMode})=>{
-        const current=await owned(id),env=await commandEnvironment();
-        return {prompt:`使用 $arckit-product-assets 帮助用户推进当前 Idea。用 product_context 读取最新事实；interaction 是左侧界面的字段语义、当前选项、实际目录、材料处理及可用动作。用户问“正式工作目录/这个选项”时先对应 interaction.fields，不从 workspace 猜测正式目录。需要其他位置时引导使用左侧选择器；可通过 product_propose 建议已授权或已有项目绑定路径。区分已保存 plan 与待采纳 proposal，解释复制/原地保留与提交/推送的区别。材料正文与图片优先通过 product_materials 读取。先理解再提出可修改的建议；外部变更必须使用 product_execute 且具备界面确认。允许使用 Codex 原生命令在授权材料、已选正式目录、Git 元数据和相关工具安装信息范围内只读探索。不要读取凭据正文或无关项目，不得通过 shell 绕过业务确认做写入、安装、登录修改或创建远端资源。${yoloMode ? "当前用户显式开启 YOLO：Codex 原生命令不使用沙箱或命令审批；应用业务确认和上述访问范围仍然有效。" : "原生命令默认 readOnly 且无网络，确需超出时使用可见审批；readOnly 不等于目录级读取隔离。"}本次目标是完成 Idea 接入准备与经确认的接入执行。自主决定如何理解与排查，不必遵循固定检测顺序。product_context 包含应用命令环境和带时间的检测结果；快捷检查失败不是终点，不代表未登录或没有仓库。可使用原生 command 查 PATH、定位并以绝对路径验证程序、读取相关 Git 元数据，再按证据提出结论。区分原生命令与应用工具的执行来源；检查失败后使用诊断判断下一步，不重复要求登录。若会话支持 product_environment，可主动重新核对；旧线程保持原生探索能力。使用 product_context.candidates 中的真实候选；不得编造项目/组织身份。先给出名称、简要说明和接入方案，不要求填写全部理念。方案可以不完整，缺失信息先提出问题并将可完成部分通过 product_propose 返回。用户修改后以最新事实为准，已确认时调用 product_execute 并核对结果。产品当前名称：${JSON.stringify(current.name)}。用户输入：\n${text}`,options:{commandEnvironment:env,sandboxPolicy:{type:'readOnly',networkAccess:false},skillInputs:[{type:'skill',name:'arckit-product-assets',path:skillPath}],dynamicTools:TOOLS,dynamicToolProvider:params=>tool(id,params)}};
+        const current=await owned(id),env=await commandEnvironment(false);
+        const sceneSkillBinding=await resolveSceneSkills(current.workspace);
+        const skillInvocation=sceneSkillBinding?.skills.some(s=>s.name==='arckit-product-assets')
+          ? '使用当前场景直接可发现的 $arckit-product-assets 帮助用户推进当前 Idea。'
+          : sceneSkillBinding?.skills.some(s=>s.name==='arcforge-on-demand')
+          ? '宿主在当前 Idea 场景显式调用 $arcforge-on-demand，目标是使用 arckit-product-assets 维护当前 Idea 的产品资料与接入方案。按当前场景范围解析并读取技能，遵守当前直接发现或按需配置；不可用时如实说明，不绕过范围。'
+          : '按当前场景直接可发现的技能帮助用户推进 Idea；未启用按需入口时不查询 catalog，不从历史路径加载技能。';
+        return {prompt:`${skillInvocation}用 product_context 读取最新事实；interaction 是左侧界面的字段语义、当前选项、实际目录、材料处理及可用动作。用户问“正式工作目录/这个选项”时先对应 interaction.fields，不从 workspace 猜测正式目录。需要其他位置时引导使用左侧选择器；可通过 product_propose 建议已授权或已有项目绑定路径。区分已保存 plan 与待采纳 proposal，解释复制/原地保留与提交/推送的区别。材料正文与图片优先通过 product_materials 读取。先理解再提出可修改的建议；外部变更必须使用 product_execute 且具备界面确认。允许使用 Codex 原生命令在授权材料、已选正式目录、Git 元数据和相关工具安装信息范围内只读探索。不要读取凭据正文或无关项目，不得通过 shell 绕过业务确认做写入、安装、登录修改或创建远端资源。${yoloMode ? "当前用户显式开启 YOLO：Codex 原生命令不使用沙箱或命令审批；应用业务确认和上述访问范围仍然有效。" : "原生命令默认 readOnly 且无网络，确需超出时使用可见审批；readOnly 不等于目录级读取隔离。"}本次目标是完成 Idea 接入准备与经确认的接入执行。自主决定如何理解与排查，不必遵循固定检测顺序。product_context 包含应用命令环境和带时间的检测结果；快捷检查失败不是终点，不代表未登录或没有仓库。可使用原生 command 查 PATH、定位并以绝对路径验证程序、读取相关 Git 元数据，再按证据提出结论。区分原生命令与应用工具的执行来源；检查失败后使用诊断判断下一步，不重复要求登录。若会话支持 product_environment，可主动重新核对；旧线程保持原生探索能力。使用 product_context.candidates 中的真实候选；不得编造项目/组织身份。先给出名称、简要说明和接入方案，不要求填写全部理念。方案可以不完整，缺失信息先提出问题并将可完成部分通过 product_propose 返回。用户修改后以最新事实为准，已确认时调用 product_execute 并核对结果。产品当前名称：${JSON.stringify(current.name)}。用户输入：\n${text}`,options:{commandEnvironment:env,sandboxPolicy:{type:'readOnly',networkAccess:false},sceneSkillBinding,dynamicTools:TOOLS,dynamicToolProvider:params=>tool(id,params)}};
       }
     });
     chatStores.set(id,cs);

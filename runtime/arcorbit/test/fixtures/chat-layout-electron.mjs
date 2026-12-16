@@ -15,7 +15,8 @@ let preload=(await readFile(join(here,'organization-center-preload.cjs'),'utf8')
 preload=preload.replace('return codexSettingsFixture ? testChatSnapshotValue("") : {};','return testChatSnapshotValue("");');
 preload=preload.replace('deleteChat: noOp, renameChat: noOp,','deleteChat: async input => { calls.push(["deleteChat", input]); return { snapshot: testChatSnapshotValue(input.session_id) }; }, renameChat: async input => { calls.push(["renameChat", input]); return testChatSnapshotValue(input.session_id); },');
 preload=preload.replace('getTestCalls: async () => calls,','getTestCalls: async () => calls, setTestChatCreateFailure: async () => { rejectNextLayoutCreateChat = true; },');
-preload=preload.replace('{ id: "local-11", name: "ArcOrbit Local" }, ...(process.env.ARCORBIT_CHAT_GIT_TEST', '{ id: "local-11", name: "ArcOrbit 超长项目名称 · 用于验证菜单省略后仍可悬浮读取完整内容" }, ...(process.env.ARCORBIT_CHAT_GIT_TEST');
+preload=preload.replace('} : autoChatFixture ? {\n    chatFiles:', '} : true ? {\n    chatFiles:');
+preload=preload.replaceAll('name: "ArcOrbit Local"', 'name: "ArcOrbit 超长项目名称 · 用于验证菜单省略后仍可悬浮读取完整内容"');
 preload=preload.replace("files:[{id:'README.md'", "files:[{id:'src',path:'src',kind:'file',label:'src',directory:true},{id:'README.md'");
 await writeFile(join(base,'preload.cjs'),preload.replace('const testChatSnapshotValue =', `chatSessions.push(...Array.from({length:10},(_,i)=>({id:'HISTORY-'+i,project_id:'local-11',title:'历史会话 '+i,status:'completed',created_at:'2026-09-'+String(i+1).padStart(2,'0'),updated_at:'2026-09-01'}))); const testChatSnapshotValue =`));
 const win=new BrowserWindow({show:false,width:1440,height:960,webPreferences:{preload:join(base,'preload.cjs'),contextIsolation:true,sandbox:false}});
@@ -36,7 +37,10 @@ try {
   assert.equal(result.header.height,64);assert.equal(result.titleWhiteSpace,'nowrap');assert.equal(result.titleClipped,true);assert.equal(result.titleTooltip,true);
   assert.equal(result.projectBeforeMore,true);assert.equal(result.projectSameRow,true);assert.equal(result.fixedProjectVisible,true);
   assert.equal(await js(`document.querySelector('#chatStatusText')`),null);assert.equal(await js(`document.querySelector('.chat-header').textContent.includes('整理为待办')`),false);
-  if(width>760)assert.ok(result.sidebar.x>=result.main.right-1);else assert.equal(result.drawer,true);
+  assert.equal(await js(`document.querySelector('.chat-header').contains(document.querySelector('#chatSessionsToggle')) || document.querySelector('.chat-header').contains(document.querySelector('#chatDetailsToggle'))`),false);
+  assert.ok(await js(`document.querySelector('#chatWorkspaceLabel').getBoundingClientRect().width<=136`));
+  assert.ok(await js(`(()=>{const jump=document.querySelector('#chatJumpLatestButton'),composer=document.querySelector('#chatInput');return jump.classList.contains('hidden')||jump.getBoundingClientRect().bottom<composer.getBoundingClientRect().top})()`));
+  if(width>760)assert.ok(result.sidebar.right<=result.main.left+1);else assert.equal(result.drawer,true);
   sizes.push(result);await writeFile(join(out,`chat-${width}.png`),(await win.webContents.capturePage()).toPNG());
  }
  await js(`document.querySelector('#newChatButton').click()`);await pause();
@@ -64,12 +68,17 @@ try {
  await writeFile(join(out,'chat-session-menu.png'),(await win.webContents.capturePage()).toPNG());
  await js(`document.querySelector('#chatSessionMenu').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`);
  assert.equal(await js(`document.querySelector('#chatSessionMenu').hidden && document.activeElement.id==='chatSessionMenuButton'`),true);
- assert.deepEqual(await js(`[...document.querySelectorAll('#chatSessionMenu [role="menuitem"]')].map(button=>button.textContent)`),['重命名','删除会话']);
+ assert.deepEqual(await js(`[...document.querySelectorAll('#chatSessionMenu [role="menuitem"]:not([hidden])')].map(button=>button.textContent)`),['重命名','删除会话']);
  await js(`window.prompt=()=> '通过菜单重命名';document.querySelector('#chatSessionMenuButton').click();document.querySelector('#renameChatButton').click()`);await pause();
  assert.equal(await js(`window.arckitDesktop.getTestCalls().then(calls=>calls.some(([name,input])=>name==='renameChat'&&input.title==='通过菜单重命名'))`),true);
  await js(`window.__chatDeleteConfirmed=false;window.confirm=()=>{window.__chatDeleteConfirmed=true;return true};document.querySelector('#chatSessionMenuButton').click();document.querySelector('#deleteChatButton').click()`);await pause();
  assert.equal(await js(`window.__chatDeleteConfirmed && window.arckitDesktop.getTestCalls().then(calls=>calls.some(([name])=>name==='deleteChat'))`),true);
  checks.push('Header stays 64px at 1440/1000/760/390; session menu exposes only rename/delete, restores keyboard focus, invokes rename/delete IPC, and preserves delete confirmation.');
+ if(process.argv.includes('--header-only')){
+  assert.deepEqual(errors,[]);
+  await writeFile(join(out,'chat-electron.json'),JSON.stringify({status:'passed',scope:'chat-header',checks,sizes,renderer_errors:errors},null,2)+'\n');
+  return;
+ }
  // Exercise native menus against the real renderer DOM at desktop and compact widths.
  for(const width of [1440,760,390]){
   win.setSize(width,960);await pause();await js(`document.querySelector('#chatNativeInvoke').click()`);await pause();

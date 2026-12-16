@@ -4,14 +4,14 @@ import { readFileSync } from 'node:fs';
 import { parseHTML } from 'linkedom';
 import { createChatNativeSurface } from '../desktop/renderer/chat-native-surface.mjs';
 const tick=()=>new Promise(resolve=>setTimeout(resolve,0));
-function setup(){
+function setup({api:apiOverrides={},coordinator:coordinatorOverrides={}}={}){
  const {document,window}=parseHTML(readFileSync(new URL('../desktop/renderer/index.html',import.meta.url),'utf8'));
  Object.defineProperty(window.HTMLSelectElement.prototype,'value',{configurable:true,get(){return this.querySelector('option[selected]')?.value||''},set(value){for(const option of this.querySelectorAll('option'))option.toggleAttribute('selected',option.value===value)}});
  globalThis.document=document;globalThis.window=window;
  let project={id:'P1'},session={id:'S1',task_id:'T1',status:'completed'};
  const state={draft:'',configuration:{},native_context:{capability:null,refs:[]}};
  const calls=[];
- const surface=createChatNativeSurface({api:{chatNativeCatalog(query){return new Promise((resolve,reject)=>calls.push({query,resolve,reject}))}},coordinator:{getState:()=>state,setNativeContext:value=>state.native_context=value,setDraft:value=>state.draft=value},getProject:()=>project,getSession:()=>session,render(){},performAction:fn=>fn(),closeList(){}});
+ const surface=createChatNativeSurface({api:{chatNativeCatalog(query){return new Promise((resolve,reject)=>calls.push({query,resolve,reject}))},...apiOverrides},coordinator:{getState:()=>state,setStartAuto:value=>{state.start_auto=value;if(value)state.auto_associate_task=true},setAutoAssociateTask:value=>state.auto_associate_task=value,setNativeContext:value=>state.native_context=value,setDraft:value=>state.draft=value,...coordinatorOverrides},getProject:()=>project,getSession:()=>session,render(){},performAction:fn=>fn(),closeList(){}});
  const result=title=>({tasks:[{id:'T1',title,state:title}],task_list:[{id:'T1',title,state:title}],filter_members:[],filter_tags:[]});
  const startLoad=async()=>{surface.render();};
  return {document,window,surface,state,calls,result,startLoad,setOwner(p,s){project=p;session=s}};
@@ -50,6 +50,20 @@ test('native rendering is read-only and identical in-flight catalog requests are
  h.calls.at(-1).resolve(h.result('latest'));await a;
  assert.match(h.document.querySelector('.chat-native-identity').textContent,/latest/);
  for(let i=0;i<10;i++)h.surface.render();assert.equal(h.calls.length,count);
+});
+test('catalog invalidations arriving during a read share one trailing request', async () => {
+ const h = setup();
+ await h.startLoad();
+ const trailing = h.surface.refreshAfterWorkChange();
+ assert.equal(h.surface.refreshAfterWorkChange(), trailing);
+ assert.equal(h.calls.length, 1);
+ h.calls[0].resolve(h.result('before change'));
+ await tick();
+ assert.equal(h.calls.length, 2);
+ assert.equal(h.calls[1].query.refresh, false);
+ h.calls[1].resolve(h.result('after change'));
+ await trailing;
+ assert.match(h.document.querySelector('.chat-native-identity').textContent, /after change/);
 });
 test('task identity stays in the detail host while organize remains a Composer capability',async()=>{
  const h=setup();await h.startLoad();
@@ -90,4 +104,33 @@ test('composer keeps context-only sending enabled after text is cleared and resp
  composer.render({draft:'',hasContext:true,active:true});assert.equal(sendButton.disabled,true);
  composer.render({draft:'',hasContext:true,available:false});assert.equal(sendButton.disabled,true);
  composer.destroy();
+});
+
+test('association checkbox stays available in existing free Chat and hides after association',()=>{
+ const h=setup();h.setOwner({id:'P1'},null);h.surface.render();
+ const label=h.document.querySelector('.chat-task-association'),input=label.querySelector('input');
+ assert.equal(label.hidden,false);assert.equal(input.checked,true);
+ input.checked=false;input.dispatchEvent(new h.window.Event('change'));
+ assert.equal(h.state.auto_associate_task,false);h.surface.render();assert.equal(input.checked,false);
+ h.state.sending=true;h.surface.render();assert.equal(input.disabled,true);
+ h.state.sending=false;h.setOwner({id:'P1'},{id:'S2',status:'completed'});h.surface.render();assert.equal(label.hidden,false);
+ assert.equal(input.checked,false);assert.equal(input.disabled,false);
+ h.setOwner({id:'P1'},{id:'S2',task_id:'T2',status:'completed'});h.surface.render();assert.equal(label.hidden,true);
+ assert.equal(h.document.querySelector('.chat-auto-mode'),null);
+});
+
+
+test('existing todo picker sends the expected association and keeps a stable retry identity',async()=>{
+ const binds=[];let refreshes=0;
+ const h=setup({api:{async chatNativeBind(input){binds.push(input);if(binds.length===1)throw Error('目标已有会话');}},coordinator:{async flushDraft(){},async refresh(){refreshes++;}}});
+ globalThis.innerHeight=900;globalThis.innerWidth=1200;
+ const dialog=h.document.querySelector('[aria-label="关联已有待办"]');dialog.showModal=()=>{dialog.open=true};dialog.close=()=>{dialog.open=false};dialog.getBoundingClientRect=()=>({width:300});
+ const button=h.document.getElementById('chatBindTask');button.getBoundingClientRect=()=>({top:500,left:20});
+ h.surface.render();h.calls[0].resolve(h.result('ready'));await tick();
+ assert.equal(button.hidden,false);const opening=button.onclick();await tick();h.calls.at(-1).resolve(h.result('ready'));await opening;
+ const choice=dialog.querySelector('[data-bind-id]');await choice.onclick();
+ assert.match(dialog.textContent,/目标已有会话/);assert.equal(dialog.open,true);assert.equal(refreshes,0);
+ const retry=choice.onclick();await tick();h.calls.at(-1).resolve(h.result('ready'));await retry;
+ assert.equal(binds[0].expected_task_id,'T1');assert.equal(binds[0].task_id,'T1');assert.equal(binds[0].request_id,binds[1].request_id);assert.equal(refreshes,1);assert.equal(dialog.open,false);
+ h.setOwner({id:'P1'},{id:'S1',status:'running'});h.surface.render();assert.equal(button.disabled,true);
 });

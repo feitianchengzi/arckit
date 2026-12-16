@@ -7,12 +7,12 @@ export function installChatResize(doc) {
   const input = doc.getElementById('chatInput');
   const sidebar = view.querySelector('.chat-sidebar');
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
-  let width = 300, height = 90;
+  let width = 240, height = 90;
   try {
     width = Number(win.localStorage.getItem('arcorbit.chat.sidebarWidth')) || width;
     height = Number(win.localStorage.getItem('arcorbit.chat.inputHeight')) || height;
   } catch { /* Layout remains usable when storage is unavailable. */ }
-  const widthMax = () => Math.max(220, Math.min(560, workspace.clientWidth - 360));
+  const widthMax = () => Math.max(220, Math.min(560, workspace.clientWidth - 360 - (win.innerWidth > 1100 ? 320 : 0)));
   const heightMax = () => Math.max(66, Math.min(420, main.clientHeight * 0.5));
   function apply() {
     if (!workspace.clientWidth) return;
@@ -45,7 +45,7 @@ export function installChatResize(doc) {
     });
     handle.addEventListener('pointermove', event => {
       if (!drag || event.pointerId !== drag.id) return;
-      const value = drag.size + drag.origin - (horizontal ? event.clientX : event.clientY);
+      const value = drag.size + (horizontal ? event.clientX - drag.origin : drag.origin - event.clientY);
       if (horizontal) width = clamp(value, 220, widthMax());
       else height = clamp(value, 66, heightMax());
       apply();
@@ -55,8 +55,8 @@ export function installChatResize(doc) {
     handle.addEventListener('pointercancel', finish);
     handle.addEventListener('lostpointercapture', finish);
     handle.addEventListener('keydown', event => {
-      const increase = horizontal ? 'ArrowLeft' : 'ArrowUp';
-      const decrease = horizontal ? 'ArrowRight' : 'ArrowDown';
+      const increase = horizontal ? 'ArrowRight' : 'ArrowUp';
+      const decrease = horizontal ? 'ArrowLeft' : 'ArrowDown';
       if (![increase, decrease, 'Home', 'End'].includes(event.key)) return;
       event.preventDefault();
       const min = horizontal ? 220 : 66, max = horizontal ? widthMax() : heightMax();

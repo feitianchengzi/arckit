@@ -2,9 +2,11 @@
 
 ## 当前核心原型：一体式工作空间
 
-`chat-workspace/default.html` 采纳用户选择的 A 三栏与窄图标主导航；页内对话/待办 Tab 只切换同一批工作的列表视角，溢出标题悬停/聚焦往返滚动。主导航为 Chat、项目、团队、工程及底部设置；产品集仅在项目页维护，Chat 列表按项目分组，新建入口位于项目标题行。Idea 创建项目与首件工作；工作切换恢复项目上下文而不收窄产品集；待办列表打开同一工作；反馈转工作保留来源，验收后人工关闭反馈；团队提供分配、邀请与成员交接。Chat 和 Auto 不再跨页面搬运上下文。右侧全高资料栏承载待办、文件与 Git Diff。
+`chat-workspace/default.html` 采纳用户选择的 A 三栏与窄图标主导航；页内对话/待办 Tab 切换列表视角；对话包含未关联会话，待办仅包含已关联或直接创建的工作，溢出标题悬停/聚焦往返滚动。主导航为 Chat、项目、团队、工程及底部设置；产品集仅在项目页维护，Chat 列表按项目分组，新建入口位于项目标题行。Idea 创建项目与首件工作；工作切换恢复项目上下文而不收窄产品集；待办列表打开同一工作；反馈转工作保留来源，验收后人工关闭反馈；团队提供分配、邀请与成员交接。Chat 和 Auto 不再跨页面搬运上下文。右侧全高资料栏承载待办、文件与 Git Diff。
 
 本节是本轮核心交互入口，具体覆盖见 `chat-workspace/coverage.md`。下方旧页面导航关系保留为领域历史参考，不要求新原型恢复分散主导航。未修改 Spec/Tech/Visual；旧页面中的真实服务契约不能被本地模拟覆盖或视为实现完成。
+
+对话行尾状态采用 [Chat 对话行状态](../chat-workspace/interaction.md#对话行状态)，关联 Auto 队列与决策、协同未读。点击整行打开对话，确认决策和阅读协同沿用各自详情。
 
 
 ## Platform Workspace
@@ -43,6 +45,8 @@ Organization Center 复用 Workshop Organization、OrganizationMember 和 Projec
 
 ## Automation Workspace
 
+Automation 的待复核决策列表遵循 [Runtime 自动化工作区规格](../../spec/agentic-software-development/runtime-automation-workspace.md#待复核的-auto-决策)。`automation-workspace/default.html` 模拟快捷确认，显式「打开 Chat」打开 `chat-workspace/default.html` 中对应的待办对话。
+
 `setup-readiness/interaction.md` 定义启动期全局资源、Codex executable/version/authentication 门禁，以及 Product Workspace 绑定和 Runtime task 之前的项目能力门禁；`setup-readiness/default.html` 投影官方 standalone 安装/更新、两级无默认认证选择、登录状态复核、外部安装/活动任务阻断、项目级 skills plan/drift、旧用户级 managed target 迁移、事务 apply、完成、冲突与恢复。Codex authentication 与 Workshop authentication 是独立状态域；全局 ready 只允许继续 Login 或工作区，具体任务还要求其关联项目 ready。该交互消费 `arckit/spec/arcorbit-distribution.md` 与 `arckit/tech/arcorbit/installer-supply-chain.md`，修复成功后只重新执行原项目 task preflight，不自动领取其它远端任务。
 
 `login/interaction.md` 定义应用启动时的认证门禁；`login/default.html` 投影会话恢复、未登录入口、验证码已发送和登录失败。未登录时 Login 是唯一可交互主页面，认证成功后才进入 Automation Command Center，退出登录后返回 Login。
@@ -77,7 +81,7 @@ Intervention Workbench 从 Command Center 的人工关注项或历史运行按�
 
 Product 管理以 `arckit/spec/agentic-software-development/arcorbit-product-management.md` 为产品源，技术协议在 `arckit/tech/arcorbit/product-management-solution.md`；页面为 `product-list` → `product-detail`、`idea-workspace` → `idea-add`，Today 通过 `today-workspace/product-continuity.html` 续接原对象。原 Lifecycle 页面保持独立。
 
-Release 本地交付工作台：产品源为 arckit/spec/agentic-software-development/arcorbit-release-workspace.md，技术源为 arckit/tech/arcorbit/release-workspace-solution.md，页面源为 arckit/interaction/release-workspace/interaction.md。复用已有项目绑定与 Chat/Idea 基础层。
+Release 本地交付工作台：产品源为 arckit/spec/agentic-software-development/arcorbit-release-workspace.md，技术源为 arckit/tech/arcorbit/release-workspace-solution.md，页面源为 arckit/interaction/release-workspace/interaction.md。项目工作树提供发布定义，Chat 与 Release 共用发布服务和本机历史；工作区工具复用已有项目绑定与会话基础层。
 
 `project-workbench/interaction.md` 对应 `arckit/spec/agentic-software-development/arcorbit-project-workbench.md` 与 `arckit/interaction/project-workbench/`，生产实现位于 `runtime/arcorbit/src/workbench/` 和独立 project-workbench renderer 模块。
 
@@ -140,3 +144,9 @@ Chat 仅展示会话列表，待办浏览与筛选由 Work 承担；Chat 仍保�
 Chat Git：项目名称与紧凑 Git 符号计数组保持单行，空间不足时优先省略项目名称；摘要 → 同页右栏概览 → 文件／提交只读差异 → 返回会话列表。正式规则见 `../chat-workspace/interaction.md`，不导航 Release、不切换当前会话。原型验证与生产验收分开记录。
 
 设置分类与保存边界由 `chat-workspace/interaction.md` 和 `../../spec/arcorbit-distribution.md` 共同定义；Automation 与项目事情台复用，原型不连接真实同步。
+
+- 网络与代理：chat-workspace/interaction.md 与 unified/suite-settings.js 定义应用和 Codex 独立三态配置、草稿保留、保存/刷新/测试及 PAC 失败反馈；规格见 spec/arcorbit-distribution.md，技术边界见 tech/arcorbit/installer-supply-chain.md。
+
+- Chat Git 工作区：`chat-workspace/git-workspace/default.html` → `chat-workspace/interaction.md`；采纳 Git 右栏分支下拉（本地／远端、创建／切换／刷新）、单行历史 → 提交文件列表 → 中央 Diff 与临时／保留 Tab，已有 Chat 从左栏选择。Chat 拉取快进或自动 merge，冲突复用现有处理；Release 保持原策略。
+
+- engineering-profile 的 Auto 选择依赖 arcorbit-scene-skills 规格；运行绑定和续跑状态由 automation-workspace 展示。

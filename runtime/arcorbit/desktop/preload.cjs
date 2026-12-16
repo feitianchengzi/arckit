@@ -30,11 +30,20 @@ const invokeFeedbackV2 = (channel, input) => ipcRenderer.invoke(channel, input).
 
 // Runs in the renderer event loop, independently of the application UI boot path.
 window.addEventListener('DOMContentLoaded', () => {
-  const beat = () => ipcRenderer.send('arckit:stall-heartbeat', document.visibilityState === 'visible');
+  let longestTask = 0;
+  const observer = PerformanceObserver.supportedEntryTypes.includes('longtask')
+    ? new PerformanceObserver(list => {
+      for (const task of list.getEntries()) longestTask = Math.max(longestTask, task.duration);
+    }) : null;
+  observer?.observe({ type: 'longtask' });
+  const beat = () => {
+    ipcRenderer.send('arckit:stall-heartbeat', document.visibilityState === 'visible', performance.timeOrigin + performance.now(), longestTask);
+    longestTask = 0;
+  };
   beat();
   const timer = setInterval(beat, 500);
   document.addEventListener('visibilitychange', beat);
-  window.addEventListener('pagehide', () => clearInterval(timer), { once: true });
+  window.addEventListener('pagehide', () => { clearInterval(timer); observer?.disconnect(); }, { once: true });
 });
 
 contextBridge.exposeInMainWorld("arckitDesktop", {
@@ -48,10 +57,9 @@ contextBridge.exposeInMainWorld("arckitDesktop", {
   setAppearance: preference => ipcRenderer.invoke("arckit:appearance-set", preference),
   onAppearanceChanged: listener => { const handler = (_event, value) => listener(value); ipcRenderer.on("arckit:appearance-changed", handler); return () => ipcRenderer.removeListener("arckit:appearance-changed", handler); },
   setWorkspaceSurface: surface => ipcRenderer.invoke('arckit:workspace-surface',surface),
-  projectWorkbenchSnapshot: () => ipcRenderer.invoke('arckit:project-workbench-snapshot'),
-  projectWorkbenchDetail: id => ipcRenderer.invoke('arckit:project-workbench-detail',id),
+  projectWorkbenchDetail: (id, options) => ipcRenderer.invoke('arckit:project-workbench-detail',id,options),
   projectWorkbenchCommand: (action,input) => ipcRenderer.invoke('arckit:project-workbench-command',action,input),
-  onProjectWorkbenchEvent: listener => { const handler=(_event,value)=>listener(value);ipcRenderer.on('arckit:project-workbench-event',handler);return()=>ipcRenderer.off('arckit:project-workbench-event',handler); },
+  automationDecisionReviews: projectIds => ipcRenderer.invoke('arckit:automation-decision-reviews', projectIds),
   engineeringSnapshot: () => ipcRenderer.invoke('arckit:engineering-snapshot'),
   engineeringUpdate: input => ipcRenderer.invoke('arckit:engineering-update', input),
   onEngineeringEvent: listener => { const handler = (_event, value) => listener(value); ipcRenderer.on('arckit:engineering-event', handler); return () => ipcRenderer.removeListener('arckit:engineering-event', handler); },
@@ -101,11 +109,17 @@ contextBridge.exposeInMainWorld("arckitDesktop", {
     ipcRenderer.on("arckit:product-event", handler);
     return () => ipcRenderer.off("arckit:product-event", handler);
   },
+  chatConsultationsList: () => ipcRenderer.invoke("arckit:chat-consultations-list"),
+  chatConsultationsDetail: input => ipcRenderer.invoke("arckit:chat-consultations-detail", input),
+  chatConsultationsOpen: input => ipcRenderer.invoke("arckit:chat-consultations-open", input),
   chatNativeCatalog: input => ipcRenderer.invoke("arckit:chat-native-catalog", input),
+  scheduledTasks: (action, input) => ipcRenderer.invoke("arckit:scheduled-tasks", action, input),
   chatFiles: (action, input) => ipcRenderer.invoke("arckit:chat-files", action, input),
   onChatFilesEvent: listener => { const handler = (_event, value) => listener(value); ipcRenderer.on('arckit:chat-files-event', handler); return () => ipcRenderer.removeListener('arckit:chat-files-event', handler); },
   chatGit: (action, input) => ipcRenderer.invoke('arckit:chat-git', action, input),
   onChatGitEvent: listener => { const handler = (_event, value) => listener(value); ipcRenderer.on('arckit:chat-git-event', handler); return () => ipcRenderer.removeListener('arckit:chat-git-event', handler); },
+  chatNativeCreate: input => ipcRenderer.invoke("arckit:chat-native-create", input),
+  chatNativeBind: input => ipcRenderer.invoke("arckit:chat-native-bind", input),
   chatNativeOpen: input => ipcRenderer.invoke("arckit:chat-native-open", input),
   chatSnapshot: (input) => ipcRenderer.invoke("arckit:chat-snapshot", input),
   createChat: (input) => ipcRenderer.invoke("arckit:chat-create", input),
@@ -115,6 +129,8 @@ contextBridge.exposeInMainWorld("arckitDesktop", {
   sendChatMessage: (input) => ipcRenderer.invoke("arckit:chat-send", input),
   interruptChat: (input) => ipcRenderer.invoke("arckit:chat-interrupt", input),
   decideChatApproval: (input) => ipcRenderer.invoke("arckit:chat-approval-decision", input),
+  networkStatus: (input) => ipcRenderer.invoke('arckit:network-status', input),
+  testNetwork: (consumer) => ipcRenderer.invoke('arckit:network-test', { consumer }),
   getSettings: () => ipcRenderer.invoke("arckit:get-settings"),
   listCodexModels: () => ipcRenderer.invoke("arckit:list-codex-models"),
   updateSettings: (input) => ipcRenderer.invoke("arckit:update-settings", input),
@@ -154,8 +170,6 @@ contextBridge.exposeInMainWorld("arckitDesktop", {
   updateWorkset: (input) => ipcRenderer.invoke("arckit:platform-workset-update", input),
   deleteWorkset: (worksetId) => ipcRenderer.invoke("arckit:platform-workset-delete", worksetId),
   setActiveWorkset: (worksetId) => ipcRenderer.invoke("arckit:platform-workset-active", worksetId),
-  setTodayProjects: (projectIds) => ipcRenderer.invoke("arckit:platform-today-projects", projectIds),
-  setTodayPreference: (input) => ipcRenderer.invoke("arckit:platform-today-preference", input),
   setWorkspacePreference: (projectId, input) => (
     ipcRenderer.invoke("arckit:platform-workspace-preference", projectId, input)
   ),

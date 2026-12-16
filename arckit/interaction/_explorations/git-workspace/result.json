@@ -1,0 +1,75 @@
+{
+  "document_scope": {
+    "scope_kind": "change",
+    "root": "arckit/interaction/",
+    "created": [
+      {
+        "path": "_explorations/git-workspace/default.html",
+        "source_basis": "用户同意试做右侧 Git 工作区",
+        "summary": "可操作候选及验证说明"
+      },
+      {
+        "path": "_explorations/git-workspace/prototype.js",
+        "source_basis": "用户同意试做右侧 Git 工作区",
+        "summary": "可操作候选及验证说明"
+      },
+      {
+        "path": "_explorations/git-workspace/prototype.css",
+        "source_basis": "用户同意试做右侧 Git 工作区",
+        "summary": "可操作候选及验证说明"
+      },
+      {
+        "path": "_explorations/git-workspace/verify.cjs",
+        "source_basis": "用户同意试做右侧 Git 工作区",
+        "summary": "可操作候选及验证说明"
+      },
+      {
+        "path": "_explorations/git-workspace/exploration.md",
+        "source_basis": "用户同意试做右侧 Git 工作区",
+        "summary": "可操作候选及验证说明"
+      },
+      {
+        "path": "_explorations/git-workspace/ai-collaboration.js",
+        "source_basis": "用户要求更新 AI 协作交互原型",
+        "summary": "显式选择对话、隔离草稿与引用、主动并排和模拟排队"
+      }
+    ],
+    "updated": [
+      {
+        "path": "_explorations/INDEX.md",
+        "source_basis": "登记本轮候选",
+        "summary": "新增 Git 工作区探索入口"
+      }
+    ]
+  },
+  "fact_result": null,
+  "exploration_result": {
+    "mode": "standalone",
+    "case_id": "",
+    "gap_id": "",
+    "objective": "恢复生产顶部 Tab 设计，仅扩展临时页和保留页",
+    "artifact_status": "complete",
+    "formal_fact_effect": "none",
+    "artifacts": [
+      {
+        "path": "arckit/interaction/_explorations/git-workspace/default.html",
+        "status": "候选",
+        "basis_refs": [
+          "arckit/interaction/chat-workspace/default.html"
+        ],
+        "baseline": "bb5896a + 既有未提交修改保持",
+        "evidence": "29 项检查通过，直接加载生产 chat-files.css；已查看顶部 Tab 截图"
+      }
+    ],
+    "decision": {
+      "required_for_current_objective": false,
+      "question": "候选体验是否适合作为生产迁移基础",
+      "basis": "已完成可试用探索；未来采纳与生产实现尚待推进"
+    },
+    "adoption": [],
+    "remaining_work": [
+      "正式采纳与生产实现",
+      "真实 Git 行为、并发和完整键盘验证"
+    ]
+  }
+}

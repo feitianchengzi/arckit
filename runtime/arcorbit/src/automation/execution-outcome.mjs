@@ -8,7 +8,10 @@ export function executionHandoff({ result = null, activity = null } = {}) {
     ? result.ledger_write_result.case_transition_result?.case_resolution?.loop_handoff : null;
   const currentLoopHandoff = result?.runtime_result && (Object.hasOwn(result, 'ledger_write_result')
     || result.runtime_result.ledger_stage?.writeback_required === false) ? result.runtime_result.loop_handoff : null;
+  const auto = result?.auto_status || activity?.auto_status;
+  const autoHandoff = auto?.valid ? { next_responsibility: {continue:'agent', completed:'none', waiting_user:'human', waiting_external:'external'}[auto.disposition], responsibility_reason: auto.reason, next_prompt: auto.next_prompt, human_decision_required: auto.disposition === 'waiting_user' } : null;
   return taskCloseoutHandoff(selectTaskCloseoutResult({ result, activity }))
+    || autoHandoff
     || currentLedgerHandoff || currentLoopHandoff
     || selectEffectiveLoopHandoff({ runtimeResult: result?.runtime_result, activity });
 }
@@ -37,7 +40,7 @@ export function executionOutcome({ result = null, activity = null, status = '' }
   if (handoff.human_decision_required || handoff.next_responsibility === 'human' || stop === 'human_intervention') return outcome('needs_human', 'human');
   if (handoff.next_responsibility === 'external' || handoff.status === 'external_wait' || stop === 'external_wait') return outcome('waiting_external', 'external');
   if (stop === 'stopped' || closeout?.status === 'stopped') return outcome('stopped');
-  const acceptedCompletion = acceptedCaseCompletion(ledger);
+  const acceptedCompletion = acceptedCaseCompletion(ledger) || (result?.auto_status?.valid && result.auto_status.disposition === 'completed');
   if ((!checkpoint?.pending_continuation && acceptedCompletion) || closeout?.status === 'completed') return outcome('completed');
   const agent = result?.agent_loop_result || activity?.agent_loop_result || runtime?.agent_loop_result;
   if (handoff.next_responsibility === 'none' && agent?.action === 'handoff') return outcome('stopped');

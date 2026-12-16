@@ -250,6 +250,87 @@ export function createWorkshopPlatformAdapter({
       return listAllPages(request, `/projects/${encodeURIComponent(id)}/tags`, {}, ["tags", "items"], (tag) => normalizeTag(tag, id));
     },
 
+    async listConsultations(input = {}, accountScope) {
+      const query = {
+        project_id: optionalNumericId(input.project_id, "Project"),
+        related_task_id: optionalNumericId(input.related_task_id, "Task"),
+      };
+      const consultations = [];
+      let before = 0;
+      for (let page = 0; page < 1000; page += 1) {
+        const result = await request("/task-consultations", { accountScope, query: { ...query, before_id: before || undefined } });
+        consultations.push(...result.consultations);
+        const next = Number(result.next_before_id);
+        if (next === 0) return consultations;
+        if (!Number.isSafeInteger(next) || next < 1 || (before !== 0 && next >= before)) {
+          throw new Error("Invalid consultation list cursor.");
+        }
+        before = next;
+      }
+      throw new Error("Consultation list did not finish.");
+    },
+
+    async readConsultation(id, accountScope) {
+      const path = `/task-consultations/${numericId(id, "Consultation")}`;
+      const messages = [];
+      let after = 0;
+      const first = await request(path, { accountScope });
+      const consultation = first.consultation;
+      let result = first;
+      for (let page = 0; page < 1000; page += 1) {
+        messages.push(...result.messages.filter(message => message.sequence <= consultation.message_sequence));
+        const next = Number(result.next_after_sequence);
+        if (next === 0 || next >= consultation.message_sequence) return { consultation, messages };
+        if (!Number.isSafeInteger(next) || next <= after) throw new Error("Invalid consultation message cursor.");
+        after = next;
+        result = await request(path, { accountScope, query: { after_sequence: after } });
+      }
+      throw new Error("Consultation messages did not finish.");
+    },
+
+    createConsultation(input, accountScope) {
+      const body = {
+        project_id: numericId(input.project_id, "Project"),
+        expert_id: numericId(input.expert_id, "Member"),
+        related_task_id: optionalNumericId(input.related_task_id, "Task"),
+        subject: requiredText(input.subject, "Consultation subject", 180),
+        content: requiredText(input.content, "Consultation question", 10000),
+        request_id: requiredText(input.request_id, "Request", 120),
+      };
+      return request("/task-consultations", { method: "POST", body, accountScope });
+    },
+
+    replyConsultation(id, input, accountScope) {
+      return request(`/task-consultations/${numericId(id, "Consultation")}/replies`, {
+        method: "POST",
+        accountScope,
+        body: {
+          expected_revision: numericId(input.expected_revision, "Revision"),
+          content: requiredText(input.content, "Consultation reply", 10000),
+          request_id: requiredText(input.request_id, "Request", 120),
+        },
+      });
+    },
+
+    closeConsultation(id, input, accountScope) {
+      return request(`/task-consultations/${numericId(id, "Consultation")}/close`, {
+        method: "POST",
+        accountScope,
+        body: {
+          expected_revision: numericId(input.expected_revision, "Revision"),
+          request_id: requiredText(input.request_id, "Request", 120),
+        },
+      });
+    },
+
+    markConsultationRead(id, sequence, accountScope) {
+      return request(`/task-consultations/${numericId(id, "Consultation")}/read`, {
+        method: "POST",
+        accountScope,
+        body: { through_sequence: numericId(sequence, "Message sequence") },
+      });
+    },
+
     async listTaskAttachments(taskId) {
       const id = requiredId(taskId, "Task");
       return listAllPages(request, "/tasks/attachments", { task_id: id }, ["attachments", "items"], normalizeAttachment);
@@ -317,8 +398,28 @@ export function createWorkshopPlatformAdapter({
     createTask(input = {}) {
       return request("/tasks", { method: "POST", body: taskBody(input, { creating: true }) });
     },
-    updateTask(taskId, input = {}) {
-      return request(`/tasks/${encodeURIComponent(requiredId(taskId, "Task"))}`, { method: "PUT", body: taskBody(input, { creating: false }) });
+    createScheduledTask(input, accountScope) {
+      const requestId = String(input.request_id || "");
+      if (!/^[a-f0-9]{64}$/.test(requestId) || !accountScope) throw new Error("定时派发缺少账号或运行标识。");
+      return request("/tasks/scheduled", { method: "POST", accountScope, body: {
+        project_id: numericId(input.project_id, "Project"),
+        content: requiredText(input.content, "Task content", 10000),
+        request_id: requestId
+      } });
+    },
+    updateTask(taskId, input = {}, { accountScope = "", expected } = {}) {
+      const body = taskBody(input, { creating: false });
+      if (expected) {
+        if (!accountScope || !TASK_STATES.includes(expected.state)) throw new Error("待办写入缺少账号或原状态。");
+        body.expected = {
+          project_id: numericId(expected.project_id, "Project"),
+          state: expected.state,
+          content: requiredText(expected.content, "Task content", 10000)
+        };
+      }
+      return request(`/tasks/${encodeURIComponent(requiredId(taskId, "Task"))}`, {
+        method: "PUT", body, ...(accountScope ? { accountScope } : {})
+      });
     },
     deleteTask(taskId) {
       return request(`/tasks/${encodeURIComponent(requiredId(taskId, "Task"))}`, { method: "DELETE" });

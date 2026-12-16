@@ -38,7 +38,7 @@
 
 Product 管理以 `arckit/spec/agentic-software-development/arcorbit-product-management.md` 为产品源，技术协议在 `arckit/tech/arcorbit/product-management-solution.md`；页面为 `product-list` → `product-detail`、`idea-workspace` → `idea-add`，Today 通过 `today-workspace/product-continuity.html` 续接原对象。原 Lifecycle 页面保持独立。
 
-Release 本地交付工作台：产品源为 arckit/spec/agentic-software-development/arcorbit-release-workspace.md，技术源为 arckit/tech/arcorbit/release-workspace-solution.md，页面源为 arckit/interaction/release-workspace/interaction.md。复用已有项目绑定与 Chat/Idea 基础层。
+Release 本地交付工作台：产品源为 arckit/spec/agentic-software-development/arcorbit-release-workspace.md，技术源为 arckit/tech/arcorbit/release-workspace-solution.md，页面源为 arckit/interaction/release-workspace/interaction.md。项目工作树提供发布定义，Chat 与 Release 共用发布服务和本机历史；工作区工具复用已有项目绑定与会话基础层。
 
 
 Engineering 内置 Skills 管理以 arcorbit-scene-skills.md 为产品源，scene-skills-solution.md 为技术源，engineering-profile/ 为交互投影。可信 inventory 与 mutation 只覆盖 ArcOrbit 随包 Skills，Codex 用户/项目 Skills 保持原生所有权。
@@ -56,3 +56,7 @@ Engineering 内置 Skills 管理以 arcorbit-scene-skills.md 为产品源，scen
 `arckit/interaction/chat-workspace/interaction.md` 定义文件树、常见操作、相对路径引用、实时目录反馈、文件/祖先 Git 状态与中央文件 Tab；`arckit/tech/arcorbit/project-workbench-solution.md` 定义共享 canonical workspace 身份、独立受限文件观察、缓存失效与分页原子对账、既有 Git 观察器复用、Monaco 生命周期和冲突保护。沿用现有视觉 Tokens 和明暗主题，不改变 Release 的过滤策略。交互原型及生产目录观察、缓存对账已完成真实 Electron 验收，证据见 `arckit/cases/evidence/CASE-20261010-002/file-tree-live-production/`；文件与祖先 Git 状态投影仍待实现和验收。
 
 统一待办对话：产品规则 `spec/agentic-software-development/arcorbit-planned-workspaces.md` → `interaction/chat-workspace/interaction.md` → `arcorbit/desktop-execution-solution.md`；原生任务及账号隔离继续由 `project-workbench-solution.md` 承接。
+
+- ArcOrbit 独立代理：arcorbit/installer-supply-chain.md 关联 spec/arcorbit-distribution.md 和 interaction/chat-workspace/interaction.md，约定应用/Agent 隔离、系统读取缓存、PAC 拒绝转换、迁移与新进程生效。
+
+- `arcorbit/auto-execution-solution.md`：承接 Automation Auto 产品规格，定义技能组配置、状态读取、回合续跑与交付恢复；与 desktop-execution-solution 共用运行与消息层。

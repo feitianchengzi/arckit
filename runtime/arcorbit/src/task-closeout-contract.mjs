@@ -32,8 +32,20 @@ export function isTaskCloseoutResult(value) {
     && (value.status !== 'resume_loop' || (value.outcome === 'none' && value.summary.trim().length > 0 && value.evidence.some((ref) => ref.trim())));
 }
 
+export function taskCloseoutResultIssue(value) {
+  if (!value || typeof value !== 'object') return 'delivery result is missing';
+  for (const key of ['schema_version', 'status', 'outcome', 'summary', 'commit_hash', 'error']) {
+    if (typeof value[key] !== 'string') return `${key} must be a string (use an empty string when not applicable)`;
+  }
+  if (!Array.isArray(value.evidence) || !value.evidence.every(item => typeof item === 'string')) return 'evidence must be an array of strings';
+  if (!isTaskCloseoutResult(value)) return 'schema_version, status, outcome or completion/continuation fields are inconsistent';
+  if (value.status === 'completed' && (!value.summary.trim() || !value.evidence.some(item => item.trim()))) return 'completed delivery requires summary and inspection evidence';
+  if (value.status === 'completed' && value.outcome === 'committed' && !/^[a-f0-9]{40,64}$/.test(value.commit_hash)) return 'commit_hash must be a full Git object ID';
+  return '';
+}
+
 export function invalidTaskCloseoutResult(message) {
-  return { schema_version: VERSION, status: 'failed', outcome: 'none', summary: 'Task closeout failed.',
+  return { schema_version: VERSION, status: 'failed', outcome: 'none', summary: `Task closeout failed: ${String(message || 'unknown_closeout_error')}`,
     evidence: [], commit_hash: '', error: String(message || 'unknown_closeout_error') };
 }
 

@@ -35,7 +35,7 @@ app.whenReady().then(async()=>{
  try{
   await win.loadFile(join(here,'../../desktop/renderer/index.html'));await pause();await pause();
   await js(`document.getElementById('productScopeSelect').value='11';document.getElementById('productScopeSelect').dispatchEvent(new Event('change',{bubbles:true}))`);await pause();
-  const pages=['today','chat','project-workbench','work','feedback','command','operations','organization','engineering','product','idea','release'];
+  const pages=['chat','work','feedback','command','operations','organization','engineering','product','idea','release'];
   for(const name of pages){
    await page(name);const before=await js(`document.querySelector('[data-page-view].is-active')?.id`);
    await open();assert.equal(await visible(),true,name);assert.equal(await js('document.activeElement.name'),'content');

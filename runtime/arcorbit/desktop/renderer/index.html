@@ -11,7 +11,6 @@
     <link rel="stylesheet" href="./release.css">
     <link rel="stylesheet" href="./vendor/release-vendor.css">
     <link rel="stylesheet" href="./engineering.css">
-    <link rel="stylesheet" href="./project-workbench.css">
     <link rel="stylesheet" href="./workspace-navigation.css">
     <link rel="stylesheet" href="./visual-system.css">
     <link rel="stylesheet" href="./chat-layout.css">
@@ -20,11 +19,12 @@
     <link rel="stylesheet" href="./window-chrome.css">
     <link rel="stylesheet" href="./global-context.css">
     <link rel="stylesheet" href="./chat-native.css">
+    <link rel="stylesheet" href="./scheduled-tasks.css">
 </head>
   <body class="auth-pending">
     <svg class="icon-sprite" aria-hidden="true">
-      <symbol id="icon-today" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"></circle><circle cx="12" cy="12" r="2"></circle><path d="M12 2v3M12 19v3M2 12h3M19 12h3"></path></symbol>
       <symbol id="icon-chat" viewBox="0 0 24 24"><path d="M5 5.5h14v10H9l-4 3v-13Z"></path><path d="M8 9h8M8 12h5"></path></symbol>
+      <symbol id="icon-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"></circle><path d="M12 7.5V12l3 2"></path></symbol>
       <symbol id="icon-idea" viewBox="0 0 24 24"><path d="M9 18h6M10 21h4"></path><path d="M8.5 15.5A7 7 0 1 1 15.5 15.5c-1 .7-1.5 1.4-1.5 2.5h-4c0-1.1-.5-1.8-1.5-2.5Z"></path></symbol>
       <symbol id="icon-work" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"></path><circle cx="7" cy="6" r="1"></circle><circle cx="7" cy="12" r="1"></circle><circle cx="7" cy="18" r="1"></circle></symbol>
       <symbol id="icon-automation" viewBox="0 0 24 24"><path d="M7 4h10l3 8-3 8H7l-3-8 3-8Z"></path><circle cx="12" cy="12" r="3"></circle></symbol>
@@ -135,31 +135,29 @@
         </div>
 
         <nav id="legacyPagesMenu" class="primary-nav" aria-label="主导航">
-          <p class="nav-label">PERSONAL</p>
-          <button class="nav-item nav-experimental" data-page="today" type="button" title="Today：实验功能，开发探索中，暂不建议使用" aria-describedby="navExperimentNotice"><svg class="ui-icon" aria-hidden="true"><use href="#icon-today"></use></svg><strong>Today</strong><span class="nav-item-status"><span class="nav-experiment-badge">实验中</span><em id="attentionNavCount">0</em></span></button>
-          <button class="nav-item" data-page="chat" type="button"><svg class="ui-icon" aria-hidden="true"><use href="#icon-chat"></use></svg><strong>Chat</strong><em>Codex</em></button>
-          <button class="nav-item nav-experimental" data-page="project-workbench" type="button" title="Thing：实验功能，开发探索中，暂不建议使用" aria-describedby="navExperimentNotice"><svg class="ui-icon" aria-hidden="true"><use href="#icon-work"></use></svg><strong>Thing</strong><span class="nav-item-status"><span class="nav-experiment-badge">实验中</span></span></button>
 
-          <p class="nav-label">PRODUCT</p>
+          <p class="nav-label">产品</p>
           <button class="nav-item nav-experimental" data-page="product" type="button" title="Product：实验功能，开发探索中，暂不建议使用" aria-describedby="navExperimentNotice"><svg class="ui-icon" aria-hidden="true"><use href="#icon-work"></use></svg><strong>Product</strong><span class="nav-item-status"><span class="nav-experiment-badge">实验中</span></span></button>
-          <p class="nav-label">PRODUCT LIFECYCLE</p>
+          <button class="nav-item" data-page="chat" type="button" title="Chat" aria-label="Chat"><svg class="ui-icon" aria-hidden="true"><use href="#icon-chat"></use></svg><strong>Chat</strong><em>Codex</em></button>
+          <button class="nav-item" data-page="scheduled" type="button" title="定时任务" aria-label="定时任务"><svg class="ui-icon" aria-hidden="true"><use href="#icon-clock"></use></svg><strong>定时任务</strong></button>
+          <p class="nav-label">生命周期</p>
           <button class="nav-item nav-experimental" data-page="idea" type="button" title="Idea：实验功能，开发探索中，暂不建议使用" aria-describedby="navExperimentNotice"><svg class="ui-icon" aria-hidden="true"><use href="#icon-idea"></use></svg><strong>Idea</strong><span class="nav-item-status"><span class="nav-experiment-badge">实验中</span></span></button>
-          <button class="nav-item" data-page="work" type="button"><svg class="ui-icon" aria-hidden="true"><use href="#icon-work"></use></svg><strong>Work</strong><em id="workNavCount">0</em></button>
-          <button class="nav-item" data-page="command" type="button"><svg class="ui-icon" aria-hidden="true"><use href="#icon-automation"></use></svg><strong>Automation</strong><em id="automationNavCount">0</em></button>
+          <button class="nav-item" data-page="work" type="button" title="Work" aria-label="Work"><svg class="ui-icon" aria-hidden="true"><use href="#icon-work"></use></svg><strong>Work</strong><em id="workNavCount">0</em></button>
+          <button class="nav-item" data-page="command" type="button" title="Automation" aria-label="Automation"><svg class="ui-icon" aria-hidden="true"><use href="#icon-automation"></use></svg><strong>Automation</strong><em id="automationNavCount">0</em></button>
           <button class="nav-item nav-experimental" data-page="release" type="button" title="Release：实验功能，开发探索中，暂不建议使用" aria-describedby="navExperimentNotice"><svg class="ui-icon" aria-hidden="true"><use href="#icon-release"></use></svg><strong>Release</strong><span class="nav-item-status"><span class="nav-experiment-badge">实验中</span></span></button>
           <button class="nav-item nav-experimental" data-page="operations" type="button" title="Operations：实验功能，开发探索中，暂不建议使用" aria-describedby="navExperimentNotice"><svg class="ui-icon" aria-hidden="true"><use href="#icon-operations"></use></svg><strong>Operations</strong><span class="nav-item-status"><span class="nav-experiment-badge">实验中</span></span></button>
-          <button class="nav-item" data-page="feedback" type="button"><svg class="ui-icon" aria-hidden="true"><use href="#icon-feedback"></use></svg><strong>Feedback</strong><em id="feedbackQueueNavCount">0</em></button>
+          <button class="nav-item" data-page="feedback" type="button" title="Feedback" aria-label="Feedback"><svg class="ui-icon" aria-hidden="true"><use href="#icon-feedback"></use></svg><strong>Feedback</strong><em id="feedbackQueueNavCount">0</em></button>
 
-          <p class="nav-label">ORGANIZATION</p>
-          <button class="nav-item" data-page="organization" type="button"><svg class="ui-icon" aria-hidden="true"><use href="#icon-organization"></use></svg><strong>Organization</strong><em id="organizationNavCount">0</em></button>
-          <button class="nav-item" data-page="engineering" type="button"><svg class="ui-icon" aria-hidden="true"><use href="#icon-engineering"></use></svg><strong>Engineering</strong></button>
+          <p class="nav-label">组织</p>
+          <button class="nav-item" data-page="organization" type="button" title="Organization" aria-label="Organization"><svg class="ui-icon" aria-hidden="true"><use href="#icon-organization"></use></svg><strong>Organization</strong><em id="organizationNavCount">0</em></button>
+          <button class="nav-item" data-page="engineering" type="button" title="Engineering" aria-label="Engineering"><svg class="ui-icon" aria-hidden="true"><use href="#icon-engineering"></use></svg><strong>Engineering</strong></button>
 
         </nav>
 
         <p id="navExperimentNotice" class="nav-experiment-notice">标有「实验中」的功能仍在开发探索，暂不建议使用。</p>
 
         <div class="sidebar-footer">
-          <button id="accountButton" class="profile-button" type="button"><span id="accountAvatar" class="account-avatar">W</span><strong id="accountName">Workshop 账户</strong><small id="accountStatus">未登录</small></button>
+          <button id="accountButton" aria-label="账户" title="账户" class="profile-button" type="button"><span id="accountAvatar" class="account-avatar">W</span><strong id="accountName">Workshop 账户</strong><small id="accountStatus">未登录</small></button>
 
         </div>
       </aside>
@@ -173,10 +171,29 @@
               <label class="product-scope-control"><span>查看</span><select id="productScopeSelect" aria-label="产品观察范围"></select></label>
               <button id="editWorksetButton" class="product-set-manage" type="button" title="管理当前产品集">管理</button>
             </div>
-            </details><button id="globalCreateTaskButton" class="icon-button" type="button" title="创建待办" aria-label="创建待办"><svg class="ui-icon" aria-hidden="true"><use href="#icon-plus"></use></svg></button><details id="globalControlsMenu" class="global-controls-menu" open><summary id="globalControlsSummary" aria-label="同步状态与全局操作">状态</summary><div class="global-controls-content">
-            <details class="global-status-menu" id="globalSyncMenu"><summary aria-label="同步状态与详情"><span id="accountSync" class="sync-state"><i aria-hidden="true"></i><span>准备同步</span></span></summary><div class="global-popover"><strong>工作空间同步</strong><p id="globalSyncDetails"></p><small>任务源与平台数据的同步状态。Git 产品资料共享和 Agent 对话各自保留状态。</small></div></details>
-            <details class="global-status-menu" id="globalRuntimeMenu"><summary id="globalRuntimeSummary">运行状态</summary><div class="global-popover"><strong>所有已授权项目 · 此设备</strong><p id="globalRuntimeDetails"></p><div id="globalRuntimeObjects"></div>            <label class="automation-toggle" title="控制是否领取新任务；仅作用于已绑定且已授权的项目，不停止当前任务"><input id="automationEnabled" type="checkbox"><span></span><strong>自动领取</strong></label>
-<button id="queuePauseButton" class="secondary-button" type="button">暂停领取</button><p>领取控制不停止正在执行的任务。</p><button id="globalOpenAutomation" class="secondary-button" type="button">查看 Automation</button></div></details>
+            </details><button id="globalCreateTaskButton" class="icon-button" type="button" title="创建待办" aria-label="创建待办"><svg class="ui-icon" aria-hidden="true"><use href="#icon-plus"></use></svg></button><details id="globalControlsMenu" class="global-controls-menu" open><summary id="globalControlsSummary" aria-label="同步状态与全局操作"><span id="globalControlsSummaryText">状态</span><span class="runtime-attention-count" data-conversation-execution-count aria-hidden="true" hidden></span></summary><div class="global-controls-content">
+            <details class="global-status-menu" id="globalSyncMenu"><summary aria-label="同步状态与详情"><span id="accountSync" class="sync-state"><i aria-hidden="true"></i><span>准备同步</span></span></summary><div class="global-popover sync-popover"><div class="sync-popover-heading">工作空间同步</div><div id="globalSyncDetails" aria-live="polite"></div><div class="sync-popover-footnote">涵盖任务源与平台数据<br>Git 资料共享与 Agent 对话状态单独显示</div></div></details>
+            <details class="global-status-menu" id="globalRuntimeMenu">
+              <summary id="globalRuntimeSummary"><span id="globalRuntimeSummaryText">运行状态</span><span class="runtime-attention-count" data-conversation-execution-count aria-hidden="true" hidden></span></summary>
+              <div class="global-popover runtime-popover">
+                <div class="runtime-tabs" role="tablist" aria-label="运行状态">
+                  <button id="runtimeOverviewTab" type="button" role="tab" aria-controls="runtimeOverviewPanel" aria-selected="true">运行概况</button>
+                  <button id="conversationExecutionsTab" type="button" role="tab" aria-controls="conversationExecutionsPanel" aria-selected="false" tabindex="-1">会话执行 <span class="runtime-attention-count" data-conversation-execution-count aria-hidden="true" hidden></span></button>
+                </div>
+                <div id="runtimeOverviewPanel" role="tabpanel" aria-labelledby="runtimeOverviewTab">
+                  <strong>所有已授权项目 · 此设备</strong>
+                  <p id="globalRuntimeDetails"></p>
+                  <div id="globalRuntimeObjects"></div>
+                  <label class="automation-toggle" title="控制是否领取新任务；仅作用于已绑定且已授权的项目，不停止当前任务"><input id="automationEnabled" type="checkbox"><span></span><strong>自动领取</strong></label>
+                  <button id="queuePauseButton" class="secondary-button" type="button">暂停领取</button>
+                  <p>领取控制不停止正在执行的任务。</p>
+                  <button id="globalOpenAutomation" class="secondary-button" type="button">查看 Automation</button>
+                </div>
+                <div id="conversationExecutionsPanel" role="tabpanel" aria-labelledby="conversationExecutionsTab" hidden>
+                  <div id="conversationExecutionsList" role="region" aria-label="会话执行列表" tabindex="0"></div>
+                </div>
+              </div>
+            </details>
             <button id="productFeedbackButton" class="product-feedback-trigger" type="button" title="给 ArcOrbit 提反馈"><svg class="ui-icon" aria-hidden="true"><use href="#icon-feedback"></use></svg><strong>产品反馈</strong><em id="productFeedbackUnreadBadge" class="product-feedback-unread hidden" aria-label="未读反馈">0</em></button>
             <button id="syncButton" class="icon-button" type="button" title="同步任务源" aria-label="同步任务源"><svg class="ui-icon" aria-hidden="true"><use href="#icon-sync"></use></svg></button>
             <button id="settingsButton" class="icon-button" type="button" title="设置" aria-label="设置"><svg class="ui-icon" aria-hidden="true"><use href="#icon-settings"></use></svg></button>
@@ -185,45 +202,33 @@
         </header>
 
         <div class="view-host">
-          <section id="projectWorkbenchView" class="app-view" data-page-view="project-workbench"></section>
-          <section id="todayView" class="app-view is-active" data-page-view="today">
-            <div class="today-page">
-              <header class="today-heading"><div><p class="eyebrow">PERSONAL · TODAY</p><h1>需要你亲自处理的事情</h1><p id="todaySummary">只汇总会阻塞、悬置或尚未收口的人工责任。</p></div><div class="today-heading-status"><span id="platformHealthBadge" class="health-badge">等待同步</span><small id="todayFreshness">正在读取来源状态</small></div></header>
-              <div id="platformErrorHost"></div>
-              <div id="todayProductContinuity" class="today-product-continuity"></div>
-              <div class="today-workspace">
-                <aside class="today-project-rail" aria-label="Today 项目范围">
-                  <div class="today-rail-heading"><div><p class="eyebrow">PROJECTS</p><h2>项目</h2></div><button id="todayAddProjectButton" class="icon-button" type="button" title="管理产品集" aria-label="管理产品集"><svg class="ui-icon" aria-hidden="true"><use href="#icon-plus"></use></svg></button></div>
-                  <label class="today-search"><span class="sr-only">搜索项目</span><input id="todayProjectSearch" type="search" placeholder="搜索项目"></label>
-                  <div id="todayProjectRail" class="today-project-list"></div>
-                </aside>
-                <section class="today-responsibility-rail" aria-label="Today 责任列表">
-                  <div class="today-mode-tabs" role="tablist" aria-label="Today 模式"><button id="todayInterventionMode" data-today-mode="intervention" role="tab" type="button">需要你处理 <em id="todayInterventionCount">0</em></button><button id="todayConfigurationMode" data-today-mode="configuration" role="tab" type="button">项目配置 <em id="todayConfigurationCount">0</em></button></div>
-                  <div id="todayResponsibilityList" class="today-responsibility-list" aria-live="polite"></div>
-                  <footer id="todayAutomaticSummary" class="today-automatic-summary"></footer>
-                </section>
-                <section id="todayOperator" class="today-operator" aria-live="polite" aria-label="责任操作台"></section>
-              </div>
-            </div>
-          </section>
-
           <section id="chatView" class="app-view" data-page-view="chat">
 
             <div class="chat-workspace">
+              <aside id="autoChatList" class="auto-chat-side" aria-label="Auto 执行列表" hidden><label class="auto-chat-project">项目队列<select id="autoChatProject"></select></label><button id="autoChatBack" class="text-button" type="button">← 返回 Auto</button><label><input id="autoChatFilter" type="checkbox"> 需要处理</label><div id="autoChatRows"></div></aside>
+              <aside id="autoChatDetails" class="auto-chat-side" aria-label="执行详情" hidden><h3 id="autoChatHeading">执行详情</h3><label id="chatAutoHistoryPicker" hidden>执行记录<select id="chatAutoHistorySelect"></select></label><p id="autoChatQuestion" role="status" hidden></p><div id="autoChatFacts"></div><div id="chatAutoDecisionSlot"></div><div id="autoChatRecovery"></div><button id="autoChatResume" class="secondary-button" type="button" hidden>恢复此执行</button><details id="autoChatEvidence"><summary>查看运行证据</summary><div id="autoChatEvidenceBody"></div></details></aside>
+              <button id="chatSessionsToggle" class="chat-panel-reopen" type="button" aria-label="展开工作列表" title="展开工作列表" aria-controls="chatSessionsPanel" aria-expanded="true"><span class="chat-panel-icon" aria-hidden="true"></span></button>
               <main class="chat-main">
-                <header class="chat-header"><div class="chat-header-copy"><h2 id="chatTitle">新对话</h2></div><div class="chat-header-actions"><button id="chatSessionsToggle" class="secondary-button" type="button" aria-controls="chatSessionsPanel" aria-expanded="false">会话</button><div class="chat-header-project"><div id="chatWorkspaceLabel" class="chat-project-fixed" hidden><svg class="chat-project-icon" viewBox="0 0 18 18" fill="none" stroke="currentColor" aria-hidden="true"><path d="M2.5 4.5h5l1.5 2h6.5v7.5h-13z"></path><path d="M2.5 6.5h13"></path></svg><span id="chatWorkspaceFixedLabel" class="chat-project-label">Product Workspace</span></div><button id="chatProjectMenuButton" class="chat-project-menu-button" type="button" aria-label="选择项目" aria-haspopup="listbox" aria-controls="chatProjectMenu" aria-expanded="false"><svg class="chat-project-icon" viewBox="0 0 18 18" fill="none" stroke="currentColor" aria-hidden="true"><path d="M2.5 4.5h5l1.5 2h6.5v7.5h-13z"></path><path d="M2.5 6.5h13"></path></svg><span id="chatProjectMenuLabel" class="chat-project-label">Product Workspace</span><span class="chat-project-chevron" aria-hidden="true">⌄</span></button><div id="chatProjectMenu" class="chat-project-menu-popover" role="listbox" aria-label="新会话所属项目" hidden></div></div><div class="chat-session-menu"><button id="chatSessionMenuButton" class="text-button chat-session-menu-button" type="button" aria-label="会话操作" aria-haspopup="menu" aria-controls="chatSessionMenu" aria-expanded="false">•••</button><div id="chatSessionMenu" class="chat-session-menu-popover" role="menu" hidden><button id="renameChatButton" type="button" role="menuitem">重命名</button><button id="deleteChatButton" class="danger" type="button" role="menuitem">删除会话</button></div></div></div></header>
-                <div id="chatErrorHost"></div>
-                <div id="chatTranscript" class="conversation-surface chat-transcript" aria-live="polite" aria-label="Chat 消息"></div>
-                <button id="chatJumpLatestButton" class="chat-jump-latest hidden" type="button">回到最新 ↓</button>
-                <footer class="chat-composer"><div id="chatComposerResize" class="chat-composer-resize" role="separator" tabindex="0" aria-label="调整输入框高度" aria-orientation="horizontal"></div><textarea id="chatInput" rows="3" placeholder="向 Codex 提问或说明希望它在当前项目中完成什么…"></textarea><div class="chat-composer-foot"><button id="chatSkillsButton" class="secondary-button" type="button" title="配置 Chat 可用技能">技能</button><div class="chat-composer-config" aria-label="当前对话 Codex 配置"><label class="chat-composer-setting"><span>Model</span><select id="chatCodexModel" aria-label="Model"></select></label><label class="chat-composer-setting"><span>Level</span><select id="chatCodexEffort" aria-label="Level"></select></label></div><small id="chatComposerHint">Enter 发送 · Shift+Enter 换行</small><button id="chatStopButton" class="secondary-button hidden" type="button"><svg class="ui-icon" aria-hidden="true"><use href="#icon-stop"></use></svg>停止</button><button id="chatSendButton" class="primary-button" type="button">发送</button></div></footer>
+                <header class="chat-header"><div class="chat-header-copy"><h2 id="chatTitle">新对话</h2></div><div class="chat-header-actions"><div class="chat-header-project"><div id="chatWorkspaceLabel" class="chat-project-fixed" hidden><svg class="chat-project-icon" viewBox="0 0 18 18" fill="none" stroke="currentColor" aria-hidden="true"><path d="M2.5 4.5h5l1.5 2h6.5v7.5h-13z"></path><path d="M2.5 6.5h13"></path></svg><span id="chatWorkspaceFixedLabel" class="chat-project-label">Product Workspace</span></div><button id="chatProjectMenuButton" class="chat-project-menu-button" type="button" aria-label="选择项目" aria-haspopup="listbox" aria-controls="chatProjectMenu" aria-expanded="false"><svg class="chat-project-icon" viewBox="0 0 18 18" fill="none" stroke="currentColor" aria-hidden="true"><path d="M2.5 4.5h5l1.5 2h6.5v7.5h-13z"></path><path d="M2.5 6.5h13"></path></svg><span id="chatProjectMenuLabel" class="chat-project-label">Product Workspace</span><span class="chat-project-chevron" aria-hidden="true">⌄</span></button><div id="chatProjectMenu" class="chat-project-menu-popover" role="listbox" aria-label="新会话所属项目" hidden></div></div><div class="chat-session-menu"><button id="chatSessionMenuButton" class="text-button chat-session-menu-button" type="button" aria-label="会话操作" aria-haspopup="menu" aria-controls="chatSessionMenu" aria-expanded="false">•••</button><div id="chatSessionMenu" class="chat-session-menu-popover" role="menu" hidden><button id="scheduledSourceButton" type="button" role="menuitem" hidden>来源计划</button><button id="renameChatButton" type="button" role="menuitem">重命名</button><button id="deleteChatButton" class="danger" type="button" role="menuitem">删除会话</button></div></div></div></header>
+                <div class="chat-message-area">
+                  <div id="chatTranscript" class="conversation-surface chat-transcript" aria-live="polite" aria-label="Chat 消息"></div>
+                  <button id="chatJumpLatestButton" class="chat-jump-latest hidden" type="button">回到最新 ↓</button>
+                </div>
+                <footer class="chat-composer"><div id="chatComposerResize" class="chat-composer-resize" role="separator" tabindex="0" aria-label="调整输入框高度" aria-orientation="horizontal"></div><div id="chatErrorHost"></div><textarea id="chatInput" rows="3" placeholder="向 Codex 提问或说明希望它在当前项目中完成什么…"></textarea><div class="chat-composer-foot"><button id="chatSkillsButton" class="secondary-button" type="button" title="配置 Chat 可用技能">技能</button><div class="chat-composer-config" aria-label="当前对话 Codex 配置"><label class="chat-composer-setting"><span>Model</span><select id="chatCodexModel" aria-label="Model"></select></label><label class="chat-composer-setting"><span>Level</span><select id="chatCodexEffort" aria-label="Level"></select></label></div><small id="chatComposerHint">Enter 发送 · Shift+Enter 换行</small><button id="chatStopButton" class="secondary-button hidden" type="button"><svg class="ui-icon" aria-hidden="true"><use href="#icon-stop"></use></svg>停止</button><button id="chatSendButton" class="primary-button" type="button">发送</button></div></footer>
               </main>
-              <aside id="chatSessionsPanel" class="chat-sidebar" aria-label="会话"><div id="chatSidebarResize" class="chat-sidebar-resize" role="separator" tabindex="0" aria-label="调整右侧面板宽度" aria-orientation="vertical"></div>
-                <div class="chat-sidebar-head"><div class="chat-sidebar-tabs" role="group" aria-label="右侧面板"><button id="chatSidebarSessions" class="text-button" type="button" aria-pressed="true">会话列表</button><button id="chatSidebarTask" class="text-button" type="button" aria-pressed="false">待办详情</button><button id="chatSidebarFiles" class="text-button" type="button" aria-pressed="false">文件</button></div><button id="chatSessionsClose" class="text-button" type="button" aria-label="关闭右侧面板">关闭</button></div>
-                <div id="chatTaskIdentity" class="chat-native-identity" hidden></div>
-                <div id="chatTaskInspector" class="workspace-pane-scroll task-inspector chat-task-inspector" aria-label="当前会话待办详情" hidden></div>
-                <section id="chatGitPanel" class="chat-git-panel" aria-label="工作区 Git 详情" hidden></section>
+              <aside id="chatSessionsPanel" class="chat-sidebar" aria-label="工作列表"><div id="chatSidebarResize" class="chat-sidebar-resize" role="separator" tabindex="0" aria-label="调整会话列表宽度" aria-orientation="vertical"></div>
+                <div class="chat-sidebar-head"><strong>工作列表</strong><button id="chatSessionsClose" class="text-button" type="button">收起</button></div>
                 <div id="chatSessionList" class="chat-session-list" aria-label="对话列表"></div>
-                <button id="newChatButton" class="primary-button" type="button"><svg class="ui-icon" aria-hidden="true"><use href="#icon-plus"></use></svg>新对话</button>
+                <button id="newChatButton" class="primary-button" type="button">新对话</button>
+              </aside>
+              <button id="chatDetailsToggle" class="chat-panel-reopen" type="button" aria-label="展开右侧面板" title="展开右侧面板" aria-controls="chatDetailsPanel" aria-expanded="false"><span class="chat-panel-icon" aria-hidden="true"></span><span class="chat-attention-badge" id="chatDetailsBadge" hidden></span></button>
+              <aside id="chatDetailsPanel" class="chat-sidebar chat-details" aria-label="会话详情与文件"><div id="chatDetailsResize" class="chat-sidebar-resize" role="separator" tabindex="0" aria-label="调整详情面板宽度" aria-orientation="vertical"></div>
+                <div class="chat-sidebar-head"><div class="chat-sidebar-tabs"><button id="chatSidebarTask" class="text-button" type="button">待办详情</button><button id="chatSidebarAuto" class="text-button" type="button">Auto 执行记录<span class="chat-attention-badge" id="chatAutoBadge" hidden></span></button><button id="chatSidebarConsultation" class="text-button" type="button">协同<span class="chat-attention-badge" id="chatConsultationBadge" hidden></span></button><button id="chatSidebarFiles" class="text-button" type="button">文件</button><button id="chatSidebarGit" class="text-button" type="button">Git</button></div><button id="chatDetailsClose" class="text-button" type="button">收起</button></div>
+                <div id="chatTaskOverview" hidden><div id="chatTaskIdentity" class="chat-native-identity" hidden></div></div>
+                <div id="chatTaskInspector" class="workspace-pane-scroll task-inspector chat-task-inspector" aria-label="当前会话待办详情" hidden></div>
+                <section id="chatAutoPanel" class="chat-inspector-content" aria-label="Auto 执行记录" hidden></section>
+                <section id="chatConsultationPanel" class="chat-inspector-content" aria-label="协同" hidden></section>
+                <section id="chatGitPanel" class="chat-git-panel" aria-label="工作区 Git 详情" hidden></section>
               </aside>
             </div>
           </section>
@@ -234,7 +239,7 @@
           <section id="ideaAddView" class="app-view" data-page-view="idea-add">
             <div class="product-intake-page">
               <header class="product-heading"><div><p class="eyebrow">IDEA</p><h1 id="ideaTitle">添加 Idea</h1><p id="ideaStatus">选择文件夹，或从空白开始。</p></div><button id="ideaBack" class="secondary-button" type="button">返回 Idea</button></header>
-              <div id="ideaStart" class="product-empty"><h2>把想法放进 ArcOrbit</h2><p>选择材料后，Agent 会开始阅读并准备接入方案；不会自动创建远端资源。</p><button id="ideaFolder" class="primary-button" type="button">选择文件夹</button><button id="ideaBlank" class="secondary-button" type="button">创建空白 Idea</button></div>
+              <div id="ideaStart" class="product-empty"><h2>把想法放进 ArcOrbit</h2><p>选择材料后，Agent 会开始阅读并准备接入方案；不会自动创建远端资源。</p><button id="ideaFolder" class="primary-button" type="button">选择文件夹</button><button id="ideaBlank" class="secondary-button" type="button">创建空白 Idea</button><form id="ideaGithubForm"><label class="product-field"><span>GitHub 仓库地址</span><input id="ideaGithubUrl" type="text" required placeholder="https://github.com/owner/repository" autocomplete="off" spellcheck="false"></label><p>先创建本机 Idea；选择正式目录并确认接入后下载仓库。</p><button id="ideaGithub" class="secondary-button" type="submit">从 GitHub 仓库创建</button><p id="ideaGithubError" role="alert"></p></form></div>
               <div id="ideaBody" class="product-intake-body hidden">
                 <section id="ideaEditor" class="product-editor" aria-label="Idea 内容与接入方案"></section>
                 <section class="product-conversation" aria-label="Idea Agent 协作">
@@ -249,7 +254,7 @@
           </section>
 
           <section id="organizationView" class="app-view" data-page-view="organization">
-            <div class="organization-center"><aside class="organization-scope-panel"><div><p class="eyebrow">GOVERNANCE SCOPE</p><h2>组织与产品</h2><p>项目遵循顶部产品范围</p></div><div class="organization-scope-actions"><button id="createOrganizationButton" class="secondary-button" type="button">新建组织</button><button id="joinByCodeButton" class="text-button" type="button">使用邀请码加入</button></div><div id="organizationScopeList" class="organization-scope-list"></div></aside><div class="page platform-page organization-main"><div class="page-heading split-heading"><div><p id="organizationEyebrow" class="eyebrow">ORGANIZATION</p><h1 id="organizationHeading">组织治理</h1><p id="organizationSummary">同步后显示组织、成员和项目全貌。</p></div><div id="organizationScopeActions" class="heading-actions"></div></div><div id="organizationTabs" class="organization-tabs"><button class="is-active" data-organization-section="overview" type="button">概览</button><button data-organization-section="members" type="button">成员</button><button data-organization-section="projects" type="button">项目</button></div><div id="organizationContent"></div></div></div>
+            <div class="organization-center"><aside class="organization-scope-panel"><div><p class="eyebrow">GOVERNANCE SCOPE</p><h2>组织与产品</h2><p>项目遵循顶部产品范围</p></div><div class="organization-scope-actions"><button id="createOrganizationButton" class="secondary-button" type="button">新建组织</button><button id="joinByCodeButton" class="text-button" type="button">使用邀请码加入</button></div><div id="organizationScopeList" class="organization-scope-list"></div></aside><div class="page platform-page organization-main"><div class="page-heading split-heading"><div><p id="organizationEyebrow" class="eyebrow">组织</p><h1 id="organizationHeading">组织治理</h1><p id="organizationSummary">同步后显示组织、成员和项目全貌。</p></div><div id="organizationScopeActions" class="heading-actions"></div></div><div id="organizationTabs" class="organization-tabs"><button class="is-active" data-organization-section="overview" type="button">概览</button><button data-organization-section="members" type="button">成员</button><button data-organization-section="projects" type="button">项目</button></div><div id="organizationContent"></div></div></div>
           </section>
 
           <section id="workView" class="app-view" data-page-view="work">
@@ -268,10 +273,18 @@
               </div>
 
               <div id="metricGrid" class="metric-grid"></div>
-              <div id="attentionHost"></div>
+              <div id="attentionHost"></div><div id="recoveryList" class="recovery-list"></div>
 
               <div class="command-grid">
                 <div class="command-main">
+                  <section id="automationDecisionReviews" class="panel-card" aria-labelledby="automationDecisionHeading">
+                    <div class="section-title-row">
+                      <h2 id="automationDecisionHeading" tabindex="-1">待复核的 Auto 决策</h2>
+                      <button class="text-button" type="button" data-decision-refresh>刷新</button>
+                    </div>
+                    <p class="automation-decision-status" role="status" data-decision-status hidden></p>
+                    <div data-decision-list></div>
+                  </section>
                   <section class="panel-card current-run-card">
                     <div class="section-title-row"><div><span class="section-icon">▶</span><div><h2>当前运行</h2><p>Runtime、Codex thread、Agent Loop 与 ledger 的收束状态</p></div></div><div id="currentRunActions"></div></div>
                     <div id="currentRunPanel" class="current-run-panel"></div>
@@ -314,6 +327,53 @@
 
           <section id="engineeringView" class="app-view" data-page-view="engineering"></section>
 
+          <section id="scheduledTasksView" class="app-view" data-page-view="scheduled" aria-labelledby="scheduledTitle">
+            <div class="page scheduled-page">
+              <header class="scheduled-heading">
+                <div><h1 id="scheduledTitle">定时任务</h1><p>由本机 ArcOrbit 触发和执行。</p></div>
+                <button type="button" class="primary-button" data-new>新建计划</button>
+              </header>
+              <p data-message role="status" class="scheduled-message"></p>
+              <div class="scheduled-grid">
+                <section class="panel-card scheduled-plans" aria-label="计划列表" data-plans></section>
+                <section class="panel-card scheduled-detail" aria-label="计划详情" data-plan-detail hidden></section>
+              </div>
+            </div>
+            <dialog class="app-dialog scheduled-editor" aria-labelledby="scheduledEditorTitle">
+              <form>
+                <h2 id="scheduledEditorTitle">新建定时计划</h2>
+                <label>计划名称<input name="name" required maxlength="120"></label>
+                <div class="scheduled-fields">
+                  <label>项目<select name="project" required></select></label>
+                  <div class="scheduled-field">执行工作区 <strong data-workspace></strong></div>
+                  <label>重复方式<select name="kind"><option value="once">一次</option><option value="weekly">每周重复</option></select></label>
+                  <label>日期<input name="date" type="date" required></label>
+                  <label>时间<input name="time" type="time" required></label>
+                  <label>时区<input name="zone" placeholder="Asia/Shanghai" required></label>
+                </div>
+                <fieldset hidden><legend>运行日</legend><div class="scheduled-weekdays">
+                  <label><input type="checkbox" name="weekday" value="1">周一</label>
+                  <label><input type="checkbox" name="weekday" value="2">周二</label>
+                  <label><input type="checkbox" name="weekday" value="3">周三</label>
+                  <label><input type="checkbox" name="weekday" value="4">周四</label>
+                  <label><input type="checkbox" name="weekday" value="5">周五</label>
+                  <label><input type="checkbox" name="weekday" value="6">周六</label>
+                  <label><input type="checkbox" name="weekday" value="7">周日</label>
+                </div></fieldset>
+                <label>任务内容<textarea name="content" rows="3" required></textarea></label>
+                <label>预期产物<textarea name="output" rows="2" required></textarea></label>
+                <label>完成条件<textarea name="completion" rows="2" required></textarea></label>
+                <label>执行说明（可选）<textarea name="instructions" rows="3" placeholder="可按步骤描述做法，或引用当前工作区可用的 Skill"></textarea></label>
+                <label class="scheduled-check"><input type="checkbox" name="allow_auto">允许本计划将待办交给 Auto</label>
+                <p role="alert" data-form-error></p>
+                <footer class="scheduled-actions">
+                  <button type="button" class="secondary-button" data-cancel>取消</button>
+                  <button type="submit" class="primary-button" name="save">保存计划</button>
+                </footer>
+              </form>
+            </dialog>
+          </section>
+
           <section id="taskView" class="app-view" data-page-view="tasks">
             <div class="page browser-page">
               <div class="page-heading split-heading"><div><p class="eyebrow">TASK BROWSER</p><h1 id="taskBrowserHeading">待处理</h1><p id="taskBrowserSummary">当前范围内的服务器任务</p></div><button id="backToCommandButton" class="secondary-button" type="button">返回自动化</button></div>
@@ -324,17 +384,9 @@
             </div>
           </section>
 
-          <section id="workbenchView" class="app-view" data-page-view="workbench">
-            <div class="workbench-layout">
-              <aside class="workbench-context"><button id="backFromWorkbenchButton" class="text-button" type="button">← 返回自动化</button><div class="workbench-side-controls"><span id="workbenchMode" class="status-pill pending_review">只读审查</span><button id="interveneCurrentButton" class="secondary-button hidden" type="button">介入当前运行</button></div><div id="workbenchExecutionActions"></div><div id="workbenchContext"></div></aside>
-              <section class="workbench-transcript"><div class="workbench-heading"><div><p class="eyebrow">INTERVENTION WORKBENCH</p><h1 id="workbenchTitle">人工介入</h1></div></div><div class="transcript-scroll-area"><div id="transcriptList" class="conversation-surface chat-transcript" aria-live="polite" aria-label="Automation 对话消息"></div><button id="jumpToLatestButton" class="chat-jump-latest hidden" type="button">回到最新 ↓</button></div><div id="interventionComposer" class="intervention-composer hidden"><textarea id="interventionInput" rows="4" placeholder="提供授权、事实或决策，并说明恢复条件…"></textarea><button id="submitInterventionButton" class="primary-button" type="button">提交并恢复自动化</button></div></section>
-              <aside class="workbench-evidence"><h3>执行全貌与证据</h3><div id="workbenchEvidence"></div></aside>
-            </div>
-          </section>
 
-          <section id="recoveryView" class="app-view" data-page-view="recovery">
-            <div class="page recovery-page"><div class="page-heading split-heading"><div><p class="eyebrow">AUTOMATION RECOVERY CENTER</p><h1>恢复一致性</h1><p>对齐服务器任务、本地 Runtime 和 ledger 证据后再恢复队列。</p></div><button id="backFromRecoveryButton" class="secondary-button" type="button">返回自动化</button></div><div id="recoveryList" class="recovery-list"></div></div>
-          </section>
+
+
         </div>
       </main>
     </div>
@@ -348,7 +400,7 @@
         <div class="settings-body"><nav class="settings-nav" aria-label="设置分类"><button type="button" data-settings-tab="account" aria-controls="settings-account">账户</button><button type="button" data-settings-tab="appearance" aria-controls="settings-appearance">外观</button><button type="button" data-settings-tab="runtime" aria-controls="settings-runtime">Codex</button><button type="button" data-settings-tab="source" aria-controls="settings-source">任务源</button><button type="button" data-settings-tab="network" aria-controls="settings-network">网络与代理</button><button type="button" data-settings-tab="workspace" aria-controls="settings-workspace">同步与反馈</button><button type="button" data-settings-tab="diagnostics" aria-controls="settings-diagnostics">运行诊断</button></nav><div class="settings-sections">
           <section id="settings-diagnostics" data-settings-page="diagnostics"><div id="stallDiagnostics" class="codex-settings-section"></div></section>
           <section id="settings-appearance" data-settings-page="appearance" class="appearance-settings-section"><h3>外观</h3><label class="field"><span>主题</span><select id="appearanceTheme"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label><p class="settings-lead">立即生效，仅保存在此设备。</p><p id="appearanceFeedback" role="status" aria-live="polite"></p></section>
-          <section id="settings-workspace" data-settings-page="workspace" class="codex-settings-section"><h3>同步与反馈</h3><p class="settings-note">主动同步当前账户的项目与事情。</p><div class="pw-settings-actions"><button id="workbenchSyncSettings" class="secondary-button" type="button">同步项目与事情</button><button id="workbenchFeedbackSettings" class="secondary-button" type="button">产品反馈</button></div><p id="settingsSyncFeedback" role="status" aria-live="polite"></p></section>
+          <section id="settings-workspace" data-settings-page="workspace" class="codex-settings-section"><h3>同步与反馈</h3><p class="settings-note">主动同步当前账户的项目与事情。</p><div class="workspace-settings-actions"><button id="workbenchSyncSettings" class="secondary-button" type="button">同步项目与事情</button><button id="workbenchFeedbackSettings" class="secondary-button" type="button">产品反馈</button></div><p id="settingsSyncFeedback" role="status" aria-live="polite"></p></section>
           <section id="settings-account" data-settings-page="account" class="account-settings-section">
             <h3>Workshop 账户</h3>
             <div class="account-card">
@@ -384,7 +436,20 @@
             <p id="codexCatalogFeedback" class="auth-feedback" role="status" aria-live="polite"></p>
             <div class="settings-actions"><button id="refreshCodexModelsButton" class="secondary-button" type="button">刷新清单</button></div>
             <p id="codexSettingsFeedback" class="auth-feedback" role="status" aria-live="polite"></p>
-</section><section id="settings-network" data-settings-page="network"><h3>网络与代理</h3><label class="toggle-row"><input id="codexProxyEnabled" type="checkbox"><span><strong>使用代理</strong><small>仅注入新启动的 Codex app-server run</small></span></label><label class="field"><span>代理地址</span><input id="codexProxyUrl" type="text" placeholder="http://127.0.0.1:7890"></label><div class="settings-actions"><button id="saveProxySettingsButton" class="primary-button" type="button">保存代理</button></div><p id="proxySettingsFeedback" role="status" aria-live="polite"></p></section>
+</section><section id="settings-network" data-settings-page="network"><h3>网络与代理</h3>
+<p>ArcOrbit 与每种 Agent 独立配置。“跟随系统”直接读取操作系统，不继承其他使用方的选择。</p>
+<fieldset><legend>ArcOrbit</legend><p>应用 API、同步、安装与更新下载。外部浏览器遵循浏览器自身设置。</p>
+<label class="field"><span>代理模式</span><select id="applicationProxyMode"><option value="system">跟随系统（默认）</option><option value="manual">手动代理</option><option value="direct">直连</option></select></label>
+<label class="field"><span>手动代理地址</span><input id="applicationProxyUrl" type="text" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:7890"></label>
+<p id="applicationProxyStatus" role="status" aria-live="polite"></p>
+<div class="settings-actions"><button id="saveApplicationProxyButton" class="primary-button" type="button">保存 ArcOrbit 代理</button><button id="testApplicationProxyButton" class="secondary-button" type="button">测试已保存配置</button></div><p id="applicationProxyFeedback" role="status" aria-live="polite"></p></fieldset>
+<fieldset><legend>Agent · Codex</legend><p>聊天、自动化、模型列表、Codex 登录与终端接管。保存后对新启动的进程生效，现有进程需要重新启动。</p>
+<label class="field"><span>代理模式</span><select id="codexProxyMode"><option value="system">跟随系统（默认）</option><option value="manual">手动代理</option><option value="direct">直连</option></select></label>
+<label class="field"><span>手动代理地址</span><input id="codexProxyUrl" type="text" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:7890"></label>
+<p id="codexProxyStatus" role="status" aria-live="polite"></p>
+<div class="settings-actions"><button id="saveProxySettingsButton" class="primary-button" type="button">保存 Codex 代理</button><button id="testCodexProxyButton" class="secondary-button" type="button">测试已保存配置</button></div><p id="proxySettingsFeedback" role="status" aria-live="polite"></p></fieldset>
+<button id="refreshSystemProxyButton" class="secondary-button" type="button">刷新系统代理</button><p>刷新不会改变配置。PAC 自动分流无法转换为固定 Agent 代理时会明确提示，不会自动退回直连。</p>
+</section>
         </div>
         </div>
       </section>
@@ -398,6 +463,7 @@
       </section>
     </div>
     <div id="toast" class="toast hidden" role="status"></div>
+    <script type="module" src="./workspace-layout.mjs"></script>
     <script type="module" src="./renderer.js"></script>
   </body>
 </html>

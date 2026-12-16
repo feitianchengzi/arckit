@@ -1,12 +1,12 @@
 # TestFlight 与合规
 
-## 默认 API 交付顺序
+## 交付核验与 API 补救顺序
 
-调用本 skill 已表达内部测试意图。不要再索取分发目标 prompt、建立渠道映射或等待用户配置 Cloud post-action。执行顺序：
+调用本 skill 已表达内部测试意图。无需再索取分发目标 prompt 或建立渠道映射。先按 cloud-version 配置并验证持久自动分发；下列入组 API 用于执行器实现、用户明确仅交付本次或本次补救，不替代自动化验收。执行顺序：
 1. 从目标 tag/SHA 对应 run 的 builds 关系取得 buildId，核对 app、平台及版本；不要取全应用最新 build 代替。
 2. 查询并复用/创建目标内部组；此步可在等待构建时先完成，保存 appId/groupId。
 3. 查询构建 processingState、expired、buildBetaDetail 和加密声明；VALID 且具备内部测试条件后继续。IN_BETA_TESTING 是成功状态，也接受可开始内测的状态，不要求未入组前已在测试。
-4. 查询组内 builds，按差集添加本次 build；回读确认。
+4. 查询组内 builds，优先核对执行器自动入组证据；仅在本次交付或明确补救路径中按差集添加 build 并回读，标记会话内补救。
 5. 查询组织成员、应用访问权限和目标 app/组已有 testers，按差集加入合格成员并检查邀请状态。
 6. 最终回读构建、组内 builds 和成员状态；零合格成员时报告未达到“有人可测试”的目标，询问指定测试成员，不扩大组织权限。
 
@@ -52,7 +52,7 @@
 ## 组与构建
 查询 app 的 betaGroups，匹配目标且 isInternalGroup=true、app 关系正确。无组时创建 name/isInternalGroup/app relationship，多合理候选未指定时询问。
 
-查询组 builds；目标已存在跳过，否则 POST /v1/betaGroups/{id}/relationships/builds，body 为 data 数组、元素 type=builds/id=已验证的本次 buildId。204 后回读组 builds 并检查 buildBetaDetail、expired。处理未完成/合规缺失的 409 先解决原因，不循环重试。
+查询组 builds；目标已存在跳过。持续自动化先观察执行器，不能在验收中抢先补写；需要本次 API 入组时才 POST /v1/betaGroups/{id}/relationships/builds，body 为 data 数组、元素 type=builds/id=已验证的本次 buildId。204 后回读组 builds 并检查 buildBetaDetail、expired。处理未完成/合规缺失的 409 先解决原因，不循环重试。
 
 ## 成员
 有明确名单按名单，默认 GET /v1/users 所有分页。按当前官方内部测试资格筛选 ACCOUNT_HOLDER、ADMIN、APP_MANAGER、DEVELOPER、MARKETING；对 allAppsVisible=false 查询 visibleApps，必须包含目标 app。不得扩大权限、创建组织账户或添加外部地址；跳过者列出原因。
@@ -65,7 +65,7 @@
 
 回读成员和邀请状态。已有成员不重复邀请；NOT_INVITED 先确认有可测试 build 并等待同步，必要时按官方 betaTesterInvitations 对该 app 请求一次并回读。不要循环重发，既有退出/移除意图需澄清后再邀请。
 
-完成分别报告入组、可测试、合规、成员和邀请。INVITED 不等于 ACCEPTED/INSTALLED，不能声称邮件已送达。共享配置不包含邮箱名单。
+分别报告入组、可测试、合规、成员、邀请以及入组执行者与证据；整体完成仍按 cloud-version 的持续自动化条件判断。INVITED 不等于 ACCEPTED/INSTALLED，不能声称邮件已送达。共享配置不包含邮箱名单。
 
 官方：
 - https://developer.apple.com/documentation/appstoreconnectapi/post-v1-betagroups-_id_-relationships-builds

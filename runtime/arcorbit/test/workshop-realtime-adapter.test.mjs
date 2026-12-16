@@ -24,6 +24,7 @@ class FakeWebSocket extends EventEmitter {
 test("realtime adapter replays a persisted cursor before accepting buffered live events", async () => {
   FakeWebSocket.instances = [];
   const invalidations = [];
+  const batches = [];
   const states = new Map([["12", { cursor: 40 }]]);
   const adapter = createWorkshopRealtimeAdapter({
     WebSocketImpl: FakeWebSocket,
@@ -31,12 +32,13 @@ test("realtime adapter replays a persisted cursor before accepting buffered live
       async realtimeConnection() { return { url: "wss://workshop.test/ws", protocols: ["workshop-ws"], headers: {} }; },
       async listProjectEvents(_projectId, { afterId }) {
         assert.equal(afterId, 40);
-        return { events: [{ id: 41, event: "task.updated" }], next_after_id: 41, latest_event_id: 41, has_more: false };
+        return { events: [{ id: 41, event: "consultation.changed" }], next_after_id: 41, latest_event_id: 41, has_more: false };
       }
     },
     readProjectState: async (projectId) => states.get(String(projectId)),
     writeProjectState: async (projectId, update) => states.set(String(projectId), { ...(states.get(String(projectId)) || {}), ...update }),
     onInvalidate: async (projectId, details) => invalidations.push({ projectId: String(projectId), ...details }),
+    onEvents: async (_stream, events) => batches.push(events.map(event => event.id)),
     setTimer(callback) { callback(); return 1; },
     clearTimer() {}
   });
@@ -51,6 +53,8 @@ test("realtime adapter replays a persisted cursor before accepting buffered live
   await new Promise((resolve) => setImmediate(resolve));
 
   assert.deepEqual(invalidations.map((item) => item.reason), ["replay", "event"]);
+  assert.deepEqual(invalidations.map((item) => item.event_types), [["consultation.changed"], ["task.created"]]);
+  assert.deepEqual(batches, [[41], [42]]);
   assert.equal(states.get("12").cursor, 42);
   assert.equal(states.get("12").state, "connected");
   assert.equal(states.get("12").last_event_at, "2026-08-22T00:00:00.000Z");
@@ -293,5 +297,123 @@ test("realtime adapter rejects an ambiguous unversioned handshake that advertise
   assert.equal(cursorReads, 0);
   assert.equal(socket.closed, true);
   assert.equal(writes.some((update) => update.state === "degraded"), true);
+  adapter.stop();
+});
+
+test("snapshot 429 keeps the socket open, grows retry delay, and commits cursor only on recovery", async () => {
+  FakeWebSocket.instances = [];
+  const timers = [], states = [];
+  let attempts = 0;
+  const adapter = createWorkshopRealtimeAdapter({
+    WebSocketImpl: FakeWebSocket, random: () => 0, nowMs: () => 0,
+    taskSource: { async realtimeConnection() { return { url: 'wss://fixture.test', protocols: [], headers: {} }; } },
+    readProjectState: async () => ({ cursor: 0 }),
+    writeProjectState: async (_id, state) => states.push(state),
+    onInvalidate: async () => { if (++attempts < 3) throw Object.assign(Error('limited'), { status: 429, retryAt: 1000 }); },
+    setTimer: (fn, ms) => { const t = { fn, ms }; timers.push(t); return t; }, clearTimer() {}
+  });
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  await adapter.updateProjects(['1']); await tick();
+  const socket = FakeWebSocket.instances[0]; socket.emit('open');
+  socket.message({ schema_version: 1, event: 'system.connected', data: { latest_event_id: 7 } });
+  await tick(); assert.equal(socket.closed, false); assert.equal(states.some(s => s.cursor === 7), false);
+  assert.equal(states.some(s => s.state === "degraded" && s.connection_status === "connected"), true);
+  assert.equal(timers[0].ms, 1000); timers.shift().fn(); await tick();
+  assert.equal(timers[0].ms, 2000); assert.equal(socket.closed, false);
+  timers.shift().fn(); await tick();
+  assert.equal(attempts, 3); assert.equal(states.some(s => s.cursor === 7 && s.state === 'connected' && s.retry_at === ''), true);
+  assert.equal(FakeWebSocket.instances.length, 1); adapter.stop();
+});
+
+test('events arriving during cooldown remain serial and stop cancels pending retry', async () => {
+  FakeWebSocket.instances = [];
+  const timers = new Set(), states = [];
+  let calls = 0;
+  const adapter = createWorkshopRealtimeAdapter({
+    WebSocketImpl: FakeWebSocket, random: () => 0, nowMs: () => 0,
+    taskSource: { async realtimeConnection() { return { url: 'wss://fixture.test', protocols: [], headers: {} }; } },
+    readProjectState: async () => ({ cursor: 1 }), writeProjectState: async (_id, s) => states.push(s),
+    onInvalidate: async () => { calls++; throw Object.assign(Error('limited'), { status: 429, retryAt: 5000 }); },
+    setTimer: (fn, ms) => { const t = { fn, ms }; timers.add(t); return t; }, clearTimer: t => timers.delete(t)
+  });
+  const tick = () => new Promise(r => setImmediate(r));
+  await adapter.updateProjects(['1']); await tick();
+  const socket = FakeWebSocket.instances[0]; socket.emit('open');
+  socket.message({ schema_version: 1, event: 'system.connected', data: { latest_event_id: 1 } }); await tick();
+  socket.message({ id: 2, event: 'task.updated' });
+  const first = [...timers][0]; timers.delete(first); const flushing = first.fn(); await tick();
+  assert.equal(calls, 1); assert.equal(socket.closed, false);
+  socket.message({ id: 3, event: 'task.updated' }); await tick();
+  assert.equal(timers.size, 1); assert.equal([...timers][0].ms, 5000);
+  assert.equal(states.some(s => s.cursor > 1), false);
+  adapter.stop(); await flushing; await tick();
+  assert.equal(timers.size, 0); assert.equal(calls, 1); assert.equal(states.some(s => s.cursor > 1), false);
+});
+
+test('events accumulated during 429 are drained in order after recovery', async () => {
+  FakeWebSocket.instances = []; const timers = new Set(), states = []; let calls = 0;
+  const adapter = createWorkshopRealtimeAdapter({ WebSocketImpl: FakeWebSocket, random: () => 0, nowMs: () => 0,
+    taskSource: { async realtimeConnection() { return { url: 'wss://fixture.test', protocols: [], headers: {} }; } },
+    readProjectState: async () => ({ cursor: 1 }), writeProjectState: async (_id, s) => states.push(s),
+    onInvalidate: async () => { if (++calls === 1) throw Object.assign(Error('limited'), { status: 429, retryAt: 5000 }); },
+    setTimer: (fn, ms) => { const t = { fn, ms }; timers.add(t); return t; }, clearTimer: t => timers.delete(t) });
+  const tick = () => new Promise(r => setImmediate(r));
+  const fire = () => { const t = [...timers][0]; timers.delete(t); return t.fn(); };
+  await adapter.updateProjects(['1']); await tick(); const socket = FakeWebSocket.instances[0]; socket.emit('open');
+  socket.message({ schema_version: 1, event: 'system.connected', data: { latest_event_id: 1 } }); await tick();
+  socket.message({ id: 2, event: 'task.updated' }); const flush = fire(); await tick();
+  socket.message({ id: 3, event: 'task.updated' }); assert.equal(timers.size, 1);
+  fire(); await flush; await tick(); assert.equal(states.filter(s => s.cursor).at(-1).cursor, 2);
+  await fire(); await tick(); assert.equal(states.filter(s => s.cursor).at(-1).cursor, 3);
+  assert.equal(calls, 3); assert.equal(socket.closed, false); adapter.stop();
+});
+
+test('stop publishes disconnected idle and ignores a previous generation write failure', async () => {
+  FakeWebSocket.instances = [];
+  let rejectWrite;
+  const blocked = new Promise((_resolve, reject) => { rejectWrite = reject; });
+  const events = [], states = [];
+  let writes = 0;
+  const adapter = createWorkshopRealtimeAdapter({
+    WebSocketImpl: FakeWebSocket,
+    taskSource: { async realtimeConnection() { return { url: 'wss://fixture.test', protocols: [], headers: {} }; } },
+    readProjectState: async () => ({}),
+    writeProjectState: async (_id, state) => { if (++writes === 1) await blocked; states.push(state); },
+    onInvalidate: async () => {}
+  });
+  adapter.onEvent(event => events.push(event));
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  await adapter.updateProjects(['1']); await tick();
+  const socket = FakeWebSocket.instances[0]; socket.emit('open');
+  assert.equal(events.at(-1).connection_status, 'connected');
+  adapter.stop();
+  assert.equal(socket.closed, true);
+  assert.equal(events.at(-1).state, 'idle');
+  assert.equal(events.at(-1).connection_status, 'disconnected');
+  rejectWrite(new Error('old write failed'));
+  await tick(); await tick();
+  assert.equal(events.some(event => event.error === 'old write failed'), false);
+  assert.equal(states.at(-1).state, 'idle');
+  assert.equal(states.at(-1).connection_status, 'disconnected');
+  assert.equal(states.at(-1).retry_at, '');
+});
+
+test('event refresh failure persists disconnected error without advancing the cursor', async () => {
+  FakeWebSocket.instances = []; const timers = new Set(), states = [];
+  const adapter = createWorkshopRealtimeAdapter({ WebSocketImpl: FakeWebSocket, random: () => 0,
+    taskSource: { async realtimeConnection() { return { url: 'wss://fixture.test', protocols: [], headers: {} }; } },
+    readProjectState: async () => ({ cursor: 1 }), writeProjectState: async (_id, state) => states.push(state),
+    onInvalidate: async () => { throw new Error('refresh offline'); },
+    setTimer: (fn, ms) => { const timer = { fn, ms }; timers.add(timer); return timer; }, clearTimer: timer => timers.delete(timer) });
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  await adapter.updateProjects(['1']); await tick();
+  const socket = FakeWebSocket.instances[0]; socket.emit('open');
+  socket.message({ schema_version: 1, event: 'system.connected', data: { latest_event_id: 1 } }); await tick();
+  socket.message({ id: 2, event: 'task.updated' });
+  const timer = [...timers][0]; timers.delete(timer); await timer.fn(); await tick();
+  assert.equal(socket.closed, true);
+  assert.equal(states.some(state => state.state === 'degraded' && state.connection_status === 'disconnected' && state.error === 'refresh offline'), true);
+  assert.equal(states.some(state => state.cursor === 2), false);
+  assert.equal(timers.size, 1);
   adapter.stop();
 });

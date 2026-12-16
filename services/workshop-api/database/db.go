@@ -183,8 +183,11 @@ func Migrate(db *gorm.DB) error {
 		&models.ProjectMember{},
 		&models.ProjectInvitation{},
 		&models.Task{},
+		&models.ScheduledTaskDispatch{},
 		&models.Tag{},
 		&models.TaskAttachment{},
+		&models.TaskConsultation{},
+		&models.TaskConsultationMessage{},
 		&models.Feedback{},
 		&models.FeedbackMessage{},
 		&models.FeedbackMessageAttachment{},
@@ -197,6 +200,7 @@ func Migrate(db *gorm.DB) error {
 		&models.FeedbackConclusionResponse{},
 		&models.ProjectFeedbackAccessKey{},
 		&models.ProjectEvent{},
+		&models.ConsultationEvent{},
 		&models.TaskNotificationPreference{},
 	)
 }
@@ -344,6 +348,24 @@ func ValidateRuntimeSchema(db *gorm.DB) error {
 	}
 	if !migrator.HasIndex(&models.ProjectEvent{}, "idx_project_events_project_cursor") {
 		return fmt.Errorf("required project event cursor index is missing; run the migrate command before starting the service")
+	}
+	for _, column := range []string{"id", "user_id", "project_id", "data", "created_at"} {
+		if !migrator.HasColumn(&models.ConsultationEvent{}, column) {
+			return fmt.Errorf("required consultation_events column %s is missing; run the migrate command before starting the service", column)
+		}
+	}
+	if !migrator.HasIndex(&models.ConsultationEvent{}, "idx_consultation_events_inbox") {
+		return fmt.Errorf("required consultation inbox index is missing; run the migrate command before starting the service")
+	}
+	for _, model := range []interface{}{&models.TaskConsultation{}, &models.TaskConsultationMessage{}} {
+		if !migrator.HasTable(model) {
+			return fmt.Errorf("required consultation tables are missing; run the migrate command before starting the service")
+		}
+	}
+	if !migrator.HasIndex(&models.TaskConsultation{}, "uniq_consultation_create") ||
+		!migrator.HasIndex(&models.TaskConsultationMessage{}, "uniq_consultation_reply") ||
+		!migrator.HasIndex(&models.TaskConsultationMessage{}, "uniq_consultation_sequence") {
+		return fmt.Errorf("required consultation indexes are missing; run the migrate command before starting the service")
 	}
 	emailNotificationsEnabled, _ := strconv.ParseBool(strings.TrimSpace(os.Getenv("FEEDBACK_EMAIL_NOTIFICATIONS_ENABLED")))
 	if emailNotificationsEnabled {

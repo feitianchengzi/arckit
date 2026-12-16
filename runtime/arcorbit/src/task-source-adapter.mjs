@@ -1,7 +1,9 @@
+import { createHash } from "node:crypto";
 import { createWorkshopPlatformAdapter } from "./workshop-platform-adapter.mjs";
 import { signFeedbackAttachmentUrl, uploadFeedbackAttachmentWithPolicy } from "./feedback-v2-attachment-access.mjs";
 import { signWorkTaskAttachmentUrl, uploadWorkTaskAttachmentResource } from "./work-task-attachment-resource.mjs";
 import { taskDisplayTitle } from "./task-display-title.mjs";
+import { createWorkshopRequestScheduler } from "./workshop-request-scheduler.mjs";
 
 export const TASK_STATES = Object.freeze([
   "pending_review",
@@ -37,10 +39,13 @@ export function createWorkshopTaskSource({
   saveSettings,
   fetchImpl = globalThis.fetch,
   now = () => Date.now(),
+  requestSchedulerOptions = {},
   feedbackV2ProjectIds = process.env.ARCORBIT_FEEDBACK_V2_PROJECT_IDS || "*",
   feedbackV2NotificationProjectIds = process.env.ARCORBIT_FEEDBACK_V2_NOTIFICATION_PROJECT_IDS || "*"
 }) {
   let config = normalizeTaskSourceSettings(settings);
+  const cooldowns = new Map();
+  const requestScheduler = createWorkshopRequestScheduler(requestSchedulerOptions);
   let refreshPromise = null;
   let startupRecoveryPromise = null;
   let startupRecoveryAttempted = false;
@@ -233,9 +238,15 @@ export function createWorkshopTaskSource({
     return versionedRequest("v2", path, options);
   }
 
-  async function versionedRequest(version, path, { method = "GET", query = {}, body, expectedVersion = "" } = {}) {
+  async function versionedRequest(version, path, { method = "GET", query = {}, body, expectedVersion = "", accountScope = "" } = {}) {
+    const assertScope = current => {
+      if (accountScope && accountScope !== `${current.base_url}:${current.user_id}`) {
+        throw new TaskSourceError("Workshop 账号已变化，请重新发起。", { code: "account_changed" });
+      }
+    };
     let current = await loadConfig();
     assertTaskSourceEnabled(current);
+    assertScope(current);
     if (current.auth_mode === "nebula" && sessionInactive(current, now())) {
       await expireSession(current, "Workshop 登录已超过七天未活动，请重新登录。");
       throw new TaskSourceError("Workshop 登录已超过七天未活动，请重新登录。", { code: "unauthenticated" });
@@ -243,6 +254,7 @@ export function createWorkshopTaskSource({
     if (current.auth_mode === "nebula" && tokenExpiresSoon(current, now())) {
       current = await refreshNebulaToken();
     }
+    assertScope(current);
     assertAuthenticated(current);
     let result = await fetchJson(buildBusinessUrl(current, path, query, version), {
       method,
@@ -251,6 +263,7 @@ export function createWorkshopTaskSource({
     });
     if (result.response.status === 401 && current.auth_mode === "nebula" && current.refresh_token) {
       current = await refreshNebulaToken();
+      assertScope(current);
       result = await fetchJson(buildBusinessUrl(current, path, query, version), {
         method,
         headers: buildHeaders(current, body !== undefined, expectedVersion),
@@ -267,6 +280,10 @@ export function createWorkshopTaskSource({
   }
 
   async function realtimeConnection(projectId) {
+    return websocketConnection(`/projects/${encodeURIComponent(projectId)}/ws`);
+  }
+
+  async function websocketConnection(path, accountScope = '') {
     let current = await loadConfig();
     assertTaskSourceEnabled(current);
     if (current.auth_mode === "nebula" && sessionInactive(current, now())) {
@@ -277,7 +294,10 @@ export function createWorkshopTaskSource({
       current = await refreshNebulaToken();
     }
     assertAuthenticated(current);
-    const httpUrl = buildBusinessUrl(current, `/projects/${encodeURIComponent(projectId)}/ws`, {});
+    if (accountScope && accountScope !== `${current.base_url}:${current.user_id}`) {
+      throw new TaskSourceError('Workshop 账号已变化，请重新发起。', { code: 'account_changed' });
+    }
+    const httpUrl = buildBusinessUrl(current, path, {});
     httpUrl.protocol = httpUrl.protocol === "https:" ? "wss:" : "ws:";
     const bearer = ["nebula", "bearer"].includes(current.auth_mode) && current.access_token
       ? `${current.token_type || "Bearer"} ${current.access_token}`
@@ -308,6 +328,19 @@ export function createWorkshopTaskSource({
   }
 
   async function fetchJson(url, { method, headers, body }) {
+    const origin = new URL(url).origin;
+    const blockedUntil = cooldowns.get(origin) || 0;
+    if (blockedUntil > now()) throw rateLimitError(blockedUntil);
+    const epoch = authEpoch;
+    return requestScheduler.run(origin, () => {
+      if (epoch !== authEpoch) throw new TaskSourceError("Workshop 会话已变化。", { code: "unauthenticated" });
+      return fetchScheduledJson(url, { method, headers, body }, origin);
+    });
+  }
+
+  async function fetchScheduledJson(url, { method, headers, body }, origin) {
+    const blockedUntil = cooldowns.get(origin) || 0;
+    if (blockedUntil > now()) throw rateLimitError(blockedUntil);
     let response;
     try {
       response = await fetchImpl(url, {
@@ -321,7 +354,30 @@ export function createWorkshopTaskSource({
         details: error
       });
     }
+    if (response.status === 429) {
+      const raw = response.headers?.get?.("retry-after");
+      const seconds = raw && /^\d+(?:\.\d+)?$/.test(raw.trim()) ? Number(raw) : NaN;
+      const date = raw ? Date.parse(raw) : NaN;
+      const deadline = Number.isFinite(seconds) ? now() + seconds * 1000
+        : Number.isFinite(date) ? date : now() + 30_000;
+      const retryAt = Math.max(cooldowns.get(origin) || 0, now() + 1000, deadline);
+      cooldowns.set(origin, retryAt);
+      requestScheduler.rateLimited(origin, rateLimitError(retryAt, raw));
+      // Consume the body so the connection remains reusable; its content is not logged.
+      await readPayload(response);
+      throw rateLimitError(retryAt, raw);
+    }
     return { response, payload: await readPayload(response) };
+  }
+
+  function rateLimitError(retryAt, retryAfter = null) {
+    const error = new TaskSourceError("请求过于频繁，正在等待同步恢复。", {
+      code: "rate_limited", status: 429,
+      details: { retry_at: retryAt, retry_after: retryAfter }
+    });
+    error.retryAt = retryAt;
+    error.retryAfterMs = Math.max(0, retryAt - now());
+    return error;
   }
 
   async function listProjects() {
@@ -386,7 +442,20 @@ export function createWorkshopTaskSource({
     loginWithCode,
     logout,
     getAuthStatus,
+    async getDirectoryCacheKey() {
+      const current = normalizeTaskSourceSettings(await loadConfig());
+      // Internal opaque cache key, never a display identity or an auth token.
+      return createHash("sha256").update(JSON.stringify([
+        authEpoch, current.base_url, current.service_name, current.auth_mode,
+        current.user_id, current.username, current.session_id,
+        current.access_token, current.refresh_token
+      ])).digest("hex");
+    },
 	realtimeConnection,
+    consultationRealtimeConnection: accountScope => websocketConnection('/task-consultations/ws', accountScope),
+    listConsultationEvents: (accountScope, { afterId, limit }) => request('/task-consultations/events', {
+      accountScope, query: { after_id: afterId, limit },
+    }),
 	async listProjectEvents(projectId, { afterId = 0, limit = 500 } = {}) {
 		return request(`/projects/${encodeURIComponent(projectId)}/events`, {
 			query: { after_id: afterId, limit }

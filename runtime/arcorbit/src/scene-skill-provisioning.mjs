@@ -45,12 +45,19 @@ export function createSceneSkillProvisioningManager(options) {
     }
   });
   return { catalog, check, apply, getSnapshot: () => structuredClone(state), onEvent: listener => { listeners.add(listener); return () => listeners.delete(listener); }, waitForIdle: () => operation,
-    assertReady: projectRoot => exclusive(() => {
+    assertReady: projectRoot => exclusive(async () => {
+      // Workspaces can be added after startup. Refresh evidence without installing
+      // skills or applying the migration plan, and retain previously checked roots.
+      if (projectRoot && state.status === 'ready' && !projectRoots.includes(projectRoot)) {
+        await checkUnlocked({ projectRoot: [...projectRoots, projectRoot], quiet: true });
+      }
       if (!projectRoot || state.status !== 'ready' || !projectRoots.includes(projectRoot)) {
-        const error = new Error('技能环境尚未就绪，请重新检查本地环境。');
+        const detail = !projectRoot ? '当前会话缺少项目目录。' : state.error?.message || (state.status === 'needs-install' ? '内置技能有待确认的安装或更新，请在环境检查中查看并确认清单。' : '请在环境检查中重新检查本地环境。');
+        const error = new Error(`技能环境尚未就绪：${detail}`);
         error.code = 'SETUP_NOT_READY';
         error.stage = 'preflight';
         error.readiness_status = state.status;
+        error.readiness_error = state.error || null;
         throw error;
       }
       return structuredClone(state);

@@ -1,6 +1,6 @@
 export const CHAT_SESSION_PREVIEW_LIMIT = 5;
 
-// Immutable identity/creation keys keep refreshes and active turns from moving rows.
+// Only a submitted message changes recency; metadata and selection do not move rows.
 export function groupChatSessions({ sessions = [], projects = [] } = {}) {
   const projectsById = new Map(projects.map(project => [String(project.id || ''), project]));
   const groups = new Map(projects.map(project => [String(project.id), {
@@ -18,7 +18,7 @@ export function groupChatSessions({ sessions = [], projects = [] } = {}) {
   }
   return [...groups.values()].sort((a, b) => a.project_id.localeCompare(b.project_id))
     .map(group => ({ ...group, sessions: group.sessions.slice().sort((a, b) =>
-      String(b.created_at || '').localeCompare(String(a.created_at || ''))
+      String(b.last_message_at || b.created_at || '').localeCompare(String(a.last_message_at || a.created_at || ''))
       || String(a.id || '').localeCompare(String(b.id || ''))) }));
 }
 

@@ -1,3 +1,4 @@
+import { mergeNetworkSettings, normalizeNetworkSettings, proxyEnvironment } from './network-settings.mjs';
 import { createRunInputQueue, readRunInputs } from './run-input-queue.mjs';
 import { createRunArchiveIndex } from './desktop/run-archive-index.mjs';
 import { acquireTaskTurn } from './workbench/task-turn-lock.mjs';
@@ -61,6 +62,7 @@ export function createDesktopRunManager({
   runtimeHost = null,
   resolveSceneSkills = async () => null,
   getTaskAgentEnvironment = async () => ({}),
+  getTaskChatAccountScope = async () => "",
   ensureProject = ensureArckitProject
 }) {
   const emitter = new EventEmitter();
@@ -495,6 +497,8 @@ export function createDesktopRunManager({
     return entry;
   }
 
+  async function getInternalSettings() { return queryControlStore(state => structuredClone(state.settings)); }
+
   async function getSettings() {
     return queryControlStore(state => publicSettings(state.settings));
   }
@@ -505,7 +509,7 @@ export function createDesktopRunManager({
       const executable = normalizeCodexExecutable(getCodexExecutable());
       return await queryModelCatalog({
         command: executable.command, cwd: runtimeCwd,
-        env: buildRuntimeEnv(prependRuntimePath({ ...process.env }, executable.pathEntries), settings)
+        env: await buildRuntimeEnv(prependRuntimePath({ ...process.env }, executable.pathEntries), settings)
       });
     } catch {
       return { status: "unavailable", models: [], message: "暂时无法获取 Codex 清单，可手动输入 Model 和 Level，或稍后重试。" };
@@ -575,10 +579,8 @@ export function createDesktopRunManager({
           chat: { ...store.settings?.codex?.chat, ...input.codex?.chat },
           automation: { ...store.settings?.codex?.automation, ...input.codex?.automation }
         },
-        codex_proxy: {
-          ...store.settings?.codex_proxy,
-          ...input.codex_proxy
-        },
+        network: input.network ? mergeNetworkSettings(store.settings, input.network)
+          : input.codex_proxy ? normalizeNetworkSettings({ codex_proxy: input.codex_proxy }) : normalizeNetworkSettings(store.settings),
         task_source: taskSource
       });
       store.settings = nextSettings;
@@ -723,11 +725,14 @@ export function createDesktopRunManager({
   }
 
   async function startRunUnlocked(input) {
-    const store = await readStore();
+    const view = await captureStateView();
+    const store = structuredClone(view.state);
+    const agentNetworkEnv = await buildRuntimeEnv({ ...process.env }, store.settings);
     const project = store.projects.find((item) => item.id === input.projectId);
     if (!project) {
       throw new Error("Select a project before starting a run.");
     }
+    const taskChatAccount = input.taskId && !input.dryRun ? await getTaskChatAccountScope(view) : "";
     const codexExecutable = input.dryRun ? null : normalizeCodexExecutable(getCodexExecutable());
     const initialization = await ensureProject({
       projectRoot: project.path,
@@ -777,8 +782,7 @@ export function createDesktopRunManager({
       thread_binding_file: threadBindingFile,
       operator: "desktop",
       adapter: input.dryRun ? "dry-run" : input.adapter || "codex-app-server",
-      codex_proxy_enabled: Boolean(store.settings?.codex_proxy?.enabled),
-      codex_proxy_url: store.settings?.codex_proxy?.enabled ? store.settings?.codex_proxy?.url || "" : "",
+      agent_proxy_mode: normalizeNetworkSettings(store.settings).agents.codex.mode,
       max_agent_repair_attempts: nonNegativeInteger(input.maxAgentRepairAttempts, 2),
       runtime_context: normalizeRuntimeContext(input.runtimeContext),
       scene_skill_binding_file: sceneSkillBindingFile,
@@ -813,7 +817,16 @@ export function createDesktopRunManager({
     run.activity = { ...createRunActivity(run), project_id: run.project_id, session_id: run.session_id };
 
     await updateStore((draft) => {
-      getSession(draft, project.id, run.session_id).updated_at = run.started_at;
+      const session = getSession(draft, project.id, run.session_id);
+      session.updated_at = run.started_at;
+      if (taskChatAccount && session.kind === "automation-task" && String(session.task_id) === run.task_id
+        && draft.automation.project_bindings?.[session.remote_project_id] === project.id
+        && (!session.workbench_account_scope || session.workbench_account_scope === taskChatAccount)) {
+        if (session.chat_hidden || !session.last_message_at) session.last_message_at = run.started_at;
+        session.workbench_account_scope = taskChatAccount;
+        session.chat_hidden = false;
+        session.chat_has_messages = true;
+      }
       draft.runs.unshift(storedRunRecord({
         ...run,
         run_summary: projectRunSummary(run, run.activity)
@@ -852,17 +865,17 @@ export function createDesktopRunManager({
       args.push("--model", run.model, "--reasoning-effort", run.reasoning_effort);
     }
 
-    const taskAgentEnv = await getTaskAgentEnvironment({ projectId: project.id, taskId: run.task_id, runId: run.id });
+    const taskAgentEnv = await getTaskAgentEnvironment({ projectId: project.id, taskId: run.task_id, runId: run.id, mode:'auto', brief_snapshot:run.runtime_context?.brief_snapshot });
     const child = host.spawn(runtimeBin, args, {
       cwd: runtimeCwd,
       stdio: ["pipe", "pipe", "pipe"],
       detached: process.platform !== "win32",
-      env: buildRuntimeEnv(prependRuntimePath({
-        ...process.env,
-        ...taskAgentEnv,
+      env: prependRuntimePath({
+        ...agentNetworkEnv,
+        ...proxyEnvironment(taskAgentEnv, { proxies: {} }),
         FORCE_COLOR: "0",
         ARCORBIT_EXECUTION_CONTROL_FILE: run.execution_control_file
-      }, codexExecutable?.pathEntries), store.settings)
+      }, codexExecutable?.pathEntries)
     });
 
     const activeRun = {
@@ -870,6 +883,7 @@ export function createDesktopRunManager({
       run,
       lifecycleRunSpan,
       stdout: "",
+      stderrDiagnostic: "",
       aborting: false,
       eventWrite: Promise.resolve(),
       persistedMessageRevisions: new Map([[run.activity.messages[0].id, run.activity.messages[0].revision]]),
@@ -899,6 +913,7 @@ export function createDesktopRunManager({
       stderrLineBuffer = lines.pop() || "";
       for (const line of lines.filter(Boolean)) {
         const parsed = parseEventLine(line);
+        if(!parsed?.event) activeRun.stderrDiagnostic=(activeRun.stderrDiagnostic+line+'\n').slice(-16000);
         recordChildLifecycleEvent(run, parsed?.event);
         applyRunEvent(run, { line, parsed });
         const event = parsed?.event;
@@ -938,6 +953,7 @@ export function createDesktopRunManager({
         const line = stderrLineBuffer;
         stderrLineBuffer = "";
         const parsed = parseEventLine(line);
+        if(!parsed?.event) activeRun.stderrDiagnostic=(activeRun.stderrDiagnostic+line+'\n').slice(-16000);
         recordChildLifecycleEvent(run, parsed?.event);
         applyRunEvent(run, { line, parsed });
         const event = parsed?.event;
@@ -979,6 +995,10 @@ export function createDesktopRunManager({
       active.activityEmitTimer = null;
     }
     const { run } = active;
+    if (active.stderrDiagnostic) {
+      await appendText(run.error_file, active.stderrDiagnostic);
+      if (status === "failed" && !errorMessage) errorMessage = active.stderrDiagnostic.trim();
+    }
     if (stdout.trim() && status !== "aborted") {
       await writeFile(run.result_file, stdout, "utf8");
     }
@@ -998,7 +1018,7 @@ export function createDesktopRunManager({
         errorMessage = semanticFailure;
       }
     }
-    if (errorMessage) {
+    if (errorMessage && errorMessage !== active.stderrDiagnostic.trim()) {
       await appendText(run.error_file, `${errorMessage}\n`);
     }
     if (active.aborting) {
@@ -1123,7 +1143,7 @@ export function createDesktopRunManager({
       if (!message) throw new Error('Steer message is required.');
       const receipt = await active.inputs.enqueue({
         client_request_id: control.request_id || randomUUID(), content: message,
-        prompt: control.prompt || message, native_context: control.native_context,
+        source: control.source, prompt: control.prompt || message, native_context: control.native_context,
         run_id: runId, session_id: active.run.session_id, task_id: active.run.task_id
       });
       return { ok: true, delivery: receipt };
@@ -1376,6 +1396,7 @@ export function createDesktopRunManager({
     warmRunSummaryIndex,
     readRunResult,
     taskConversationHistory,
+    currentRunChatInstruction: runId => activeRuns.get(runId)?.inputs.currentChatInstruction(),
     taskConversationRun,
     getTaskThreadBinding,
     bindTaskThread,
@@ -1388,6 +1409,7 @@ export function createDesktopRunManager({
     listMessages,
     addMessage,
     getSettings,
+    getInternalSettings,
     listCodexModels,
     getTaskSourceSettings,
     replaceTaskSourceSettings,

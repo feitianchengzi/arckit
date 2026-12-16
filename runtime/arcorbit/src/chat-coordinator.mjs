@@ -1,3 +1,6 @@
+import { AUTO_START_AUTHORIZATION } from './chat-auto-mode.mjs';
+import { resolveProcessProxy } from './network-context.mjs';
+import { proxyEnvironment } from './network-settings.mjs';
 import { normalizeChatContext } from './chat-context.mjs';
 import {
   normalizeCodexExecutionSettings,
@@ -5,10 +8,12 @@ import {
   validateCodexExecutionSettingsPatch
 } from "./codex-model-settings.mjs";
 import { createHash, randomUUID } from "node:crypto";
+import { scheduledRequestId } from "./scheduling/result.mjs";
+import { taskTurnOwner } from "./workbench/task-turn-lock.mjs";
 import { EventEmitter } from "node:events";
 import { resolve } from "node:path";
 import { createCodexAppServerAdapter } from "../adapters/codex-app-server-adapter.mjs";
-import { buildRuntimeEnv, deleteProjectSession, findSessionById } from "./desktop/desktop-store.mjs";
+import { deleteProjectSession, findSessionById } from "./desktop/desktop-store.mjs";
 
 const ACTIVE_STATUSES = new Set(["starting", "running", "waiting_approval", "interrupting"]);
 
@@ -91,7 +96,7 @@ export function createChatCoordinator({
     const store = await (runManager.readDesktopChatSnapshotStore?.(input) || readChatStore());
     const sessions = Object.values(store.sessions || {}).flat()
       .filter((session) => accepts(session) && (!session.chat_hidden || (includeHidden && session.id === input.session_id)))
-      .sort((left, right) => String(right.created_at || "").localeCompare(String(left.created_at || "")) || String(left.id).localeCompare(String(right.id)));
+      .sort((left, right) => String(right.last_message_at || right.created_at || "").localeCompare(String(left.last_message_at || left.created_at || "")) || String(left.id).localeCompare(String(right.id)));
     const accessContext={store};
     const allowed = await Promise.all(sessions.map(session => authorizeSession(session,accessContext)));
     for(let i=sessions.length-1;i>=0;i--)if(!allowed[i])sessions.splice(i,1);
@@ -114,6 +119,7 @@ export function createChatCoordinator({
       messages: selected ? projectedSessionMessages(store.messages?.[selected.id] || [], liveMessages.get(selected.id)).map(publicMessage) : [],
       pending_approvals: pendingApprovals,
       draft: {
+        auto_associate_task:(selected || store.chat?.draft)?.auto_associate_task !== false,
         project_id: String(selected?.project_id || store.chat?.draft?.project_id || ""),
         text: String(selected ? selected.draft || "" : store.chat?.draft?.text || ""),
         native_context: normalizeChatContext(selected ? selected.native_context : store.chat?.draft?.native_context),
@@ -156,6 +162,9 @@ export function createChatCoordinator({
         if (!located || !accepts(located.session)) throw new Error("Unknown Chat session.");
         located.session.draft = text;
         located.session.native_context=normalizeChatContext(input.native_context);
+        if (!located.session.task_id && typeof input.auto_associate_task === "boolean") {
+          located.session.auto_associate_task = input.auto_associate_task;
+        }
         if (requestedConfiguration) Object.assign(located.session, requestedConfiguration);
         located.session.updated_at = now();
         draft.chat.selected_session_id = sessionId;
@@ -163,7 +172,7 @@ export function createChatCoordinator({
       }
       draft.chat.selected_session_id = "";
       const configuration = requestedConfiguration || normalizeCodexExecutionSettings(draft.chat.draft, chatDefaults);
-      draft.chat.draft = { project_id: projectId, text, native_context:normalizeChatContext(input.native_context), ...configuration, updated_at: now() };
+      draft.chat.draft = { auto_associate_task:input.auto_associate_task !== false, project_id: projectId, text, native_context:normalizeChatContext(input.native_context), ...configuration, updated_at: now() };
       return draft;
     });
     changed("chat.draft.changed");
@@ -209,15 +218,20 @@ export function createChatCoordinator({
     return getSnapshot({ session_id: sessionId });
   }
 
-  async function send(input = {}) {
+  async function send(input = {}, scheduled = null) {
     await ensureInitialized();
     if(input.session_id){const located=findSessionById(await readChatMetadata(),String(input.session_id));if(located && !await authorizeSession(located.session))throw new Error("该会话属于其他账号或不可访问的项目。");}
     const nativeContext=normalizeChatContext(input.native_context);
-    const text = String(input.text || (nativeContext.capability ? `请调用 ${nativeContext.capability.label}` : nativeContext.refs.length ? "请分析引用的上下文。" : "")).trim();
-    if (!text) throw new Error("Enter a message before sending.");
+    const requestedAuto = !scheduled && input.start_auto === true;
+    const text = String(requestedAuto ? input.text ?? "" : input.text || (
+      nativeContext.capability ? `请调用 ${nativeContext.capability.label}` : nativeContext.refs.length ? "请分析引用的上下文。" : ""
+    )).trim();
+    if (!text && !requestedAuto) throw new Error("Enter a message before sending.");
     const requestId = requireId(input.client_request_id, "client_request_id");
+    if (requestId.startsWith("scheduled:") !== Boolean(scheduled)) throw new Error("消息来源与请求标识不匹配。");
+    const role = scheduled ? "system" : "user";
     let sessionId = String(input.session_id || "");
-    if (sessionId && conversation && await conversation.send({ ...input, text, native_context: nativeContext })) {
+    if (!scheduled && !requestedAuto && sessionId && conversation && await conversation.send({ ...input, text, native_context: nativeContext })) {
       changed('chat.message.accepted', sessionId);
       return getSnapshot({ session_id: sessionId });
     }
@@ -225,6 +239,7 @@ export function createChatCoordinator({
     let acceptedMessage = false;
     let shouldStart = false;
     let turnConfiguration;
+    let startAuto = false;
     const requestedConfiguration = configurationFromInput(input);
     const yoloMode = normalizeCodexSettings((await runManager.getSettings()).codex).yolo_mode;
 
@@ -241,6 +256,9 @@ export function createChatCoordinator({
       const projectId = located?.project_id || String(input.project_id || store.chat?.draft?.project_id || "");
       project = store.projects.find((item) => item.id === projectId);
       if (!project) throw new Error("Select an available local Product Workspace before sending.");
+      if (scheduled && (!located || located.session.workbench_account_scope !== scheduled.accountScope
+        || located.project_id !== scheduled.workspaceId || located.session.task_id !== scheduled.taskId
+        || located.session.remote_project_id !== scheduled.projectId)) throw new Error("定时派发的账号、工作区或待办关联已变化。");
       const creating = !located;
       if (creating) {
         sessionId = `CHAT-${idFactory()}`;
@@ -251,8 +269,9 @@ export function createChatCoordinator({
           id: sessionId,
           project_id: project.id,
           kind: sessionKind,
+          auto_associate_task: (input.auto_associate_task ?? store.chat?.draft?.auto_associate_task) !== false,
           chat_hidden: false,
-          title: boundedTitle(text),
+          title: boundedTitle(text || (requestedAuto ? "交给 Auto" : "")),
           thread_id: "",
           turn_id: "",
           retry_client_request_id: "",
@@ -269,26 +288,50 @@ export function createChatCoordinator({
         located = { project_id: project.id, session };
       }
       const messages = store.messages[sessionId] ||= [];
-      const existingMessage = messages.find((message) => message.client_request_id === requestId && message.role === "user");
+      const existingMessage = messages.find((message) => message.client_request_id === requestId && message.role === role);
+      if (scheduled && existingMessage && (existingMessage.content !== text ||
+        (existingMessage.scheduled_plan_revision ?? scheduled.planRevision) !== scheduled.planRevision)) {
+        throw new Error("定时消息标识已用于其他内容。");
+      }
       const retryingFailedStartup = Boolean(
-        existingMessage
+        !scheduled && existingMessage
         && located.session.status === "failed"
         && located.session.retry_client_request_id === requestId
       );
       if (existingMessage && !retryingFailedStartup) return store;
+      if (scheduled?.previousRequestId) {
+        const previous = messages.findIndex(message => message.role === "system" && message.client_request_id === scheduled.previousRequestId);
+        if (previous < 0 || messages.slice(previous + 1).some(message => message.role === "user")) {
+          throw new Error("原定时回合已由用户接手。");
+        }
+      }
+      startAuto = !scheduled && (retryingFailedStartup ? existingMessage.start_auto === true : requestedAuto);
+      if (!creating && located.session.task_id && owners.get(sessionId)?.completion) {
+        throw new Error("当前待办回合正在收束，请稍后再发送。");
+      }
+      if (located?.session.task_id && taskTurnOwner(projectId, located.session.task_id).startsWith("scheduled:")) {
+        throw new Error("ArcOrbit 正在核对定时运行的待办状态，请稍后再发送。");
+      }
       if (!creating && ACTIVE_STATUSES.has(located.session.status)) throw new Error("This conversation already has an active turn.");
       if (requestedConfiguration) Object.assign(located.session, requestedConfiguration);
+      if (!startAuto && !scheduled && !located.session.task_id && typeof input.auto_associate_task === "boolean") {
+        located.session.auto_associate_task = input.auto_associate_task;
+      }
       const createdAt = now();
+      const messageText = startAuto ? [text, AUTO_START_AUTHORIZATION].filter(Boolean).join("\n\n") : text;
       if (existingMessage) {
-        existingMessage.content = text;
+        existingMessage.content = messageText;
+        if(startAuto)existingMessage.task_text = text;
         existingMessage.updated_at = createdAt;
       } else {
         messages.push({
           id: `CHAT-MSG-${idFactory()}`,
           session_id: sessionId,
-          role: "user",
+          role,
+          ...(scheduled ? { scheduled_plan_revision: scheduled.planRevision } : {}),
           kind: "text",
-          content: text,
+          content: messageText,
+          ...(startAuto ? {start_auto:true, task_text:text} : {}),
           native_context:nativeContext,
           status: "completed",
           client_request_id: requestId,
@@ -300,6 +343,15 @@ export function createChatCoordinator({
         });
         acceptedMessage = true;
       }
+      // Tracks the latest discussion for Auto handoff only; ordinary Chat needs no review.
+      located.session.brief_pending_message = scheduled ? "" : requestId;
+      if (scheduled) located.session.chat_hidden = false;
+      located.session.chat_has_messages = true;
+      const hasPreviousTurn = located.session.turn_id || located.session.chat_execution_request_id;
+      located.session.chat_first_execution_at ||= (hasPreviousTurn && located.session.last_message_at) || createdAt;
+      located.session.last_message_at = now();
+      located.session.chat_execution_started_at = createdAt;
+      located.session.chat_execution_request_id = requestId;
       located.session.status = "starting";
       located.session.error = "";
       if(!input.preserve_draft){located.session.draft = "";located.session.native_context=normalizeChatContext();}
@@ -309,7 +361,7 @@ export function createChatCoordinator({
         located.session,
         normalizeCodexSettings(store.settings?.codex).chat
       );
-      if (sessionKind === "chat") {
+      if (!scheduled && sessionKind === "chat") {
         store.chat.selected_session_id = sessionId;
         store.chat.draft = { project_id: project.id, text: "", updated_at: createdAt };
       }
@@ -321,7 +373,9 @@ export function createChatCoordinator({
     changed("chat.turn.starting", sessionId);
     try {
       const owner = await ownerFor(sessionId, project);
-      owner.completion = consumeTurn({ owner, sessionId, project, text, nativeContext, requestId, configuration: { ...turnConfiguration, yoloMode } });
+      owner.scheduledRequestId = scheduled ? requestId : "";
+      owner.completion = consumeTurn({ owner, sessionId, project, text, nativeContext, requestId, startAuto, scheduled,
+        configuration: { ...turnConfiguration, yoloMode: !scheduled && yoloMode } });
     } catch (error) {
       await failSession(sessionId, error);
       throw error;
@@ -329,7 +383,36 @@ export function createChatCoordinator({
     return getSnapshot({ session_id: sessionId });
   }
 
-  async function consumeTurn({ owner, sessionId, project, text, nativeContext, requestId, configuration }) {
+  async function sendScheduled({ runId, step = 'start', sessionId, text, ...destination }) {
+    return send({ session_id: sessionId, client_request_id: scheduledRequestId(runId, step), text, preserve_draft: true },
+      { ...destination, runId, step });
+  }
+
+  async function readScheduledTurn({ sessionId, taskId, workspaceId, projectId, accountScope, requestId, planRevision }) {
+    await ensureInitialized();
+    const store = await (runManager.readDesktopChatSnapshotStore?.({ session_id: sessionId }) || readChatStore());
+    const session = findSessionById(store, sessionId)?.session;
+    if (!session || session.task_id !== taskId || session.project_id !== workspaceId ||
+      session.remote_project_id !== projectId || session.workbench_account_scope !== accountScope) {
+      throw new Error("定时会话关联已变化。");
+    }
+    const messages = store.messages[sessionId] || [];
+    const index = messages.findIndex(message => message.role === "system" && message.client_request_id === requestId);
+    if (index < 0) return { accepted: false, busy: ACTIVE_STATUSES.has(session.status) || owners.has(sessionId) };
+    const message = messages[index];
+    if (message.scheduled_plan_revision !== undefined && message.scheduled_plan_revision !== planRevision) {
+      throw new Error("定时回合的计划版本已变化。");
+    }
+    return {
+      accepted: true,
+      busy: ACTIVE_STATUSES.has(session.status) || owners.has(sessionId),
+      userTookOver: messages.slice(index + 1).some(item => item.role === "user"),
+      status: message.scheduled_turn_status || "interrupted",
+      result: message.scheduled_result || null
+    };
+  }
+
+  async function consumeTurn({ owner, sessionId, project, text, nativeContext, requestId, startAuto, scheduled, configuration }) {
     try {
       await setupReadinessPreflight(resolve(project.path));
       if (owner.cancelled) return;
@@ -337,26 +420,29 @@ export function createChatCoordinator({
       const located = findSessionById(store, sessionId);
       if (!located || !accepts(located.session)) throw new Error("Chat session disappeared before the turn started.");
       const executable = normalizeExecutable(getCodexExecutable());
-      const settings = await runManager.getSettings();
-      const env = prependPath(buildRuntimeEnv({ ...process.env }, settings), executable.pathEntries);
+      const settings = await (runManager.getInternalSettings?.() || runManager.getSettings());
+      const env = prependPath({ ...process.env }, executable.pathEntries);
       const codexSettings = normalizeCodexExecutionSettings(
         configuration,
         normalizeCodexSettings(settings.codex).chat
       );
-      const context = await getTurnContext({ project, sessionId, text, nativeContext, requestId, yoloMode: configuration.yoloMode });
+      const context = await getTurnContext({ project, sessionId, text, nativeContext, requestId, startAuto, scheduled, yoloMode: configuration.yoloMode });
+      if (owner.cancelled) return;
       const skillFingerprint = context.options?.sceneSkillBinding?.fingerprint || '';
       if (owner.skillFingerprint && owner.skillFingerprint !== skillFingerprint) {
         await owner.adapter.close();
         owner.adapter = createAdapter();
+        owner.processProxy = null;
       }
       owner.skillFingerprint = skillFingerprint;
       if (context.options?.commandEnvironment || context.options?.extraEnvironment) {
-        const signature=createHash('sha256').update(JSON.stringify([executable.command,Object.entries({...context.options.commandEnvironment,...context.options.extraEnvironment}).sort(([a],[b])=>a.localeCompare(b))])).digest('hex');
+        const signature=createHash('sha256').update(JSON.stringify([executable.command,Object.entries(proxyEnvironment({...context.options.commandEnvironment,...context.options.extraEnvironment}, {proxies:{}})).sort(([a],[b])=>a.localeCompare(b))])).digest('hex');
         if(owner.commandEnvironmentSignature && owner.commandEnvironmentSignature!==signature){
-          await owner.adapter.close();owner.adapter=createAdapter();
+          await owner.adapter.close();owner.adapter=createAdapter();owner.processProxy=null;
         }
         owner.commandEnvironmentSignature=signature;
       }
+      owner.processProxy ||= await resolveProcessProxy(settings);
       const options = {
         ...context.options,
         model: codexSettings.model,
@@ -367,15 +453,22 @@ export function createChatCoordinator({
         approvalPolicy: "on-request",
         yoloMode: configuration.yoloMode,
         codexBin: executable.command,
-        env: { ...(context.options?.commandEnvironment || env), ...(context.options?.extraEnvironment || {}) },
+        env: proxyEnvironment({ ...(context.options?.commandEnvironment || env), ...(context.options?.extraEnvironment || {}) }, owner.processProxy),
+        resolveProcessEnvironment: async () => proxyEnvironment(
+          { ...(context.options?.commandEnvironment || env), ...(context.options?.extraEnvironment || {}) },
+          await resolveProcessProxy(await (runManager.getInternalSettings?.() || runManager.getSettings()))
+        ),
         approvalProvider: (request) => requestApproval(sessionId, request),
         onThreadBound: async (binding) => { await context.options?.onThreadBound?.(binding); await bindThread(sessionId, binding); }
       };
       owner.adapterStarted = true;
       for await (const event of owner.adapter.runTurn({ projectRoot: project.path, prompt: context.prompt || text, options })) {
-        await projectEvent(sessionId, event);
+        await projectEvent(sessionId, event, scheduled ? requestId : "");
       }
     } catch (error) {
+      if (!scheduled && !owner.adapterStarted) await mutateChatSession(sessionId, session => {
+        if (!session.draft) { session.draft = text; session.native_context = nativeContext; }
+      });
       await failSession(sessionId, error);
     } finally {
       owner.adapterStarted = false;
@@ -384,9 +477,16 @@ export function createChatCoordinator({
       try {
         if (latest?.task_id || sessionKind !== "chat") {
           await owner.adapter.close();
-          owners.delete(sessionId);
         }
-        await onTurnSettled({ sessionId });
+        await onTurnSettled({ sessionId, requestId, cancelled: owner.cancelled });
+        if (scheduled) await mutateChatSession(sessionId, (session, store) => {
+          const message = store.messages[sessionId]?.find(item => item.role === "system" && item.client_request_id === requestId);
+          if (message) {
+            if (owner.cancelled) message.scheduled_turn_status = "interrupted";
+            else message.scheduled_turn_status ||= session.status === "failed" ? "failed" : "interrupted";
+          }
+        });
+        if (latest?.task_id || sessionKind !== "chat") owners.delete(sessionId);
       } catch (error) {
         await failSession(sessionId, error); // Keep the lease when release is unconfirmed.
       } finally { owner.completion = null; }
@@ -429,6 +529,13 @@ export function createChatCoordinator({
       changed("chat.turn.completed", sessionId);
     }
     return getSnapshot({ session_id: sessionId });
+  }
+
+  async function stopScheduled({ sessionId, requestId }) {
+    const owner = owners.get(sessionId);
+    if (owner?.completion && owner.scheduledRequestId === requestId) {
+      return interrupt({ session_id: sessionId });
+    }
   }
 
   async function decideApproval(input = {}) {
@@ -521,7 +628,7 @@ export function createChatCoordinator({
     changed("chat.thread.bound", sessionId);
   }
 
-  async function projectEvent(sessionId, event) {
+  async function projectEvent(sessionId, event, scheduledRequest = "") {
     if (!event?.type) return;
     if (event.type === "codex.turn.started" || event.type === "codex.turn.start.completed") {
       const owner = owners.get(sessionId);
@@ -582,6 +689,13 @@ export function createChatCoordinator({
         const interrupted = ["interrupting", "interrupted"].includes(session.status) || turnStatus === "interrupted";
         const failed = session.status === "failed" || turnStatus === "failed";
         session.status = interrupted ? "interrupted" : failed ? "failed" : "completed";
+        if (scheduledRequest) {
+          const message = store.messages[sessionId]?.find(item => item.role === "system" && item.client_request_id === scheduledRequest);
+          if (message) {
+            message.scheduled_turn_status = session.status;
+            message.turn_id = String(event.turn_id || session.turn_id || "");
+          }
+        }
         if (session.status !== "failed") session.retry_client_request_id = "";
         session.turn_id = String(event.turn_id || session.turn_id || "");
         session.updated_at = now();
@@ -796,10 +910,14 @@ export function createChatCoordinator({
     readConversation,
     notifyNative:sessionId=>changed("chat.native.updated",sessionId),
     notifyConversation:sessionId=>changed("chat.conversation.updated",sessionId),
+    notifyExecution:sessionId=>changed("chat.session.execution_changed",sessionId),
     createDraft,
     select,
     rename,
-    send,
+    send: input => send(input),
+    sendScheduled,
+    readScheduledTurn,
+    stopScheduled,
     interrupt,
     decideApproval,
     delete: remove,
@@ -811,11 +929,22 @@ export function createChatCoordinator({
 function publicSession(session, fallback) {
   return {
     id: session.id,
+    auto_associate_task: session.auto_associate_task !== false,
     project_id: session.project_id,
     title: session.title,
+    has_messages: session.chat_has_messages ?? Boolean(session.thread_id),
+    last_message_at: session.last_message_at || session.created_at,
     task_id:String(session.task_id || ""),remote_project_id:String(session.remote_project_id || ""),source_session_id:String(session.source_session_id || ""),
     native_context:normalizeChatContext(session.native_context),
     status: session.status,
+    chat_turn: session.chat_execution_request_id || session.turn_id || session.retry_client_request_id || ACTIVE_STATUSES.has(session.status) ? {
+      id: session.chat_execution_request_id
+        ? JSON.stringify([session.chat_execution_request_id, session.chat_execution_started_at])
+        : String(session.turn_id || session.retry_client_request_id || ""),
+      first_started_at: String(session.chat_first_execution_at || session.chat_execution_started_at || session.last_message_at || session.created_at || ""),
+      started_at: String(session.chat_execution_started_at || session.last_message_at || session.created_at || ""),
+      status: session.status
+    } : null,
     error: session.error || "",
     retry_client_request_id: session.status === "failed" ? String(session.retry_client_request_id || "") : "",
     ...normalizeCodexExecutionSettings(session, fallback),
@@ -839,6 +968,7 @@ function publicMessage(message) {
     role: ["user", "assistant", "tool", "system"].includes(message.role) ? message.role : "system",
     kind: ["text", "reasoning", "tool", "approval", "error"].includes(message.kind) ? message.kind : "text",
     content: String(message.content || ""),
+    ...(message.start_auto === true ? {start_auto:true,task_text:String(message.task_text || "")} : {}),
     native_context:normalizeChatContext(message.native_context),
     native_result:message.native_result || null,
     thread_id: message.thread_id || "", item_id: message.item_id || "", client_request_id: message.client_request_id || "",
@@ -918,7 +1048,7 @@ function findChatRequest(store, requestId, acceptedSessionKinds = ["chat"]) {
     for (const session of sessions || []) {
       if (!acceptedSessionKinds.includes(session.kind)) continue;
       const message = (store.messages?.[session.id] || []).find((item) => (
-        item.role === "user" && item.client_request_id === requestId
+        ["user", "system"].includes(item.role) && item.client_request_id === requestId
       ));
       if (message) return { project_id: projectId, session, message };
     }

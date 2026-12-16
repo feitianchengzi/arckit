@@ -1,0 +1,32 @@
+{
+  "schema_version": "arcorbit-auto-capabilities/v1",
+  "default": "arckit",
+  "capabilities": [
+    {
+      "id": "arckit",
+      "label": "Arckit Auto",
+      "agent_capability": "using-arckit",
+      "state_capability": "arckit-development-ledger",
+      "state_entrypoint": "auto_state",
+      "command_entrypoint": "case_command",
+      "required_skills": [
+        "using-arckit",
+        "arckit-development-ledger"
+      ],
+      "agent_context": {
+        "review_policy": {
+          "max_autonomous_cycles": 10,
+          "source": "runtime/arcorbit/config/case-policy.json"
+        }
+      },
+      "prompts": {
+        "start": "按 using-arckit 在当前会话持续推进已授权任务。每个有界 Loop 可信提交后先展示 closeout 再 fresh-read，可以在当前 turn 继续。结束前通过声明的脚本持久化交接。final 正常汇报，不输出 Runtime JSON。",
+        "continue": "读取本次目标、增量与最新可信状态，按 skill 继续可执行的工作；不重复已经接受的成果。",
+        "recover": "先恢复本次执行绑定和交接，再判断工作是否可继续。状态缺失不代表完成，具体技术故障如实报告。"
+      },
+      "decision_collaboration": {
+        "protocol": "arcorbit-decision/v1"
+      }
+    }
+  ]
+}

@@ -119,6 +119,9 @@ test("ChatCoordinator creates isolated persistent Chat sessions and resumes thei
     snapshot = await waitForChatTerminal(coordinator, sessionId);
     assert.match(sessionId, /^CHAT-/);
     assert.equal(snapshot.sessions[0].status, "completed");
+    const firstTurn = snapshot.sessions[0].chat_turn;
+    assert.equal(firstTurn.status, "completed");
+    assert.ok(firstTurn.id && firstTurn.started_at);
     assert.deepEqual(snapshot.messages.map(({ role, content }) => [role, content]), [
       ["user", "Explain the architecture"], ["assistant", "answer-1"]
     ]);
@@ -140,6 +143,8 @@ test("ChatCoordinator creates isolated persistent Chat sessions and resumes thei
       model: "conversation-model", reasoning_effort: "ultra"
     });
     snapshot = await waitForChatTerminal(coordinator, sessionId);
+    assert.notEqual(snapshot.sessions[0].chat_turn.id, firstTurn.id);
+    assert.equal(snapshot.sessions[0].chat_turn.first_started_at, firstTurn.first_started_at);
     assert.equal(calls.length, 2);
     assert.equal(calls[0].options.resultKind, "chat");
     assert.equal(Object.hasOwn(calls[0].options, "outputSchema"), false);
@@ -910,4 +915,34 @@ test('Auto reads the same authorized task conversation without selecting Chat, u
     await assert.rejects(coordinator.readConversation('OTHER','SHARED'),/Unknown/);
     allowed=false;await assert.rejects(coordinator.readConversation('PROJECT-1','SHARED'),/账号/);
   }finally{await coordinator.close();await fixture.cleanup();}
+});
+
+test('Agent proxy overrides scene environments and changed settings wait for a new process', async () => {
+  const fixture = await chatFixture();
+  let config = { mode: 'manual', manual_url: 'http://agent:7890' }, fingerprint = 'one', created = 0;
+  const calls = [];
+  fixture.options.runManager.getSettings = async () => ({ network: { application: { mode: 'manual', manual_url: 'http://app:8123' }, agents: { codex: config } } });
+  const coordinator = createChatCoordinator({ ...fixture.options,
+    getTurnContext: async () => ({ options: { sceneSkillBinding: { fingerprint }, commandEnvironment: { PATH: '/scene/bin', HTTP_PROXY: 'http://app:8123' }, extraEnvironment: { HTTPS_PROXY: 'http://wrong:1' } } }),
+    createAdapter: () => completedAdapter(++created, calls)
+  });
+  try {
+    const first = await coordinator.send({ project_id: 'PROJECT-1', client_request_id: 'PROXY-1', text: 'start' });
+    const id = first.selected_session_id; await waitForChatTerminal(coordinator, id);
+    assert.equal(calls[0].options.env.HTTP_PROXY, 'http://agent:7890');
+    assert.equal(calls[0].options.env.HTTPS_PROXY, 'http://agent:7890');
+    assert.equal(calls[0].options.env.PATH, '/scene/bin');
+    config = { mode: 'direct', manual_url: 'http://agent:7890' };
+    await coordinator.send({ session_id: id, client_request_id: 'PROXY-2', text: 'continue' }); await waitForChatTerminal(coordinator, id);
+    assert.equal(created, 1);
+    assert.equal(calls[1].options.env.HTTP_PROXY, 'http://agent:7890');
+    // A real adapter resolving a new client after an unexpected process close
+    // must obtain current settings even when the logical chat owner is retained.
+    assert.equal((await calls[1].options.resolveProcessEnvironment()).HTTP_PROXY, undefined);
+    fingerprint = 'two';
+    await coordinator.send({ session_id: id, client_request_id: 'PROXY-3', text: 'restart through changed skills' }); await waitForChatTerminal(coordinator, id);
+    assert.equal(created, 2);
+    assert.equal(calls[2].options.env.HTTP_PROXY, undefined);
+    assert.equal(calls[2].options.env.HTTPS_PROXY, undefined);
+  } finally { await coordinator.close(); await fixture.cleanup(); }
 });

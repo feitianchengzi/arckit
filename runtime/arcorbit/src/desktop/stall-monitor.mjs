@@ -27,7 +27,7 @@ export function createStallMonitor({ directory, version, platform = process.plat
     if (gcEvents.length > 64) gcEvents.splice(0, gcEvents.length - 64);
   });
   gcObserver.observe({ entryTypes: ['gc'] });
-  const heartbeat = setInterval(() => send({ type: 'main' }), timing.tickMs || 250);
+  const heartbeat = setInterval(() => send({ type: 'main', sentAt: performance.now() }), timing.tickMs || 250);
   function sample(requestId) {
     try {
       const processes = (getMetrics?.() || []).map(p => ({ pid: p.pid, type: p.type,
@@ -41,7 +41,9 @@ export function createStallMonitor({ directory, version, platform = process.plat
   const sampling = setInterval(sample, 5000);
   heartbeat.unref(); sampling.unref(); worker.unref();
   return {
-    rendererBeat(active) { send({ type: 'renderer', active }); },
+    rendererBeat(active, sentAt, longestTask) {
+      send({ type: 'renderer', active, sentAt, longestTask, relayedAt: performance.timeOrigin + performance.now() });
+    },
     rendererReset() { send({ type: 'renderer-reset' }); },
     suspend() { send({ type: 'suspend' }); },
     resume() { send({ type: 'resume' }); },

@@ -90,7 +90,7 @@ Setup Readiness keeps a complete installation inventory rather than treating the
 
 ArcOrbit proves npm and Homebrew ownership from exact package-manager metadata before enabling mutation. Standalone ownership is persisted only after an ArcOrbit-managed installer operation; inferred or unknown owners remain runnable but fail closed for update. Update availability is advisory and source-aware: standalone reads the OpenAI stable release channel, npm uses the proving npm registry configuration, and Homebrew uses the proving cask metadata. Successful results are cached, manual checks bypass the cache, and network failure never makes a healthy Codex unavailable.
 
-When no healthy installation exists, standalone is recommended on macOS, Linux, and Windows. npm or Homebrew is offered only when the existing tool and target write capability are verified; ArcOrbit never installs a package manager as a side effect. Installer downloads, metadata checks, npm, Homebrew, login, and update children share the current ArcOrbit proxy context without projecting proxy credentials into Renderer state.
+When no healthy installation exists, standalone is recommended on macOS, Linux, and Windows. npm or Homebrew is offered only when the existing tool and target write capability are verified; ArcOrbit never installs a package manager as a side effect. Application requests and installer/update children use the ArcOrbit proxy setting; Codex chat, automation, login, model discovery, and terminal handoff use a separate Agent setting. Each supports system (new-user default), manual, or direct. Existing settings migrate conservatively. Fixed system proxies are resolved with a bounded cache; unsupported PAC rules fail explicitly for child processes. Saved changes affect new Agent processes. Credentials are redacted from Renderer state.
 
 #### Windows discovery
 
@@ -332,4 +332,16 @@ Desktop consumes the approved ArcOrbit design in `arckit/visual/_library/brief.m
 
 After changing the authoritative YAML, run `python3 arckit/visual/_library/build-preview.py` at the repository root, then `npm run sync:visual --workspace @arckit/arcorbit`. Development startup also synchronizes the CSS. `npm run check:visual --workspace @arckit/arcorbit` and `test/visual-system.test.mjs` detect stale projections.
 
-Run `ARCORBIT_ELECTRON_LAYOUT_TEST=1 node --test runtime/arcorbit/test/visual-system.test.mjs` at the root to check rendered controls across the legacy navigation pages. Set `ARCORBIT_VISUAL_EVIDENCE` to a temporary directory for optional screenshots; screenshots are not design source files and should not be committed. Full workbench interaction coverage remains in `test/fixtures/project-workbench-electron.mjs`.
+Run `ARCORBIT_ELECTRON_LAYOUT_TEST=1 node --test runtime/arcorbit/test/visual-system.test.mjs` at the root to check rendered controls across the legacy navigation pages. Set `ARCORBIT_VISUAL_EVIDENCE` to a temporary directory for optional screenshots; screenshots are not design source files and should not be committed. Thing 页面已移除；Chat 共用的待办创建、会话绑定、场景与执行互斥服务保留在 `src/workbench/`，供后续 Chat 与待办一一对应复用。
+
+### Bind an existing todo to Chat
+
+Chat exposes `arcorbit_todo` action `bind` and Desktop exposes “关联已有待办” / “更改关联待办”. Both use the same checked operation. Supply `task_id`, `expected_task_id` (empty for an unassociated Chat), and a stable `request_id`.
+
+Supported cases are deliberately limited:
+
+- An unassociated Chat can adopt an existing todo with no conversation, thread binding, execution history, queued execution or pending Auto request. Its messages and existing thread are retained.
+- Binding the current todo again succeeds without changing anything.
+- An associated Chat can change from A to B only before either todo has a thread or execution record, before the Chat has a thread, and while B has no conversation. A's content remains intact.
+
+Conflicts return an error; binding does not merge histories, replace a thread, switch conversations, start Auto, or change either todo's content/state. Desktop waits for an idle Chat; the Agent can bind its own unassociated running Chat. Task leases exclude competing executions and concurrent binding requests. A persisted binding intent permits retry after interruption between the session store and thread file writes; a pending request reserves the destination and must be completed before opening it separately. The next Chat turn also resumes that intent. Rebinding clears the old brief review and seed metadata.

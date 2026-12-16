@@ -1,5 +1,5 @@
 /* Approved grouped application navigation. The workbench no longer owns the shell. */
-body, body.project-workbench-active { --sidebar-width:200px; }
+body{ --sidebar-width:200px; }
 .desktop-app > .sidebar { padding:24px 14px 12px; }
 .sidebar { background:var(--colors-ink-50); color:var(--semantic-text); border-right:1px solid var(--semantic-divider); padding:24px 14px 12px; }
 .sidebar .sidebar-brand { flex:none; height:40px; padding:0 5px; gap:9px; color:var(--semantic-text); }
@@ -21,19 +21,28 @@ body, body.project-workbench-active { --sidebar-width:200px; }
 .sidebar .nav-item:hover { background:var(--colors-ink-100); }
 .sidebar .profile-button { color:var(--semantic-text); }
 .sidebar .profile-button small { color:var(--semantic-muted); }
-body.project-workbench-active .primary-nav > [data-page="project-workbench"] { display:grid; }
 .sidebar .brand-mark { background:var(--colors-accent-base); color:var(--colors-accent-on); }
 .page-navigation-toggle { display:none; border:0; background:transparent; -webkit-app-region:no-drag; }
-body.project-workbench-active .sidebar-brand strong,body.project-workbench-active .nav-item strong,
-body.project-workbench-active .nav-item em,body.project-workbench-active .sidebar-footer strong,
-body.project-workbench-active .sidebar-footer small { display:block; }
 @media (min-width:761px) and (max-width:1000px) {
-
- body.project-workbench-active .sidebar { padding:24px 14px 12px; }
 }
 @media (max-width:760px) {
- body.project-workbench-active { --sidebar-width:0px; }
- body.project-workbench-active .page-navigation-toggle { display:flex; align-items:center; justify-content:center; width:36px; }
- body.project-workbench-active .sidebar { display:none; }
- body.project-workbench-active.page-navigation-open .sidebar { display:flex; position:fixed; top:0; bottom:0; left:0; width:220px; z-index:80; box-shadow:var(--shadows-small); }
 }
+
+/* Compact desktop rail preserves every existing destination. */
+@media (min-width:761px) {
+ body{ --sidebar-width:60px; }
+ .desktop-app > .sidebar{ padding:24px 8px 12px; }
+ .sidebar .sidebar-brand { padding:0; justify-content:center; }
+ .sidebar .nav-item, .sidebar .nav-experimental { position:relative; display:flex; justify-content:center; padding:10px; min-height:40px; }
+ .sidebar .nav-item strong,
+ .sidebar .sidebar-brand strong,
+ .sidebar .nav-item em,
+ .sidebar .nav-item-status, .sidebar .nav-label, .sidebar .nav-experiment-notice,
+ .sidebar .sidebar-footer strong, .sidebar .sidebar-footer small{ display:none; }
+ .sidebar .profile-button { display:flex; justify-content:center; padding:4px; }
+ .sidebar .primary-nav { margin-top:16px; }
+}
+@media(min-width:761px) {
+ .sidebar .nav-label { display:block; font-size:10px; text-align:center; margin:16px 0 6px; padding-top:10px; border-top:1px solid var(--semantic-divider); letter-spacing:0; }
+}
+.navigation-tooltip { position:fixed; z-index:1000; pointer-events:none; padding:7px 10px; border-radius:6px; background:var(--semantic-text); color:var(--semantic-canvas); box-shadow:var(--shadows-small); font-size:13px; }

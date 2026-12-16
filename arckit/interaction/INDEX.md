@@ -31,8 +31,9 @@
   - action-continuity.html 连续操作子视图：草稿、提交、即时来源确认、版本冲突、责任变化与重启恢复。🟡 (18行)
   - interaction.md Today 交互：产品集成员、局部选择与按需初始化、双工作区、当前用户责任收录、Work 完整编辑、验收问题弹出输入与列表原位直显、身份感知阅读连续性、直接操作与人机接力状态机。🟡 (243行)
   - product-continuity.html 产品续接：添加 Idea、独立新消息和本机草稿。✅ (5行)
-- chat-workspace/ 正式一体式工作空间：采纳 A 三栏及窄图标导航、页内对话/待办 Tab、五入口（Chat/项目/团队/工程/设置）与项目分组，Chat/Work 同一身份，Auto 就地接力，项目页容纳 Idea 至反馈的生命周期及产品集维护，团队治理、内置工程能力和分类设置及局部保存。✅（交互原型，不代表生产兑现）
+- chat-workspace/ 新会话底部可选关联待办，默认关联。正式一体式工作空间采用 A 三栏及窄图标导航，含页内对话/待办 Tab、五入口（Chat/项目/团队/工程/设置）与项目分组。对话行尾显示执行与关注状态。Chat/Work 同一身份，Auto 就地接力，项目页容纳 Idea 至反馈的生命周期及产品集维护，团队治理、内置工程能力和分类设置及局部保存。说明与正式原型位于页面目录。
   - default.html 产品入口：中央标题与对话、全高待办/文件/Git 综合栏。（33 行）
+  - git-workspace/default.html Git 工作区、快进／分叉自动合并与顶部临时／保留页；右栏操作、中央 Diff、自由 Chat 和引用目标规则（已采纳 V8，本地模拟）。
   - scenarios.html 独立场景目录：空态、离线、失败、外部等待、他人占用、冲突、权限、验收及长内容。（142 行）
   - interaction.md 正式交互策略、连续性和模拟边界。（120 行）
   - coverage.md 场景操作、恢复与实际验证口径。（65 行）
@@ -40,30 +41,31 @@
   - verify-unified.cjs / verify-unified-projects.cjs 可重复的核心与项目协作验证，证据输出临时目录。
   - legacy-* 与原有根目录脚本保留历史对照；旧独立会话/后关联待办模式不再作为本轮交互入口。
 
-- release-workspace/ Release：真实终端、Git、源码、任务与 Agent 协作。✅
+- release-workspace/ Release：项目发布方式、双入口、发布历史与工作区工具。✅
   - default.html 统一顶部与范围内对象的可操作入口：范围切换、草稿恢复及本地模拟。✅
   - page-states.html Release 状态线框：全部项目、执行、Git、冲突与中断恢复。辅助状态说明 (10行)
-  - interaction.md Release 交互：固定归属、共享对话和真实执行结果。✅ (27行)
+  - interaction.md Release 交互：发布方式、运行参数、双入口以及执行证据。✅ (27行)
 - operations-workspace/ Operations 页面：外部市场动作、渠道内容、负责人、时间窗口和效果信号回流。✅
   - default.html 统一顶部与范围内对象的可操作入口：范围切换、草稿恢复及本地模拟。✅
   - page-states.html Operations 线框：运营动作、受众与渠道、内容主题和示意效果信号。辅助状态说明 (14行)
   - interaction.md Operations 交互：待发布/进行中/已复盘状态、回流关系和外部平台边界。✅ (39行)
-- engineering-profile/ Engineering 页面：高密度管理 ArcOrbit 内置 Skills 的安装状态、场景使用方式和失败恢复。✅
+- engineering-profile/ Engineering 页面：高密度管理 ArcOrbit 内置 Skills 的安装状态、场景使用方式、Auto 能力选择和失败恢复。✅
   - default.html 统一顶部与范围内对象的可操作入口：范围切换、草稿恢复及本地模拟。✅
   - page-states.html Engineering 线框：紧凑摘要、搜索/状态筛选、行内管理、空态与保存恢复。辅助状态说明 (112行)
-  - interaction.md Engineering 交互：内置集合边界、信息层级、场景保存、非内置隔离与键盘/窄窗行为。✅ (74行)
+  - interaction.md Engineering 交互：内置集合边界、信息层级、场景保存、非内置隔离与键盘/窄窗行为。✅ (77行)
 - product-feedback-center/ ArcOrbit 产品反馈中心：在受限 SDK 窗口内提交产品反馈、查看我的反馈并从未配置或加载失败中恢复。✅
   - default.html 统一顶部与范围内对象的可操作入口：范围切换、草稿恢复及本地模拟。✅
   - page-states.html 产品反馈中心线框：SDK 加载、可用内容、账户/配置恢复和 SDK 失败恢复。辅助状态说明 (54行)
   - interaction.md 产品反馈中心交互：单一入口、同窗模式切换、草稿保持、Project 107、未读角标和脱敏恢复。✅ (92行)
 - automation-workspace/ 自动化指挥中心：以统一 Project Catalog 保持跨页面项目可见性并在覆盖安装后自动重建派生状态，同时消费 Work 本地待办状态，以 workspace lane 管理双队列串行、跨项目并行、Case 绑定恢复、统一人工介入与 Runtime/CLI 接力。✅
-  - default.html 统一顶部与范围内对象的可操作入口：范围切换、草稿恢复及本地模拟。✅
+  - default.html 统一顶部与范围内对象的可操作入口，支持模拟 Auto 决策复核和打开对应 Chat。✅ (14行)
+  - decision-review-preview.js 待复核列表、快捷确认、冲突恢复与对应会话导航的本地样本。✅ (56行)
   - page-states.html 指挥中心线框：顶部产品范围、覆盖安装自动重建、项目同步降级、Work 同步健康摘要、双队列、活动执行选择、并发容量、人工介入原因、Runtime/CLI 接管与恢复。辅助状态说明 (347行)
   - authentication.html 账号设置线框：已登录摘要、七天无活动失效恢复、Chat/Automation 两组 Codex 默认配置与失败重试。✅ (147行)
   - intervention-workbench.html 介入工作台线框：单行有界待办标题、Chat 共享消息面、固定三栏与 Composer、完整时间及逐 Gap 执行全貌。✅ (99行)
   - runtime-recovery.html 恢复中心线框：领取冲突、启动失败、Case 绑定待确认、用户说明续跑、安全停止、lane 局部外部变化与 Work Sync 异常。✅ (152行)
   - eligibility-guidance.html 资格引导子视图：成员本地目录动作、待评审、全局总闸和项目授权责任的原位解释。✅ (39行)
-  - interaction.md 自动化指挥中心交互：统一 Project Catalog、覆盖安装自愈、逐项目 Task Readiness、Work 本地状态消费、资格原因与 Case 绑定就地恢复、external handoff 人工介入投影、统一待办标题、双队列、workspace lane 串行与跨项目并行。✅ (463行)
+  - interaction.md 自动化指挥中心交互：自动领取与恢复、统一待办会话、决策快捷复核及导航。✅ (469行)
 - task-browser/ Work 同屏任务浏览：以本地 Task Projection、单行控制轨和剩余高度列表/可持久调宽 Inspector 创建、分区检查、协作、验收并同步待办。✅
   - default.html 统一顶部与范围内对象的可操作入口：范围切换、草稿恢复及本地模拟。✅
   - page-states.html Work 任务浏览线框：顶部产品范围、Inspector 引导动作、编辑兜底提示、Automation 消费、运行/验收、恢复与冲突。辅助状态说明 (218行)
@@ -85,7 +87,7 @@
   - default.html 统一顶部与范围内对象的可操作入口：范围切换、草稿恢复及本地模拟。✅
   - page-states.html Idea 列表状态与恢复。辅助状态说明 (62行)
   - interaction.md Idea 列表状态与恢复。✅ (27行)
-- idea-add/ 添加 Idea：从空白或材料建立可恢复 Idea，在可编辑资料区与对话区协作完成接入。✅
+- idea-add/ 添加 Idea：从空白、材料或 GitHub 地址建立可恢复 Idea，在可编辑资料区与对话区协作完成接入。✅
   - default.html 统一顶部与范围内对象的可操作入口：范围切换、草稿恢复及本地模拟。✅
   - page-states.html 添加 Idea状态与恢复。辅助状态说明 (160行)
   - interaction.md 添加 Idea状态与恢复。✅ (46行)

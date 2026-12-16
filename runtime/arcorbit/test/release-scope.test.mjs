@@ -15,7 +15,10 @@ test('Release retains valid project and command drafts across scopes, ignores la
  const surface=createReleaseSurface({api:{releaseSnapshot:async()=>({projects,records:[]}),releaseDetail:async id=>slow&&id==='a'?await new Promise(r=>releaseLate=()=>r(detail(id))):detail(id)},normalizeChatSnapshot:x=>x,formatTime:x=>x,performAction:fn=>{const p=fn();pending.push(p);return p;}});
  t.after(()=>surface.destroy());
  const show=async id=>{surface.show({active:true,projectId:id,workset:{id:'set',project_ids:['a','b']}});await Promise.all(pending.splice(0));};
- await show('a');const input=document.getElementById('releaseCommandInput');input.value='draft A';input.oninput({target:input});
+ await show('a');assert.match(document.getElementById('releaseMain').textContent,/发布方式/);
+ document.querySelector('[data-release="tab:tasks"]').click();
+ await Promise.all(pending.splice(0));
+ const input=document.getElementById('releaseCommandInput');input.value='draft A';input.oninput({target:input});
  await show('all');assert.match(document.getElementById('releaseContext').textContent,/A/);assert.equal(document.getElementById('releaseCommandInput').value,'draft A');
  await show('b');await show('a');assert.equal(document.getElementById('releaseCommandInput').value,'draft A');
  slow=true;surface.show({active:true,projectId:'all',workset:{id:'other',project_ids:['a']}});await new Promise(r=>setTimeout(r,0));

@@ -27,6 +27,7 @@ export function createChatStateCoordinator({
     snapshot: normalizeSnapshot({}),
     owner: normalizeOwner(),
     draft: "",
+    auto_associate_task:true,
     native_context:emptyContext(),
     configuration: { model: "", reasoning_effort: "" },
     retry_client_request_id: "",
@@ -61,6 +62,7 @@ export function createChatStateCoordinator({
       session_id: value.owner.session_id,
       project_id: currentProjectId(),
       text: String(text || ""),
+      auto_associate_task:value.auto_associate_task !== false,
       ...(value.native_context.capability || value.native_context.refs.length ? {native_context:structuredClone(value.native_context)} : {})
     };
     if (value.configuration.model && value.configuration.reasoning_effort) Object.assign(payload, value.configuration);
@@ -158,6 +160,7 @@ export function createChatStateCoordinator({
       configuration: configurationFor(snapshot, selectedSession
         ? { session_id: snapshotSelection, project_id: selectedSession.project_id || "" }
         : { session_id: "", project_id: String(snapshot.draft?.project_id || "") }),
+      auto_associate_task:(selectedSession || snapshot.draft)?.auto_associate_task !== false,
       native_context:structuredClone(snapshot.draft?.native_context || emptyContext()),
       draft: String(snapshot.draft?.text || "")
     };
@@ -187,6 +190,7 @@ export function createChatStateCoordinator({
       ...value,
       owner: { session_id: "", project_id: String(projectId || "") },
       draft: "",
+      auto_associate_task:true,
       native_context:emptyContext(),
       configuration: {
         model: String(configuration?.model || ""),
@@ -313,7 +317,7 @@ export function createChatStateCoordinator({
     const lastUser = [...(value.snapshot.messages || [])].reverse().find((message) => message.role === "user" && message.kind === "text");
     value = {
       ...value,
-      draft: lastUser?.content || value.draft,
+      draft: lastUser?.task_text ?? lastUser?.content ?? value.draft,
       native_context:structuredClone(lastUser?.native_context || value.native_context || emptyContext()),
       retry_client_request_id: sessionById(value.snapshot, value.owner.session_id)?.retry_client_request_id || ""
     };
@@ -359,16 +363,21 @@ export function createChatStateCoordinator({
   }
 
   async function send(override = null) {
+    const startAuto=override?.start_auto === true;
+    const autoAssociateTask=value.auto_associate_task !== false;
     const nativeContext=structuredClone(override?.native_context || value.native_context);
-    const text = override?.text || value.draft.trim() || (nativeContext.capability ? `请调用 ${nativeContext.capability.label}` : nativeContext.refs.length ? "请分析引用的上下文。" : "");
+    const draftText = override?.text ?? value.draft.trim();
+    const text = startAuto ? draftText : draftText || (nativeContext.capability ? `请调用 ${nativeContext.capability.label}` : nativeContext.refs.length ? "请分析引用的上下文。" : "");
     const projectId = currentProjectId();
-    if (!text || !projectId || value.sending) return null;
+    if ((!text && !startAuto) || !projectId || value.sending) return null;
     const sessionId = value.owner.session_id;
     const session = sessionById(value.snapshot, sessionId);
     const retryId = value.retry_client_request_id;
     const configuration = { ...value.configuration };
     const acceptedDraftRevision = draftRevision;
+    const retryMessage = retryId && value.snapshot.messages?.find(message => message.client_request_id === retryId && message.role === "user");
     const clientRequestId = retryId && retryId === String(session?.retry_client_request_id || "")
+      && (retryMessage?.start_auto === true) === startAuto
       ? retryId
       : String(createRequestId());
     const epoch = sessionId ? observeOwner() : beginOwnerTransition();
@@ -387,7 +396,9 @@ export function createChatStateCoordinator({
         text,
         ...(nativeContext.capability || nativeContext.refs.length ? {native_context:nativeContext} : {}),
         ...(override?.preserve_draft ? {preserve_draft:true} : {}),
-        client_request_id: clientRequestId
+        client_request_id: clientRequestId,
+        auto_associate_task:autoAssociateTask,
+        ...(startAuto ? {start_auto:true} : {})
       };
       if (configuration.model && configuration.reasoning_effort) Object.assign(payload, configuration);
       const snapshot = await api.sendChatMessage(payload);
@@ -427,7 +438,8 @@ export function createChatStateCoordinator({
     const epoch = beginOwnerTransition();
     await flushDraft();
     if (!isCurrent(epoch)) return;
-    value = {...value, owner: normalizeOwner(), draft: "", native_context:emptyContext(), error: ""};
+    value = {...value, owner: normalizeOwner(), draft: "", auto_associate_task:true,
+    native_context:emptyContext(), error: ""};
     draftRevision += 1;
   }
 
@@ -447,6 +459,12 @@ export function createChatStateCoordinator({
     interruptCurrentSession,
     decideApproval,
     refresh,
+    setAutoAssociateTask(enabled){
+      if(sessionById(value.snapshot,value.owner.session_id)?.task_id || value.sending)return;
+      value={...value,auto_associate_task:enabled!==false};
+      draftRevision+=1;
+      scheduleDraft();
+    },
     setNativeContext(context){value={...value,native_context:structuredClone(context)};draftRevision+=1;scheduleDraft();},
     setDraft,
     setConfiguration,

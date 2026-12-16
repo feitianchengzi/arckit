@@ -31,3 +31,6 @@
 - [chat-work-auto](chat-work-auto/default.html)：Chat / 待办同一对象与 Auto 同页接力，三种候选，未采纳。
 
 - chat-work-auto 的 A 三栏已正式采纳至 `../chat-workspace/default.html`；后续维护正式稿，其他候选保留历史。
+
+- git-workspace/ 右侧 Git 工作区：V8 已采纳至 chat-workspace/git-workspace/，部分暂存与提交、展开差异、历史、分支和同步/冲突恢复。
+  - default.html 独立可操作原型；exploration.md 范围、场景、调研与限制。

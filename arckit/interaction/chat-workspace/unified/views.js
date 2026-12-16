@@ -54,7 +54,7 @@
   }
   function transcript(t) {
     if (!t)
-      return `<div class="empty-start"><small>拾光 / 新的工作</small><h1>从一个想法开始。</h1><p class="muted">直接聊，工作会随第一条消息建立。<br>有效信息会逐步整理在这件事里。</p><div class="suggestions">${b("sample", "试试：改善阅读记录导出体验", "small")}</div></div>`;
+      return `<div class="empty-start"><small>拾光 / 新的工作</small><h1>从一个想法开始。</h1><p class="muted">直接聊，默认随第一条消息关联待办。<br>临时任务可在输入框底部取消关联。</p><div class="suggestions">${b("sample", "试试：改善阅读记录导出体验", "small")}</div></div>`;
     const msgs = t.messages
       .map(
         (m) =>

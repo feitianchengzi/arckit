@@ -1,11 +1,13 @@
 export function realtimeProjection(projects) {
   const entries = Object.fromEntries(Object.entries(projects).map(([id, item]) => [id, {
     state: item.state || "idle",
+    connection_status: item.connection_status || "unknown",
     mode: item.mode || "unknown",
     cursor: Number(item.cursor || 0),
     last_event_at: item.last_event_at || "",
     last_refreshed_at: item.last_refreshed_at || "",
     updated_at: item.updated_at || "",
+    retry_at: item.retry_at || "",
     error: item.error || ""
   }]));
   const active = Object.values(entries).filter((item) => item.state !== "idle");

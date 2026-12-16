@@ -356,6 +356,33 @@ test("Workshop replay exposes an expired cursor as a stable adapter error", asyn
   );
 });
 
+test("consultation socket and replay are bound to the selected Workshop account", async () => {
+  const calls = [];
+  const source = createWorkshopTaskSource({
+    settings: {
+      enabled: true, base_url: "https://workshop.example", service_name: "workshop",
+      auth_mode: "bearer", access_token: "secret", user_id: "7",
+    },
+    fetchImpl: async (url, options) => {
+      calls.push({ url: new URL(url), options });
+      return jsonResponse({ data: { events: [], next_after_id: 20, has_more: false } });
+    },
+  });
+  const current = "https://workshop.example:7";
+  const previous = "https://workshop.example:8";
+  const accountChanged = error => error.code === "account_changed";
+  await assert.rejects(source.consultationRealtimeConnection(previous), accountChanged);
+  await assert.rejects(source.listConsultationEvents(previous, { afterId: 20 }), accountChanged);
+  assert.equal(calls.length, 0);
+  const connection = await source.consultationRealtimeConnection(current);
+  assert.equal(connection.url, "wss://workshop.example/workshop/v1/user/task-consultations/ws");
+  assert.equal(connection.headers.Authorization, "Bearer secret");
+  await source.listConsultationEvents(current, { afterId: 20, limit: 50 });
+  assert.equal(calls[0].url.pathname, "/workshop/v1/user/task-consultations/events");
+  assert.equal(calls[0].url.searchParams.get("after_id"), "20");
+  assert.equal(calls[0].options.headers.Authorization, "Bearer secret");
+});
+
 test("Workshop task source rejects a state update response reassigned to another executor", async () => {
   const source = createWorkshopTaskSource({
     settings: { enabled: true, base_url: "https://workshop.example", access_token: "token" },
@@ -846,3 +873,75 @@ function testJwt(payload) {
   const encode = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
   return `${encode({ alg: "RS256", typ: "JWT" })}.${encode(payload)}.test-signature`;
 }
+
+test("429 cooldown is shared by resource reads and permits recovery at Retry-After", async () => {
+  let time = 1000, calls = 0;
+  const source = createWorkshopTaskSource({
+    settings: { enabled: true, base_url: "https://workshop.example", service_name: "workshop", auth_mode: "bearer", access_token: "secret" },
+    now: () => time,
+    fetchImpl: async () => {
+      calls++;
+      return calls === 1
+        ? new Response('{}', { status: 429, headers: { 'Retry-After': '10' } })
+        : jsonResponse({ data: { tags: [] } });
+    }
+  });
+  await assert.rejects(source.platform.listProjectTags('1'), e => e.code === 'rate_limited' && e.retryAt === 11000);
+  await assert.rejects(source.platform.listProjectTasks('2'), e => e.status === 429 && e.retryAfterMs === 10000);
+  assert.equal(calls, 1);
+  time = 11000;
+  assert.deepEqual(await source.platform.listProjectTags('1'), []);
+  assert.equal(calls, 2);
+});
+
+for (const [header, expectedDelay] of [[new Date(61000).toUTCString(), 60000], [null, 30000], ['invalid', 30000]]) {
+  test(`429 Retry-After boundary ${header}`, async () => {
+    const source = createWorkshopTaskSource({
+      settings: { enabled: true, base_url: 'https://fixture.test', auth_mode: 'bearer', access_token: 'secret' },
+      now: () => 1000,
+      fetchImpl: async () => new Response('{}', { status: 429, headers: header ? { 'Retry-After': header } : {} })
+    });
+    await assert.rejects(source.platform.listProjectTags('1'), e => e.retryAfterMs === expectedDelay);
+  });
+}
+
+test('concurrent 429 responses cannot shorten the shared deadline', async () => {
+  const pending = []; let calls = 0;
+  const source = createWorkshopTaskSource({ requestSchedulerOptions: { minIntervalMs: 0 }, settings: { enabled: true, base_url: 'https://fixture.test', auth_mode: 'bearer', access_token: 'secret' }, now: () => 1000,
+    fetchImpl: () => { calls++; return new Promise(r => pending.push(r)); } });
+  const first = source.platform.listProjectTags('1'); const second = source.platform.listProjectTags('2');
+  const settled = Promise.allSettled([first, second]);
+  await new Promise(r => setImmediate(r));
+  pending[0](new Response('{}', { status: 429, headers: { 'Retry-After': '60' } }));
+  await new Promise(r => setImmediate(r));
+  pending[1](new Response('{}', { status: 429, headers: { 'Retry-After': '1' } }));
+  await settled;
+  await assert.rejects(source.platform.listProjectTags('3'), e => e.retryAt === 61000);
+  assert.equal(calls, 2);
+});
+
+test('a burst is stopped at the first 429 and queued writes are never replayed', async () => {
+  let calls = 0;
+  const source = createWorkshopTaskSource({ settings: { enabled: true, base_url: 'https://fixture.test', auth_mode: 'bearer', access_token: 'secret' },
+    fetchImpl: async () => { calls++; return new Response('{}', { status: 429 }); } });
+  const results = await Promise.allSettled([
+    ...Array.from({ length: 10 }, (_, i) => source.platform.listProjectTags(String(i + 1))),
+    source.platform.requestV2('/tasks', { method: 'POST', body: { content: 'queued write' } })
+  ]);
+  assert.equal(calls, 1);
+  assert.equal(results.filter(r => r.status === 'rejected' && r.reason.code === 'rate_limited').length, 11);
+});
+
+test('logout invalidates unsent requests queued with the old credentials', async () => {
+  let release, calls = 0;
+  const source = createWorkshopTaskSource({ requestSchedulerOptions: { minIntervalMs: 0, maxConcurrent: 1 },
+    settings: { enabled: true, base_url: 'https://fixture.test', auth_mode: 'bearer', access_token: 'secret' },
+    fetchImpl: () => { calls++; return new Promise(resolve => { release = resolve; }); } });
+  const first = source.platform.listProjectTags('1');
+  const second = source.platform.listProjectTags('2');
+  const rejected = assert.rejects(second, e => e.code === 'unauthenticated');
+  await new Promise(resolve => setImmediate(resolve));
+  await source.logout();
+  release(new Response('{"data":{"tags":[]}}', { status: 200 }));
+  await first; await rejected; assert.equal(calls, 1);
+});
