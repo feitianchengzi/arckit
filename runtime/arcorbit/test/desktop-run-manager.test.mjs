@@ -657,3 +657,39 @@ test('early plain stderr failure is retained in the run error and log, including
  assert.equal(saved.status,'failed');assert.match(saved.activity.error,/Auto capability changed/);assert.match(await readFile(run.error_file,'utf8'),/startup stack/);
  }finally{await manager.abortActiveRuns();destroyChildren(children);await rm(dataDir,{recursive:true,force:true});}
 });
+
+test('Auto restoring a hidden chat preserves its last submission or legacy creation time', async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'arcorbit-chat-order-'));
+  await writeStore(dataDir, dataDir);
+  const children = [];
+  const manager = createDesktopRunManager({
+    dataDir, runtimeRoot: dataDir, ensureProject: async () => ({}),
+    getTaskChatAccountScope: async () => 'fixture-account',
+    runtimeHost: { controlMode: 'parent-port', spawn: () => fakeChild(children),
+      sendControl: () => {}, terminate: child => child.kill() }
+  });
+  t.after(async () => {
+    await manager.abortActiveRuns();
+    destroyChildren(children);
+    await rm(dataDir, { recursive: true, force: true });
+  });
+  for (const taskId of ['history', 'legacy']) {
+    const { id } = await manager.createSession('PROJECT-1', {
+      task_id: taskId, remote_project_id: 'R', kind: 'automation-task'
+    });
+    await manager.updateDesktopStore(store => {
+      store.automation.project_bindings.R = 'PROJECT-1';
+      const chat = store.sessions['PROJECT-1'].find(s => s.id === id);
+      chat.chat_hidden = true;
+      chat.chat_has_messages = true;
+      chat.created_at = '2025-01-01';
+      if (taskId === 'history') chat.last_message_at = '2025-02-01';
+      return store;
+    });
+    await manager.startRun({ projectId: 'PROJECT-1', taskId, sessionId: id, task: 'resume' });
+    const chat = (await manager.readDesktopChatMetadata()).sessions['PROJECT-1'].find(s => s.id === id);
+    assert.equal(chat.chat_hidden, false);
+    assert.equal(chat.last_message_at || chat.created_at, taskId === 'history' ? '2025-02-01' : '2025-01-01');
+    await manager.abortActiveRuns();
+  }
+});

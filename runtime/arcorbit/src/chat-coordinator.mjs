@@ -399,7 +399,8 @@ export function createChatCoordinator({
       located.session.chat_has_messages = true;
       const hasPreviousTurn = located.session.turn_id || located.session.chat_execution_request_id;
       located.session.chat_first_execution_at ||= (hasPreviousTurn && located.session.last_message_at) || createdAt;
-      located.session.last_message_at = now();
+      // Retrying a failed start reuses the original submission and its list position.
+      if (!existingMessage) located.session.last_message_at = createdAt;
       located.session.chat_execution_started_at = createdAt;
       located.session.chat_execution_request_id = requestId;
       located.session.status = "starting";

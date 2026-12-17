@@ -823,7 +823,9 @@ export function createDesktopRunManager({
       if (taskChatAccount && session.kind === "automation-task" && String(session.task_id) === run.task_id
         && draft.automation.project_bindings?.[session.remote_project_id] === project.id
         && (!session.workbench_account_scope || session.workbench_account_scope === taskChatAccount)) {
-        if (session.chat_hidden || !session.last_message_at) session.last_message_at = run.started_at;
+        // Restoring visibility must also preserve the creation-time fallback of legacy chats.
+        const hasMessages = session.chat_has_messages ?? Boolean(session.thread_id);
+        if (!hasMessages && !session.last_message_at) session.last_message_at = run.started_at;
         session.workbench_account_scope = taskChatAccount;
         session.chat_hidden = false;
         session.chat_has_messages = true;

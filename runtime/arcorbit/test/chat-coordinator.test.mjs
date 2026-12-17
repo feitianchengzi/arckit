@@ -5,6 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { createChatCoordinator } from "../src/chat-coordinator.mjs";
 import { createDesktopStore } from "../src/desktop/desktop-store.mjs";
+import { chatSessionListGroups } from "../desktop/renderer/chat-session-groups.mjs";
 import { renderConversationSurfaceMessage } from "../desktop/renderer/conversation-surface.mjs";
 
 test("Chat file changes preserve bounded real targets through streaming, persistence and restart", async () => {
@@ -751,6 +752,48 @@ async function chatFixture() {
     cleanup: () => rm(root, { recursive: true, force: true })
   };
 }
+
+test('Reactivating a historical chat keeps both lists in message order until a new send', async t => {
+  const fixture = await chatFixture();
+  let fail = true;
+  let tick = 0;
+  const coordinator = createChatCoordinator({
+    ...fixture.options,
+    now: () => new Date(Date.UTC(2026, 1, 1, 0, 0, tick++)).toISOString(),
+    getAccountScope: async () => 'account',
+    setupReadinessPreflight: async () => { if (fail) throw Error('Cannot start'); },
+    createAdapter: () => completedAdapter(1, [])
+  });
+  t.after(async () => { await coordinator.close(); await fixture.cleanup(); });
+  await fixture.options.runManager.updateDesktopStore(store => {
+    store.sessions['PROJECT-1'] = ['C', 'B', 'A'].map(id => ({
+      id, kind: 'chat', title: id, status: 'completed', chat_has_messages: true,
+      created_at: '2025-01-01', chat_active_accounts: id === 'B' ? [] : ['account']
+    }));
+    return store;
+  });
+  const check = async (active, all = 'ABC') => {
+    const { sessions } = await coordinator.getSnapshot();
+    const order = mode => chatSessionListGroups({ sessions, mode })[0].sessions.map(s => s.id).join('');
+    assert.deepEqual([order('active'), order('all')], [active, all]);
+  };
+  const send = async (session_id, client_request_id) => {
+    await coordinator.send({ session_id, client_request_id, text: 'Continue' });
+    await waitForChatTerminal(coordinator, session_id);
+  };
+  await send('B', 'retry-b');
+  fail = false;
+  await send('A', 'new-a');
+  await check('AC');
+  for (const active of [true, false, true, false]) {
+    await coordinator.setActivity({ session_id: 'B', active });
+    await check(active ? 'ABC' : 'AC');
+  }
+  await send('B', 'retry-b');
+  await check('ABC');
+  await send('B', 'new-b');
+  await check('BAC', 'BAC');
+});
 
 test('Chat activity survives reopening, follows the account, and returns only on successful send', async () => {
   const fixture = await chatFixture();
