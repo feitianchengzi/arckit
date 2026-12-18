@@ -5,6 +5,10 @@ import { createFileDialog, fileEscape as esc } from './chat-files-dialog.mjs';
 import { projectFileGitStatus } from './chat-file-git-status.mjs';
 const button = (action, label, path = '', extra = '') => `<button type="button" data-chat-file="${action}" data-path="${esc(path)}" ${extra}>${label}</button>`;
 const bookmark = retained => `<svg width="14" height="14" viewBox="0 0 20 20" aria-hidden="true"><path d="M6 3h8v14l-4-3-4 3z" fill="${retained?'currentColor':'none'}" stroke="currentColor"/></svg>`;
+const pinButton = (action, path, retained) => {
+  const label = retained ? '取消钉住' : '钉住此页';
+  return button(action, bookmark(retained), path, `title="${label}" aria-label="${label}" aria-pressed="${!!retained}"`);
+};
 const language = path => ({js:'javascript',mjs:'javascript',cjs:'javascript',ts:'typescript',tsx:'typescript',jsx:'javascript',md:'markdown',css:'css',html:'html',py:'python',go:'go'})[path.split('.').pop()] || 'plaintext';
 const treeIcon = kind => kind === 'directory'
   ? '<span class="chat-file-disclosure" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="m5.5 3.5 4.5 4.5-4.5 4.5"/></svg></span>'
@@ -12,7 +16,7 @@ const treeIcon = kind => kind === 'directory'
 let vendorPromise;
 const vendor = () => vendorPromise ||= import('./vendor/release-vendor.js').catch(e => {vendorPromise=null;throw e;});
 
-export function createChatFilesSurface({api, coordinator, getOwner, isVisible, getPanel, setPanel, closeList, openList, notify, setChatSuspended = () => {}, getGitState = () => null, refreshGit = async () => {}, getProjects=()=>[], selectProject=async()=>{}, getChatTitle=()=> 'Chat', newChat=async()=>{}, onChatChanged=()=>{}, canOpenChatPage}) {
+export function createChatFilesSurface({api, workspace, coordinator, getOwner, isVisible, getPanel, setPanel, closeList, openList, notify, setChatSuspended = () => {}, getGitState = () => null, refreshGit = async () => {}, getProjects=()=>[], selectProject=async()=>{}, getChatTitle=()=> 'Chat', newChat=async()=>{}, onChatChanged=()=>{}, canOpenChatPage}) {
   const root = document.getElementById('chatView'), sidebar = document.getElementById('chatDetailsPanel');
   const main = root.querySelector('.chat-main');
   const treeHost = document.createElement('section'); treeHost.id = 'chatFilesTree'; treeHost.className = 'chat-files-tree-host'; sidebar.append(treeHost);
@@ -22,8 +26,8 @@ export function createChatFilesSurface({api, coordinator, getOwner, isVisible, g
     event.target.disabled = true;
     try { await selectProject(id); } catch (error) { notify(error.message); } finally { lastTree = ''; render(); }
   });
-  const chats=createChatPageTabs({coordinator,getTitle:getChatTitle,canOpen:canOpenChatPage,changed:()=>{render();onChatChanged();}});
-  const tabs = document.createElement('div'); tabs.className = 'chat-file-tabs'; tabs.setAttribute('role','tablist'); tabs.setAttribute('aria-label','Chat 和文件'); main.prepend(tabs);
+  const chats=createChatPageTabs({scoped:workspace?.scoped,coordinator,getTitle:getChatTitle,canOpen:canOpenChatPage,changed:()=>{render();onChatChanged();}});
+  const tabs = document.createElement('div'); tabs.className = 'chat-file-tabs'; tabs.setAttribute('role','tablist'); tabs.setAttribute('aria-label','工作区页面'); main.prepend(tabs);
   const pane = document.createElement('section'); pane.className = 'chat-file-pane'; pane.innerHTML = `<div class="chat-file-tools"><strong></strong>${button('save','保存')}${button('wrap','自动换行')}${button('preview','预览')}${button('open-system','用系统打开')}${button('reload','重新读取')}${button('disk','查看磁盘')}${button('copy-draft','复制草稿')}${button('reveal','在系统中显示')}${button('editor-retry','重试编辑器')}</div><p class="chat-file-status" role="status"></p><div class="chat-file-editor"></div>`; main.append(pane);
   const preview = document.createElement('article');
   preview.className = 'chat-file-preview task-markdown';
@@ -77,6 +81,10 @@ export function createChatFilesSurface({api, coordinator, getOwner, isVisible, g
     }
     const t=active();
     if (!s) hideMenu();
+    if (workspace) {
+      const selected = document.querySelector('#chatSessionList .chat-session.is-active');
+      selected?.classList.toggle('is-linked', !workspace.inChat() || Boolean(t));
+    }
     treeHost.hidden=getPanel()!=='files';
     const git=s?gitView(s):{projection:null,notice:''}, rootGit=git.projection?.directories.get('');
     const picker=`<label class="chat-workspace-picker">项目<select data-files-project aria-label="文件项目">${getProjects().map(p=>`<option value="${esc(p.id)}" ${p.id===getOwner().project_id?'selected':''}>${esc(p.name)}</option>`).join('')}</select></label>`;
@@ -92,16 +100,28 @@ export function createChatFilesSurface({api, coordinator, getOwner, isVisible, g
       if(focusTarget)focusRow(focusTarget);
       if(s)s.focusRecovery=null;
     }
-    chats.sync();
-    const chatPages = chats.list();
-    tabs.hidden = !s && !chatPages.length;
-    const chatTabs = chatPages.map(p=>`<span class="chat-file-tab">${button('chat-page',esc(p.title),p.id,`role="tab" aria-selected="${!s?.active&&chats.current()===p.id}"`)}${button('chat-retain',bookmark(p.retained),p.id,`aria-pressed="${!!p.retained}" title="${p.retained?'恢复为临时页':'保留此页'}" aria-label="${p.retained?'恢复为临时页':'保留此页'}"`)}${button('chat-close','×',p.id,`aria-label="关闭 ${esc(p.title)}"`)}</span>`).join('');
-    const fileTabs = s ? s.tabs.map(x=>`<span class="chat-file-tab">${button('tab',`${esc(fileName(x.displayPath||x.path))}${s.tabs.some(y=>y!==x&&fileName(y.path)===fileName(x.path))?' · '+esc(fileParent(x.path)):''}${fileDirty(x)?' ●':''}`,x.path,`role="tab" title="${esc(x.displayPath||x.path)}" aria-selected="${s.active===x.path}"`)}${button('retain',`<svg width="14" height="14" viewBox="0 0 20 20" aria-hidden="true"><path d="M6 3h8v14l-4-3-4 3z" fill="${x.retained?'currentColor':'none'}" stroke="currentColor"/></svg>`,x.path,`title="${x.retained?'恢复为临时页':'保留此页'}" aria-label="${x.retained?'恢复为临时页':'保留此页'}" aria-pressed="${!!x.retained}"`)}${button('close','×',x.path,`aria-label="关闭 ${esc(x.path)}"`)}</span>`).join('')+button('show-files','文件','','class="chat-file-drawer-toggle"') : '';
-    const tabHtml = chatTabs + fileTabs;
-    if(tabHtml!==lastTabs){tabs.innerHTML=tabHtml;lastTabs=tabHtml;const chosen=tabs.querySelector('[aria-selected="true"]')?.closest('.chat-file-tab');if(chosen){const r=chosen.getBoundingClientRect(),b=tabs.getBoundingClientRect();if(r.right>b.right)tabs.scrollLeft+=r.right-b.right;}}
-    if(t||!isVisible())setChatSuspended(true);
+    const stage = workspace?.stage();
+    if (!workspace || workspace.inChat()) chats.sync();
+    const chatPages = chats.list().filter(p => !workspace?.scoped() || p.project === getOwner().project_id);
+    const docs = workspace?.documents?.tabs(Boolean(t)) || [];
+    const documentActive = docs.some(page=>page.selected);
+    const documentTabs = docs.map(page=>'<span class="chat-file-tab">'+
+      button('object',esc(page.label),page.path,'role="tab" title="'+esc(page.label)+'" aria-selected="'+page.selected+'"')+
+      pinButton('object-retain',page.path,page.retained)+
+      button('object-close','×',page.path,'aria-label="关闭 '+esc(page.label)+'"')+'</span>').join('');
+    const stages = workspace?.pages() || [];
+    const stageTabs = stages.map(({id,title,retained}) => '<span class="chat-file-tab">' +
+      button('stage',esc(title),id,'role="tab" aria-selected="'+(!t && !documentActive && stage === id)+'"') +
+      pinButton('stage-retain',id,retained)+
+      button('stage-close','×',id,'aria-label="关闭 '+esc(title)+'"') + '</span>').join('');
+    tabs.hidden = !documentTabs && !stageTabs && !s && !chatPages.length;
+    const chatTabs = chatPages.map(p=>`<span class="chat-file-tab">${button('chat-page',esc(workspace?.label(p) || p.title),p.id,`role="tab" aria-selected="${!documentActive&&!stage&&!s?.active&&chats.current()===p.id}"`)}${pinButton('chat-retain',p.id,p.retained)}${button('chat-close','×',p.id,`aria-label="关闭 ${esc(p.title)}"`)}</span>`).join('');
+    const fileTabs = s ? s.tabs.map(x=>`<span class="chat-file-tab">${button('tab',`${x.external?'Git · ':''}${esc(fileName(x.displayPath||x.path))}${s.tabs.some(y=>y!==x&&fileName(y.path)===fileName(x.path))?' · '+esc(fileParent(x.path)):''}${fileDirty(x)?' ●':''}`,x.path,`role="tab" title="${esc(x.displayPath||x.path)}" aria-selected="${s.active===x.path}"`)}${pinButton('retain',x.path,x.retained)}${button('close','×',x.path,`aria-label="关闭 ${esc(x.path)}"`)}</span>`).join('')+button('show-files','文件','','class="chat-file-drawer-toggle"') : '';
+    const tabHtml = stageTabs + chatTabs + documentTabs + fileTabs;
+    if(tabHtml!==lastTabs){tabs.innerHTML=tabHtml;lastTabs=tabHtml;const chosen=tabs.querySelector('[aria-selected="true"]')?.closest('.chat-file-tab');if(chosen){const r=chosen.getBoundingClientRect(),b=tabs.getBoundingClientRect();if(r.left<b.left)tabs.scrollLeft+=r.left-b.left;else if(r.right>b.right)tabs.scrollLeft+=r.right-b.right;}}
+    if(t||documentActive||stage||!isVisible())setChatSuspended(true);
     pane.hidden=!t; main.classList.toggle('has-chat-file',Boolean(t));
-    if(!t&&isVisible())setChatSuspended(false);
+    if(!t&&!documentActive&&!stage&&isVisible())setChatSuspended(false);
     if(editor&&attached!==t){if(attached&&!attached.model?.isDisposed())attached.view=editor.saveViewState();editor.setModel(null);attached=null;}
     const markdown = t?.text != null && /\.md$/i.test(t.path);
     const showingPreview = Boolean(markdown && t.preview);
@@ -160,10 +180,23 @@ export function createChatFilesSurface({api, coordinator, getOwner, isVisible, g
   async function action(name,path='',s=model.current()) {
     if(name==='context-retry'){return model.select(getOwner(),true);}
     if(name==='show-files'){setPanel('files');openList();return;}
-    if(name==='chat-page'){await chats.select(path);showChat({followOwner:true});return;}
+    if(name==='object-retain')return workspace.documents.retain(path);
+    if(name==='object'||name==='object-close')return workspace.documents.choose(path,name==='object-close');
+    if(name==='stage')return workspace.open(path);
+    if(name==='stage-retain')return workspace.retain(path);
+    if(name==='stage-close')return workspace.close(path,Boolean(active()));
+    if(name==='chat-page'){
+      const project = getOwner().project_id;
+      await chats.select(path);
+      if(workspace && ((workspace.scoped() && project !== getOwner().project_id) || chats.current() !== path))return;
+      showChat({followOwner:true});
+      workspace?.activateChat();
+      return;
+    }
     if(name==='chat-close'){
-      const wasActive=chats.current()===path && !active();
+      const wasActive=chats.current()===path && !active() && !workspace?.stage();
       await chats.close(path);
+      if(workspace?.inChat() && !chats.current())return workspace.fallback(Boolean(active()));
       if(wasActive)showChat({followOwner:true});
       return;
     }
@@ -177,12 +210,17 @@ export function createChatFilesSurface({api, coordinator, getOwner, isVisible, g
     if(name==='git-refresh'){return refreshGit(s.owner.project_id);}
     const t=s.tabs.find(t=>t.path===(path||s.active)), entry=[...s.directories.values()].flatMap(d=>d.entries).find(e=>e.path===(path||s.selected));
     if(name==='chat'){s.active='';render();document.getElementById('chatInput').focus();return;}
-    if(name==='tab'){s.active=path;render();if(!t.external)await model.check(s,t);return;}
-    if(name==='retain'){t.retained=!t.retained;if(!t.retained){for(const other of [...s.tabs])if(other!==t&&!other.retained){if(fileDirty(other)||other.saving)other.retained=true;else model.close(s,other);}s.active=t.path;}render();return;}
+    if(name==='tab'){s.openIntent=path;s.active=path;render();if(!t.external)await model.check(s,t);return;}
+    if(name==='retain'){
+      if(t.retained){ model.replacePreview(s,t); s.active=t.path; }
+      t.retained=!t.retained;
+      render();
+      return;
+    }
     if(name==='open'){
       s.selected=path;
       if(entry?.kind==='directory'){await model.setExpanded(s,path,!s.expanded.has(path));render();focusRow(path);return;}
-      const tab=await model.openFile(s,path);if(tab&&ownerMatches(s)){closeList();render();editor?.focus();}return;
+      const tab=await model.openFile(s,path);if(tab&&ownerMatches(s)&&s.active===path){closeList();render();editor?.focus();}return;
     }
     if(name==='refresh'){await model.select(getOwner(),true);if(model.current()===s&&!s.invalid)await model.refresh(s);return;}
     if(name==='load'||name==='more')return model.list(s,path,name==='more');
@@ -210,6 +248,8 @@ export function createChatFilesSurface({api, coordinator, getOwner, isVisible, g
     if(name==='copy-path'||name==='reference'){
       const value=path+(entry?.kind==='directory'?'/':'');
       if(name==='copy-path'){await navigator.clipboard.writeText(value);notify('相对路径已复制。');return;}
+      if(workspace)await workspace.ensureChat(s.owner.project_id);
+      assertOwner(s);
       const context=await api.chatFiles('context',getOwner());assertOwner(s);if(context.workspace!==s.workspace)throw Error('工作区已变化，引用已取消。');
       const text=coordinator.getState().draft||'',start=Math.min(cursor.start,text.length),end=Math.min(cursor.end,text.length),before=text.slice(0,start),after=text.slice(end);
       const insert=(before&&!/\s$/.test(before)?' ':'')+value+(after&&!/^\s/.test(after)?' ':'');coordinator.setDraft(before+insert+after);await coordinator.flushDraft();
@@ -251,15 +291,17 @@ export function createChatFilesSurface({api, coordinator, getOwner, isVisible, g
   window.addEventListener('beforeunload',e=>{if(model.dirty().length||model.pendingSaves().length){e.preventDefault();e.returnValue=false;}});
   async function prepareLeave(){await model.settleSaves();const dirty=model.dirty();if(!dirty.length)return true;return dialog.show({title:'保存文件修改后离开？',body:`<p>${dirty.map(({s,t})=>esc(s.name+' / '+t.path)).join('<br>')}</p>`,actions:[{label:'全部保存并继续',run:async()=>{for(const {s,t} of dirty)await model.save(s,t);if(model.dirty().length)throw Error('仍有未保存修改，请处理后继续。');}},{label:'放弃修改并继续',run:async()=>{model.reset();}}]});}
   function showChat({ followOwner = false } = {}) {
+    workspace?.documents?.leave();
     const state = model.current();
     requestedChatOwner = followOwner ? getOwner() : null;
-    if (state && (!followOwner || ownerMatches(state))) state.active = '';
+    if (state && (!followOwner || ownerMatches(state))) { state.openIntent = ''; state.active = ''; }
     render();
   }
   async function addGitReference(ref) {
     const state = model.current();
     if (!ownerMatches(state) || state.owner.project_id !== ref.projectId) throw Error('请先打开该项目的 Chat。');
 
+    if(workspace)await workspace.ensureChat(ref.projectId);
     const pages = chats.list().filter(page => page.project === ref.projectId);
     let target = pages.find(page => page.id === chats.current()) || pages[0];
     if (state.active && pages.length > 1) {
@@ -293,5 +335,5 @@ export function createChatFilesSurface({api, coordinator, getOwner, isVisible, g
     onChatChanged();
     document.getElementById('chatInput').focus();
   }
-  return {chats,async openFile(path){await model.select(getOwner());const s=model.current();if(!s||s.invalid)throw Error('工作区不可用。');await model.openFile(s,path);render();},addGitReference,async openDocument(doc){await model.select(getOwner());const s=model.current();if(!s||!ownerMatches(s)||s.invalid)throw Error('工作区不可用。');let t=s.tabs.find(t=>t.path===doc.key);if(!t){for(const old of [...s.tabs])if(!old.retained){if(fileDirty(old)||old.saving)old.retained=true;else model.close(s,old);}t={path:doc.key,displayPath:doc.path,text:null,id:crypto.randomUUID(),external:doc};s.tabs.push(t);}else t.external=doc;s.active=t.path;render();},refreshDocument(){render();},showChat,sync(){const visible=isVisible();if(visible)void model.select(getOwner());else if(wasVisible)void model.deactivate();wasVisible=visible;render();},prepareLeave,reset(){chats.reset();lastGit=null;wasVisible=false;requestedChatOwner=null;model.reset();},model,editor:()=>editor,fileActive:()=>Boolean(active())};
+  return {chats,async openFile(path){await model.select(getOwner());const s=model.current();if(!s||!ownerMatches(s)||s.invalid)throw Error('工作区不可用。');await model.openFile(s,path);render();},addGitReference,async openDocument(doc){await model.select(getOwner());const s=model.current();if(!s||!ownerMatches(s)||s.invalid)throw Error('工作区不可用。');let t=s.tabs.find(t=>t.path===doc.key);if(!t){model.replacePreview(s,{external:doc});t={retained:false,path:doc.key,displayPath:doc.path,text:null,id:crypto.randomUUID(),external:doc};s.tabs.push(t);}else t.external=doc;s.openIntent=t.path;s.active=t.path;render();closeList();},refreshDocument(){render();},showChat,sync(){const visible=isVisible();if(visible)void model.select(getOwner());else if(wasVisible)void model.deactivate();wasVisible=visible;render();},prepareLeave,reset(){workspace?.documents?.reset();workspace?.reset();chats.reset();lastGit=null;wasVisible=false;requestedChatOwner=null;model.reset();},model,editor:()=>editor,fileActive:()=>Boolean(active())};
 }

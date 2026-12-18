@@ -1,0 +1,102 @@
+/* The rail and each workspace share the full window height. */
+html, body { min-width:0; min-height:0; }
+body, body.chat-active { --sidebar-width:84px; --commandbar-height:0px; min-width:0; }
+.desktop-app > .app-stage { grid-template: minmax(0,1fr) / minmax(0,1fr); }
+.app-stage > .view-host { grid-area:1 / 1; }
+.desktop-app > .sidebar,
+:root[data-window-control-mode] .desktop-app > .sidebar {
+  display:flex; align-items:center; padding:6px 8px 10px; gap:10px;
+  background:var(--semantic-chrome); border:0; -webkit-app-region:drag;
+}
+.sidebar .sidebar-brand { padding:0; justify-content:center; }
+.sidebar .sidebar-brand > * { -webkit-app-region:drag; }
+.sidebar .sidebar-orbit-mark { width:40px; height:40px; }
+.sidebar :is(.sidebar-brand strong,.nav-item em) { display:none; }
+.desktop-app > .sidebar :is(.nav-item strong,#productFeedbackButton strong,.rail-label) {
+  display:block; font-size:13px; font-weight:500; line-height:18px; color:inherit; white-space:nowrap;
+}
+.desktop-app > .sidebar .nav-item.is-active strong { font-weight:650; }
+.sidebar .primary-nav, .sidebar .sidebar-footer {
+  display:flex; flex-direction:column; gap:4px; padding:0; margin:0; border:0; flex:none;
+}
+.sidebar .primary-nav { min-height:0; overflow:auto; scrollbar-width:none; flex-shrink:1; }
+.sidebar .sidebar-footer { margin-top:auto; }
+.sidebar :is(button,summary,.global-popover) { -webkit-app-region:no-drag; }
+.sidebar :is(.nav-item,#globalCreateTaskButton,#productFeedbackButton,#settingsButton,.global-status-menu > summary) {
+  display:flex; position:relative; align-items:center; justify-content:center; flex:none;
+  flex-direction:column; gap:4px;
+  width:68px; height:56px; min-height:0; padding:0; border:0; border-radius:10px;
+  cursor:pointer; color:var(--semantic-text); background:transparent; list-style:none;
+}
+.sidebar :is(.nav-item,#globalCreateTaskButton,#productFeedbackButton,#settingsButton,summary) .ui-icon {
+  width:21px; height:21px; margin:0;
+}
+.sidebar :is(.nav-item,#globalCreateTaskButton,#productFeedbackButton,#settingsButton,summary):hover,
+.sidebar .global-status-menu[open] > summary, .sidebar .nav-item.is-active {
+  background:var(--semantic-nav-selected); color:var(--semantic-nav-selected-text);
+}
+.sidebar #globalCreateTaskButton { height:48px; gap:1px; background:var(--semantic-canvas); border:1px solid var(--semantic-divider); }
+.sidebar #globalCreateTaskButton:hover { background:var(--semantic-nav-selected); }
+.sidebar :is(#productFeedbackUnreadBadge,#globalRuntimeSummary .runtime-attention-count) {
+  position:absolute; top:1px; right:3px; min-width:16px; padding:0 4px; border-radius:12px;
+  background:var(--colors-accent-base); color:var(--colors-accent-on); font:600 11px/16px system-ui;
+}
+#globalRuntimeSummary[data-running=true]::before, #globalRuntimeSummary:is([data-sync-error=true],[data-execution-error=true])::before {
+  content:""; position:absolute; left:8px; top:10px; width:7px; height:7px;
+  border-radius:50%; background:var(--colors-accent-base);
+}
+@media(prefers-reduced-motion:no-preference) {
+  #globalRuntimeSummary[data-running=true][data-sync-error=false][data-execution-error=false]::before { animation:rail-pulse 1.4s ease-in-out infinite alternate; }
+}
+@keyframes rail-pulse { to { opacity:.35; } }
+#globalRuntimeSummary:is([data-sync-error=true],[data-execution-error=true])::before {
+  content:"!"; background:var(--semantic-danger-text); color:var(--semantic-canvas);
+  width:14px; height:14px; font:700 11px/14px system-ui; text-align:center;
+}
+.sidebar .global-status-menu > .global-popover {
+  position:fixed; inset:auto auto 10px calc(var(--sidebar-width) + 6px); z-index:100;
+  max-width:calc(100vw - var(--sidebar-width) - 14px); max-height:calc(100vh - 60px);
+  overflow:auto; box-sizing:border-box;
+}
+.sidebar .sidebar-footer .global-popover :is(strong,small) { display:block; }
+@media(max-height:550px) {
+  .sidebar :is(.nav-item,#globalCreateTaskButton,#productFeedbackButton,#settingsButton,.global-status-menu > summary) { height:44px; gap:1px; }
+  .desktop-app > .sidebar :is(.nav-item strong,#productFeedbackButton strong,.rail-label) { font-size:12px; line-height:15px; }
+}
+@media(max-height:460px) {
+  .desktop-app > .sidebar :is(.nav-item strong,#productFeedbackButton strong,.rail-label) { display:none; }
+  .sidebar :is(.nav-item,#globalCreateTaskButton,#productFeedbackButton,#settingsButton,.global-status-menu > summary) { height:36px; }
+}
+@media(max-height:410px) {
+  .desktop-app > .sidebar, :root[data-window-control-mode] .desktop-app > .sidebar { gap:2px; overflow:auto; }
+  .sidebar .primary-nav { flex-shrink:0; }
+}
+
+/* Native controls occupy only the rail. The workspace always starts at y=0. */
+:root[data-window-control-mode="native-macos"]:not([data-window-fullscreen="true"]) .desktop-app > .sidebar {
+  margin-top:40px;
+}
+:root[data-window-control-mode="native-macos"]:not([data-window-fullscreen="true"]) .desktop-app::before {
+  content:""; position:fixed; top:0; left:0; width:var(--sidebar-width); height:40px;
+  background:var(--semantic-chrome); -webkit-app-region:drag;
+}
+:root[data-window-control-mode="custom"] {
+  --caption-height:40px;
+  --caption-tab-inset:110px;
+}
+.product-sidebar-head, .chat-file-tabs, .workspace-tools { -webkit-app-region:drag; }
+:is(.product-sidebar-head,.chat-file-tabs,.workspace-tools) :is(button,input,select,a,[role=tab],.chat-file-tab) { -webkit-app-region:no-drag; }
+.product-sidebar-head { flex-wrap:wrap; }
+#productWorkspace :is(#productStagesToggle,#chatDetailsToggle) { margin-top:var(--caption-height,12px); }
+#productWorkspace .workspace-tools { margin-top:var(--caption-height,0px); }
+.product-workspace-active:has(#productStagesToggle:not([hidden])) .chat-file-tabs,
+body.chat-active.chat-details-collapsed .chat-file-tabs { margin-right:var(--caption-tab-inset,0px); }
+@media(max-width:1100px) {
+  body.chat-active .chat-file-tabs { margin-right:var(--caption-tab-inset,0px); }
+}
+@media(max-width:760px) {
+  :root[data-window-control-mode="custom"] #productWorkspaceCatalog.is-overlay { padding-top:40px; }
+  .organization-center { grid-template-columns:minmax(0,1fr); }
+}
+#engineeringView .engineering-heading { padding-top:var(--caption-height,0px); }
+:root[data-window-control-mode="custom"] .organization-center > :last-child { padding-top:40px; }

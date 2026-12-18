@@ -8,6 +8,7 @@ const fixtureDir = dirname(fileURLToPath(import.meta.url));
 const userData = join(tmpdir(), `arcorbit-task-replacement-sheet-${process.pid}`);
 app.setPath("userData", userData);
 app.disableHardwareAcceleration();
+app.on("window-all-closed", () => {});
 
 app.whenReady().then(async () => {
   const errors = [];
@@ -32,13 +33,25 @@ app.whenReady().then(async () => {
       const originalConsoleError = console.error;
       console.error = (value) => { rendererErrors.push(value?.stack || String(value)); originalConsoleError(value?.stack || value); };
       const wait = (duration = 90) => new Promise((resolve) => setTimeout(resolve, duration));
-      const click = (selector) => document.querySelector(selector).click();
+      const click = (selector) => {
+        const node = document.querySelector(selector);
+        if (!node) throw new Error('Missing control: ' + selector);
+        node.click();
+      };
       window.confirm = () => true;
 
-      click('[data-page="work"]');
-      await wait();
+      const until = async (selector) => {
+        for (let attempt = 0; attempt < 100; attempt++) {
+          if (document.querySelector(selector)?.getClientRects().length) return;
+          await wait(30);
+        }
+        throw new Error('Control not visible: ' + selector);
+      };
+      await until('[data-workspace-product="11"]');
       click('[data-workspace-product="11"]');
-      await wait();
+      await until('[data-workspace-product="11"][aria-current="true"]');
+      click('[data-page="work"]');
+      await until('[data-platform-task-select="W-11"]');
       function checkProducts() {
         const productSelect = document.querySelector('[name="project_id"]');
         const team = productSelect.querySelector('optgroup');
@@ -52,6 +65,7 @@ app.whenReady().then(async () => {
       click('#cancelPlatformActionButton');
       await wait();
       click('[data-platform-task-select="W-11"]');
+      await until('[data-work-inspector-edit="W-11"]');
       click('[data-work-inspector-edit="W-11"]');
       await wait();
 
@@ -99,9 +113,9 @@ app.whenReady().then(async () => {
     process.stdout.write(`${JSON.stringify({ ...result, errors })}\n`);
   } finally {
     window.destroy();
-    await rm(userData, { recursive: true, force: true });
-    app.exit(0);
+    await rm(userData, { recursive: true, force: true, maxRetries: 3 });
   }
+  app.exit(0);
 }).catch((error) => {
   process.stderr.write(`${error.stack || error.message}\n`);
   app.exit(1);

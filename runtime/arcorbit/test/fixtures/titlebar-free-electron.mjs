@@ -38,59 +38,94 @@ try {
     try {
       await win.loadFile(join(here, '../../desktop/renderer/index.html'));
       await pause();
-      for (const page of ['command', 'chat']) {
-        win.setSize(1440, 960);
+      for (const [page, widths] of [['product', [1440, 760, 390]], ['chat', [1440,760,390]], ['engineering',[1440]]]) {
         await js(`document.querySelector('[data-page="${page}"]').click()`);
-        await pause();
-        for (const width of page === 'command' ? [1440] : [1440, 760, 390]) {
-          win.setSize(width, 960); await pause();
+        for (const width of widths) {
+          win.setSize(width,960);
+          await pause();
           const geometry = await js(`(() => {
-            const q=s=>document.querySelector(s), rect=s=>q(s).getBoundingClientRect().toJSON();
-            const controls=rect('.window-controls');
-            const heading=q('.is-active .chat-page-heading') || q('.is-active .pw-top') || q('.commandbar');
-            return {width:innerWidth,stage:rect('.app-stage'),sidebar:rect('.sidebar'),controls,
-              titlebar:!!q('.titlebar'),overflow:document.documentElement.scrollWidth>innerWidth,
-              syncInsideSettings:q('#accountButton').contains(q('#accountSync')),
-              heading:heading.getBoundingClientRect().toJSON(),
-              drag:getComputedStyle(heading).webkitAppRegion,
+            const q = s => document.querySelector(s);
+            const rect = s => q(s).getBoundingClientRect().toJSON();
+            const controls = rect('.window-controls');
+            const buttons = [...document.querySelectorAll('.sidebar button,.sidebar summary,.view-host button')];
+            const overlaps = buttons.filter(el => {
+              if (!el.checkVisibility()) return false;
+              const r = el.getBoundingClientRect();
+              return r.width && r.height && r.top < 39 && r.bottom > 0 &&
+                (controls.width ? r.right > controls.left : r.left < 80 && r.right > 0);
+            }).map(el => el.id || el.outerHTML.slice(0,80));
+            return {logo:rect('.sidebar-brand'),heading:rect('.product-catalog-body .product-sidebar-head'),tabs:rect('.chat-file-tabs'),rail:rect('.sidebar'),host:rect('.view-host'),controls,overlaps,
+              toolbar:!!q('.commandbar,.titlebar'),overflow:document.documentElement.scrollWidth > innerWidth,
+              drag:getComputedStyle(q('.sidebar-brand')).webkitAppRegion,
+              button:getComputedStyle(q('#globalCreateTaskButton')).webkitAppRegion,
               controlDrag:getComputedStyle(q('.window-controls')).webkitAppRegion};
           })()`);
-          assert.equal(geometry.titlebar, false);
-          assert.equal(geometry.stage.top, 0);
-          assert.equal(geometry.stage.bottom, 960);
-          assert.equal(geometry.overflow, false);
-          assert.equal(geometry.syncInsideSettings, true);
-          assert.equal(geometry.drag, 'drag');
-          assert.equal(geometry.controlDrag, 'no-drag');
-          if (mode === 'custom') assert.equal(geometry.controls.width, 138);
-          else assert.equal(geometry.controls.width, 0);
-          if (width <= 760) {
-            await js(`document.querySelector('#legacyPagesButton').click()`); await pause();
-            const drawer = await js(`(() => {const n=document.querySelector('#accountSync'),r=n.getBoundingClientRect();return {visible:r.width>0&&r.height>0,bottom:r.bottom,within:r.right<=innerWidth};})()`);
-            assert.equal(drawer.visible, true); assert.equal(drawer.within, true); assert.ok(drawer.bottom <= 960);
-            await js(`document.querySelector('#legacyPagesButton').click()`);
+          assert.equal(geometry.toolbar,false);
+          assert.equal(geometry.rail.width,84);
+          if (page !== 'engineering' && width === 1440) {
+            assert.equal(geometry.heading.top,0);
+            assert.equal(geometry.heading.left,geometry.rail.right);
+            assert.equal(geometry.heading.height,44);
+            assert.equal(geometry.tabs.height,44);
+            assert.equal(await js("document.querySelector('.workspace-tools').offsetHeight"),44);
           }
-          results.push({ mode, page, ...geometry });
+          if (mode === 'native-macos') {
+            assert.ok(geometry.logo.top >= 40);
+            if (geometry.heading.width) assert.equal(geometry.heading.top,0);
+            if (geometry.tabs.width) {
+              assert.equal(geometry.tabs.top,0);
+              assert.ok(geometry.tabs.left >= geometry.rail.right);
+            }
+          } else assert.ok(geometry.logo.top < 10);
+          assert.equal(geometry.host.top,0);
+          assert.equal(geometry.host.bottom,960);
+          assert.equal(geometry.overflow,false);
+          assert.equal(geometry.drag,'drag');
+          assert.equal(geometry.button,'no-drag');
+          assert.equal(geometry.controlDrag,'no-drag');
+          assert.equal(geometry.controls.width,mode === 'custom' ? 138 : 0);
+          assert.deepEqual(geometry.overlaps,[],JSON.stringify({mode,page,width,geometry}));
+          await js("document.querySelector('#globalRuntimeSummary').click()");
+          await pause();
+          assert.equal(await js(`(() => {
+            const r = document.querySelector('.runtime-popover').getBoundingClientRect();
+            return r.left >= 84 && r.right <= innerWidth && r.top >= 40 && r.height > 0;
+          })()`),true);
+          assert.equal(await js(`document.querySelectorAll('.runtime-popover [role=tab]').length`),0);
+          assert.equal(await js(`['runtimeOverviewPanel','conversationExecutionsPanel','syncPanel'].every(id=>document.getElementById(id).offsetHeight>0)`),true);
+          await writeFile(join(output, `panel-${mode}-${page}-${width}.png`), (await win.webContents.capturePage()).toPNG());
+          assert.equal(await js("document.querySelector('#syncButton').offsetWidth > 0"),true);
+          await js(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`);
+          assert.equal(await js("document.activeElement.id"),'globalRuntimeSummary');
+          results.push({mode,page,width,...geometry});
           await writeFile(join(output, `${mode}-${page}-${width}.png`), (await win.webContents.capturePage()).toPNG());
         }
       }
-      win.setSize(1440, 960);
-      await js(`document.querySelector('[data-page="command"]').click()`); await pause();
-      const initial = await js(`document.querySelector('#accountSync').textContent`);
-      assert.match(initial, /同步于/);
+      await js("document.querySelector('#globalRuntimeSummary').click()");
+      await pause();
+      const bounds = () => js("document.querySelector('.runtime-popover').getBoundingClientRect().toJSON()");
+      const before = await bounds();
+      assert.equal(before.height,600);
       await js(`window.arckitDesktop.setChromeSync({source_status:'syncing'})`); await pause();
-      assert.equal(await js(`document.querySelector('#accountSync').textContent`), '同步中');
+      assert.deepEqual(await bounds(),before);
+      assert.match(await js("document.querySelector('#globalRuntimeSummary').title"), /正在同步/);
       await js(`window.arckitDesktop.setChromeSync({source_status:'error'})`); await pause();
-      assert.equal(await js(`document.querySelector('#accountSync').classList.contains('error')`), true);
-      assert.equal(await js(`document.querySelector('#accountSync').textContent`), initial);
-      await js(`document.querySelector('#accountButton').click()`); await pause();
-      assert.equal(await js(`document.querySelector('#settingsOverlay').classList.contains('hidden')`), false);
+      assert.equal(await js("document.querySelector('#globalRuntimeSummary').dataset.syncError"),'true');
+      assert.deepEqual(await bounds(),before);
+      assert.equal(await js("document.querySelector('#accountMenu')===null"),true);
+      assert.equal(await js("document.querySelector('#settingsButton').offsetWidth > 0"),true);
+      await js("document.querySelector('#settingsButton').click()"); await pause();
+      assert.equal(await js("document.querySelector('#settingsOverlay').classList.contains('hidden')"),false);
+      assert.equal(await js("document.querySelector('#globalRuntimeMenu').open"),false);
+      assert.equal(await js("document.querySelector('#settings-account #logoutButton').offsetWidth > 0"),true);
+      await js("document.querySelector('[data-settings-tab=about]').click()");
+      assert.equal(await js("document.querySelector('#settings-about').offsetWidth > 0"),true);
       assert.deepEqual(errors, []);
     } finally { win.destroy(); }
   }
   await writeFile(join(output, 'result.json'), JSON.stringify({results, checks:['production shell geometry','settings entry and sync state updates','native/custom layout projections'], limitations:['Business data and IPC are fixture-backed. Native OS behavior is tested separately.']}, null, 2));
   console.log(JSON.stringify({passed:true,measurements:results.length,output}));
 } catch (error) { status = 1; console.error(error.stack); }
-finally { await rm(scratch, {recursive:true,force:true}); app.exit(status); }
+finally { await rm(scratch, {recursive:true,force:true,maxRetries:5}); app.exit(status); }
 
 }).catch(error => { console.error(error); app.exit(1); });

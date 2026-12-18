@@ -16,13 +16,18 @@ try {
  const html=(await readFile(join(renderer,'index.html'),'utf8')).replace(/<script\b[^>]*>[\s\S]*?<\/script>/g,'').replace('<head>',`<head><base href="file://${renderer}">`);
  await writeFile(join(root,'view.html'),html);await win.loadFile(join(root,'view.html'));
  const source=await readFile(join(renderer,'renderer.js'),'utf8');
- const functions=source.slice(source.indexOf('async function openWorkTaskChat(task)'),source.indexOf('\nfunction taskCreatorName'));
+ const functions=source.slice(source.indexOf('async function openWorkTaskChat('),source.indexOf('\nfunction taskCreatorName'));
  await win.webContents.executeJavaScript(`
  var task={id:'401',project_id:'107',content:'# Work 与 Chat 共享详情\\n\\n完整内容、属性、附件与协作保持一致。\\n'+('长内容 '.repeat(100)),state:'pending',priority:2};
  var state={page:'chat',platform:{tasks:[task],product_workspaces:[{id:'107',local_project_id:'local'}],errors:[]},snapshot:{tasks:[]},platformTaskAttachments:{'401':{status:'loaded',items:[]}}};
  var session={id:'session',project_id:'local',remote_project_id:'107',task_id:'401'};
  var els={chatSessionList:document.getElementById('chatSessionList'),newChatButton:document.getElementById('newChatButton'),platformWorkInspector:document.getElementById('platformWorkInspector')};
  var taskInspectorRenders=new WeakMap(),chatTaskPanelMode='detail',chatTaskDetailOwner='',chatTaskDetailStatus='idle',chatTaskDetailError='';
+ var isWorkspaceVisible=()=>true,isProductWorkspacePage=()=>false,toolProjectId=()=>session.project_id,
+     toolProjects=()=>[],sidebarWorkspace=()=>null,chatState=()=>({owner:session}),workspacePanels=()=>{},
+     conversationOverview={render(){},active:()=>({kind:'task'})},chatGitSurface={render(){}},
+     recentConversation=()=>session,chatWorkSurface={paintSidebars(){}},taskAttachmentIdentityKey=()=>'fixture';
+ els.chatTaskInspector=document.getElementById('chatTaskInspector');
  var selectedChatSession=()=>session,refreshSnapshot=async()=>{};
  var escapeHtml=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;');
  var projectName=()=> 'Arc 研发平台',canManagePlatformTask=()=>true,deriveWorkEligibilityGuidance=()=>({title:'可以继续讨论',reason:'待办内容与 Work 保持同步',tone:'info'}),projectCurrentUserExecutorId=()=>1,workInspectorActions=()=>[],workInspectorRuntimeSummary=()=> '未关联';
@@ -35,8 +40,12 @@ try {
  document.querySelectorAll('details[open]').forEach(e=>e.open=false);
  document.body.className='chat-active';document.getElementById('chatTitle').textContent='Work 与 Chat 共享详情';
  document.getElementById('chatInput').value='未发送对话草稿';
- document.getElementById('chatSidebarSessions').onclick=()=>setChatTaskPanel('sessions');
- document.getElementById('chatSidebarTask').onclick=()=>setChatTaskPanel('detail');
+ const main=document.querySelector('.chat-main');
+ main.classList.add('showing-document');
+ els.chatTaskInspector.classList.add('conversation-document');
+ main.append(els.chatTaskInspector);
+ document.getElementById('chatSidebarFiles').onclick=()=>setChatTaskPanel('files');
+ document.getElementById('workspaceConversation').onclick=()=>setChatTaskPanel('detail');
  renderChatTaskPanel();
  `);
  await new Promise(r=>setTimeout(r,100));
@@ -45,13 +54,13 @@ try {
   win.setSize(width,960);await new Promise(r=>setTimeout(r,100));
   for(const theme of ['light','dark']){
    const measurement=await win.webContents.executeJavaScript(`(()=>{
-    document.documentElement.dataset.theme='${theme}';document.body.classList.toggle('chat-sessions-open',innerWidth<=760);
+    document.documentElement.dataset.theme='${theme}';document.body.classList.toggle('chat-details-collapsed',innerWidth<=1100);
     const host=document.getElementById('chatTaskInspector'),input=host.querySelector('textarea');input.value='未发送评论';host.scrollTop=120;
-    document.getElementById('chatSidebarSessions').click();if(!host.hidden)throw Error('detail not hidden');
-    document.getElementById('chatSidebarTask').focus();document.getElementById('chatSidebarTask').click();
+    document.getElementById('chatSidebarFiles').click();if(host.hidden)throw Error('tool hid central detail');
+    document.getElementById('workspaceConversation').focus();document.getElementById('workspaceConversation').click();
     if(host.querySelector('textarea')!==input||input.value!=='未发送评论')throw Error('draft replaced');
     if(document.getElementById('chatInput').value!=='未发送对话草稿')throw Error('composer lost');
-    const panel=document.getElementById('chatSessionsPanel').getBoundingClientRect(),r=host.getBoundingClientRect();
+    const panel=document.querySelector('.chat-main').getBoundingClientRect(),r=host.getBoundingClientRect();
     return {width:innerWidth,theme:'${theme}',panelWidth:panel.width,detailHeight:r.height,detailBottom:r.bottom,panelBottom:panel.bottom,scrollWidth:host.scrollWidth,clientWidth:host.clientWidth,documentWidth:document.documentElement.scrollWidth};
    })()`);
    assert.ok(measurement.detailHeight>150);assert.ok(measurement.detailBottom<=measurement.panelBottom+1);
@@ -65,9 +74,14 @@ try {
  await win.loadFile(prototype);await new Promise(r=>setTimeout(r,100));
  const link=await win.webContents.executeJavaScript(`document.querySelector('[data-work-chat]').href`);assert.ok(link.includes('workTask='));
  await win.loadURL(link);await new Promise(r=>setTimeout(r,100));
- assert.equal(await win.webContents.executeJavaScript(`ChatModel.state.detailPanel`),'detail');
- assert.ok(await win.webContents.executeJavaScript(`document.querySelector('.sample-task-detail').textContent.includes(ChatModel.current().mainTask)`));
- await win.webContents.executeJavaScript(`document.querySelector('[data-detail-mode="sessions"]').click();document.querySelector('[data-detail-mode="detail"]').click()`);
+ const binding=await win.webContents.executeJavaScript(`(()=>{
+   const id=new URLSearchParams(location.search).get('workTask');
+   const task=document.querySelector('#rail button');
+   if (!task.textContent.includes(id)) return false;
+   task.click();
+   return document.querySelector('#heading').textContent.includes(id) && !!document.querySelector('article textarea');
+ })()`);
+ assert.ok(binding,'Work opens the matching task in a central tab');
  await writeFile(join(output,'browser.json'),JSON.stringify({passed:true,production:result,prototype:'Work link opens bound Chat detail; tabs operable',boundary:'Production DOM/styles and actual detail renderer; fixture IPC/data, no real account mutation.'},null,2));
  console.log(JSON.stringify({passed:true,output}));
 }catch(e){console.error(e);status=1}finally{win.destroy();await rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:100}).catch(()=>{});app.exit(status)}

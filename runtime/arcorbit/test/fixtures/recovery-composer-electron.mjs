@@ -30,24 +30,16 @@ app.whenReady().then(async () => {
     await new Promise((resolve) => setTimeout(resolve, 250));
     const result = await window.webContents.executeJavaScript(`(async () => {
       const waitForRefresh = () => new Promise((resolve) => setTimeout(resolve, 180));
+      document.querySelector('[data-workspace-product="12"]').click();
+      await waitForRefresh();
       await window.arckitDesktop.setTestRecoveryItems([
-        { id: 'RECOVERY-global', type: 'runtime_incomplete', task_id: 'T-11', project_id: '11', message: 'Global recovery remains visible', freeze_scope: 'global', responsibility: 'operator', actions: ['retry_sync', 'feedback_continue'] }
+        { id: 'RECOVERY-global', type: 'runtime_incomplete', task_id: 'T-12', project_id: '12', message: 'Global recovery remains visible', freeze_scope: 'global', responsibility: 'operator', actions: ['retry_sync', 'feedback_continue'] }
       ]);
       await window.arckitDesktop.emitTestAutomationEvent({ type: 'automation.changed', reason: 'test-setup' });
       await waitForRefresh();
       const commandNavigation = document.querySelector('[data-page="command"]');
       commandNavigation?.click();
       await waitForRefresh();
-      const openRecovery = document.querySelector('#openRecoveryButton');
-      if (!commandNavigation || !openRecovery) return {
-        fixtureError: 'Recovery entry was not rendered',
-        hasCommandNavigation: Boolean(commandNavigation),
-        hasOpenRecovery: Boolean(openRecovery),
-        pageTitle: document.querySelector('#pageTitle')?.textContent || '',
-        attentionText: document.querySelector('#attentionHost')?.textContent || '',
-        bodyText: document.body.textContent.slice(0, 300)
-      };
-      openRecovery.click();
       const original = document.querySelector('[data-recovery-feedback="RECOVERY-global"]');
       original.value = '请保留这段恢复说明';
       original.focus();
@@ -59,8 +51,8 @@ app.whenReady().then(async () => {
       const eventPreserved = afterEvent === original && afterEvent.value === '请保留这段恢复说明' && document.activeElement === original;
 
       await window.arckitDesktop.setTestRecoveryItems([
-        { id: 'RECOVERY-global', type: 'runtime_incomplete', task_id: 'T-11', message: 'Recovery details updated', freeze_scope: 'project:11', responsibility: 'operator', actions: ['feedback_continue', 'mark_blocked'] },
-        { id: 'RECOVERY-extra', type: 'claim_failed', task_id: 'T-12', message: 'Second recovery item', freeze_scope: 'project:12', responsibility: 'operator', actions: ['retry_sync'] }
+        { id: 'RECOVERY-global', type: 'runtime_incomplete', task_id: 'T-12', project_id: '12', message: 'Recovery details updated', freeze_scope: 'project:12', responsibility: 'operator', actions: ['feedback_continue', 'mark_blocked'] },
+        { id: 'RECOVERY-extra', type: 'claim_failed', task_id: 'T-13', project_id: '12', message: 'Second recovery item', freeze_scope: 'project:12', responsibility: 'operator', actions: ['retry_sync'] }
       ]);
       await window.arckitDesktop.emitTestAutomationEvent({ type: 'automation.changed', reason: 'test-update' });
       await waitForRefresh();
@@ -71,7 +63,7 @@ app.whenReady().then(async () => {
       const extraAdded = Boolean(document.querySelector('[data-recovery-item="RECOVERY-extra"]'));
 
       await window.arckitDesktop.setTestRecoveryItems([
-        { id: 'RECOVERY-global', type: 'runtime_incomplete', task_id: 'T-11', message: 'Recovery details updated', freeze_scope: 'project:11', responsibility: 'operator', actions: ['feedback_continue', 'mark_blocked'] }
+        { id: 'RECOVERY-global', type: 'runtime_incomplete', task_id: 'T-12', project_id: '12', message: 'Recovery details updated', freeze_scope: 'project:12', responsibility: 'operator', actions: ['feedback_continue', 'mark_blocked'] }
       ]);
       await window.arckitDesktop.emitTestAutomationEvent({ type: 'automation.changed', reason: 'test-delete' });
       await waitForRefresh();
@@ -79,7 +71,7 @@ app.whenReady().then(async () => {
       const deletePreserved = afterDelete === original && afterDelete.value === '请保留这段恢复说明' && document.activeElement === original;
       const extraRemoved = !document.querySelector('[data-recovery-item="RECOVERY-extra"]');
 
-      document.querySelector('[data-recovery-item="RECOVERY-global"] [data-recovery-action="feedback_continue"]').click();
+      document.querySelector('#recoveryList [data-recovery-action=feedback_continue]').click();
       await waitForRefresh();
       const calls = await window.arckitDesktop.getTestCalls();
       const submitCall = calls.find(([name]) => name === 'resolveAutomationRecovery');

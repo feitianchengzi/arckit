@@ -1,7 +1,8 @@
+import { compareChatSessions } from '../../src/chat-session-order.mjs';
+
 export const CHAT_SESSION_PREVIEW_LIMIT = 5;
 const projectNameOrder = new Intl.Collator('zh-Hans-CN-u-co-pinyin', { sensitivity: 'base' });
 
-// Only a submitted message changes recency; metadata and selection do not move rows.
 export function groupChatSessions({ sessions = [], projects = [] } = {}) {
   const projectsById = new Map(projects.map(project => [String(project.id || ''), project]));
   const groups = new Map(projects.map(project => [String(project.id), {
@@ -19,9 +20,7 @@ export function groupChatSessions({ sessions = [], projects = [] } = {}) {
   }
   return [...groups.values()].sort((a, b) => projectNameOrder.compare(a.project_name, b.project_name)
       || a.project_id.localeCompare(b.project_id))
-    .map(group => ({ ...group, sessions: group.sessions.slice().sort((a, b) =>
-      String(b.last_message_at || b.created_at || '').localeCompare(String(a.last_message_at || a.created_at || ''))
-      || String(a.id || '').localeCompare(String(b.id || ''))) }));
+    .map(group => ({ ...group, sessions: group.sessions.slice().sort(compareChatSessions) }));
 }
 
 export function chatSessionListGroups({ sessions, projects, mode, search = '' }) {

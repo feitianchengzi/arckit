@@ -1,4 +1,7 @@
-import { app, BrowserWindow } from "electron";
+import { createChatFiles } from "../../src/chat-files.mjs";
+import { createChatGit } from "../../src/chat-git.mjs";
+import { execFileSync } from "node:child_process";
+import { app, BrowserWindow, ipcMain } from "electron";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -15,6 +18,20 @@ app.disableHardwareAcceleration();
 app.on("window-all-closed", () => {});
 app.whenReady().then(async () => {
 
+  process.env.ARCORBIT_PRODUCT_TOOLS_FIXTURE = "1";
+  const root = join(temp, 'workspace');
+  await mkdir(root);
+  execFileSync('git', ['init', '-b', 'main'], {cwd:root});
+  await writeFile(join(root, 'example.js'), 'const example = 1;');
+  const other = join(temp, 'other');
+  await mkdir(other);
+  const store = {projects:[{id:'local-11',name:'ArcOrbit',path:root},{id:'local-21',name:'Other',path:other}],
+    sessions:{'local-21':[{id:'CHAT-T-21',project_id:'local-21',kind:'chat'}]}};
+  const options = {runManager:{readDesktopStore:async()=>store,readDesktopChatMetadata:async()=>store},getAccountScope:async()=>'fixture',authorizeSession:async()=>true};
+  const files = createChatFiles(options);
+  const git = createChatGit(options);
+  ipcMain.handle('arckit:chat-files', (_, action, input) => files.command(action,input));
+  ipcMain.handle('test:chat-git', (_, action, input) => git.command(action,input));
   const window = new BrowserWindow({
     show: false,
     width: 1440,
@@ -82,6 +99,34 @@ app.whenReady().then(async () => {
     assert.equal(await run(`document.querySelector('.product-workspace-group [data-new-product-idea="31"]').getAttribute('aria-label')`), "在飞天橙子新建 Idea");
     assert.ok(await panelWidth('#productWorkspaceCatalog #chatSessionList') > 0);
     assert.equal(await panelWidth('[data-page="chat"]'), 0);
+    assert.equal(await run("document.querySelectorAll('[data-chat-session-id]').length"), 0);
+    const chatBefore = await run('arcorbitChatFiles.chats.current()');
+    await click('#chatSidebarFiles');
+    await wait("document.querySelector('[data-file-row]')?.offsetWidth > 0");
+    await click('[data-file-row="example.js"] button');
+    await wait("arcorbitChatFiles.editor()?.getModel()?.getValue().includes('example')");
+    await screenshot('files-stage.png');
+    await click('#chatSidebarGit');
+    await wait("document.querySelector('[data-git-row] button')?.offsetWidth > 0");
+    await click('[data-git-row] button');
+    await wait("document.querySelector('.chat-git-document')?.offsetHeight > 0");
+    assert.equal(await run("document.querySelectorAll('[data-chat-file=tab]').length"), 2);
+    await screenshot('git-stage.png');
+    await click('[data-chat-file=stage]');
+    assert.equal(await run('arcorbitChatFiles.chats.current()'),chatBefore);
+    assert.ok(await panelWidth('#chatGitPanel') > 0);
+    await click('#workspaceProduct');
+    await screenshot('stage-tabs.png');
+    await click('[data-chat-file=stage]');
+    assert.equal(await run("document.querySelectorAll('[data-chat-file=stage]').length"),1);
+    await click('[data-workspace-product="12"]');
+    await click('#chatSidebarGit');
+    await wait("document.querySelector('.workspace-empty').offsetWidth>0");
+    assert.equal(await panelWidth('#chatGitPanel'),0);
+    assert.equal(await run("document.querySelectorAll('[data-chat-file=tab]').length"),0);
+    await click('[data-workspace-product="11"]');
+    await wait("document.querySelectorAll('[data-chat-file=tab]').length===2");
+    assert.ok(await run("document.querySelector('[data-chat-file=stage]').getAttribute('aria-selected')==='true'"));
     const otherWaiting = '[data-workspace-product="21"] [data-state="waiting"]';
     await run("arckitDesktop.setTestConversationExecution({id:'CHAT-T-21',projectId:'local-21',turn:{status:'waiting_approval',started_at:'2026-12-10T10:00:00Z'}})");
     await wait(`document.querySelector('${otherWaiting}')?.title === '待处理 1'`);
@@ -93,50 +138,41 @@ app.whenReady().then(async () => {
     await click('[data-workspace-product="21"]');
     await wait("Boolean(document.querySelector('[data-chat-session-id=CHAT-T-21]'))");
     await click('[data-page="operations"]');
-    const question = '#productConversation textarea';
-    await wait("document.querySelector('#productConversation textarea').offsetWidth > 0");
-    await draft(question,'产品 21 草稿');
-    await click('[data-workspace-product="11"]');
-    await wait("document.querySelector('[data-page=scheduled]').classList.contains('is-active')");
-    await click('[data-workspace-product="21"]');
-    await wait("document.querySelector('[data-page=operations]').classList.contains('is-active')");
-    assert.equal(await run("document.querySelector('#productConversation textarea').value"),'产品 21 草稿');
-    await click('#productConversation form button');
-    await wait("document.querySelector('#productConversation [data-reply]').textContent.includes('回答 产品 21 草稿')");
-    await click('#productConversation [data-toggle]');
-    assert.ok(await run("document.querySelector('#productConversation [data-reply]').hidden"));
-    await wait("!document.querySelector('#productConversation [data-expand]').disabled");
-    await click('#productConversation [data-expand]');
-    await wait("document.querySelector('#returnToProduct').offsetWidth > 0");
-    await click('#returnToProduct');
-    await wait("document.querySelector('[data-page=operations]').classList.contains('is-active')");
-    await draft(question,'继续追问');
-    await click('#productConversation form button');
-    await wait("document.querySelector('#productConversation [data-reply]').textContent.includes('回答 继续追问')");
-    await screenshot('inline-question.png');
-    await draft(question,'模拟超时');
-    await click('#productConversation form button');
-    await wait("document.querySelector('#productConversation form button').textContent === '重试'");
-    assert.equal(await run("document.querySelector('#productConversation textarea').value"),'模拟超时');
-    await click('#productConversation form button');
-    await wait("document.querySelector('#productConversation [data-reply]').textContent.includes('回答 模拟超时')");
-    const sends = await run("window.arckitDesktop.getTestCalls().then(calls=>calls.filter(([op,arg])=>op==='sendChatMessage' && arg.text==='模拟超时').map(([,arg])=>arg))");
-    assert.equal(sends.length,2);
-    assert.equal(sends[0].client_request_id,sends[1].client_request_id);
-    assert.equal(sends[1].session_id,'CHAT-QUESTION');
-    await draft(question,'后台回复');
-    await click('#productConversation form button');
-    await click('[data-workspace-product="11"]');
-    await click('[data-page="work"]');
-    await draft(question,'保持焦点');
-    await new Promise(resolve => setTimeout(resolve,500));
-    assert.ok(await run("document.activeElement === document.querySelector('#productConversation textarea') && document.activeElement.value === '保持焦点'"));
-    await click('[data-page="scheduled"]');
-    await click('[data-workspace-product="21"]');
-    await wait("document.querySelector('#productConversation [data-reply]').textContent.includes('回答 后台回复')");
     await click('[data-chat-session-id="CHAT-T-21"]');
     await wait("document.body.classList.contains('chat-active')");
     assert.ok(await panelWidth('#chatSessionsPanel .workspace-split') > 0);
+    await wait("document.querySelector('#chatInput').offsetWidth > 0 && document.querySelector('#productWorkspaceStages').hidden");
+    assert.ok(await run("document.querySelector('#chatTranscript').textContent.includes('Outside Workset transcript')"));
+    assert.equal(await run("document.querySelectorAll('[data-chat-file=tab]').length"),0);
+    await wait("document.querySelector('#conversationTask').textContent.includes('优化阅读体验')");
+    await screenshot('overview.png');
+    await click('[data-overview=comments]');
+    await wait("document.querySelector('#chatTaskInspector [data-task-comment-input]')?.offsetWidth>0");
+    await draft('#chatTaskInspector [data-task-comment-input]', '保留我的评论');
+    await screenshot('task.png');
+    await click('#chatSidebarFiles');
+    assert.ok(await panelWidth('#chatTaskInspector')>0);
+    await click('#workspaceConversation');
+    await click('[data-chat-file=chat-page]');
+    await click('[data-overview=task]');
+    assert.equal(await run("document.querySelector('#chatTaskInspector [data-task-comment-input]').value"),'保留我的评论');
+    assert.equal(await run("document.querySelectorAll('[data-chat-file=object]').length"),1);
+    await click('[data-chat-file=object-close]');
+    assert.ok(await panelWidth('#chatInput')>0);
+    await click('#workspaceProduct');
+    assert.ok(await panelWidth('[data-page=operations]') > 0);
+    await click('[data-page=feedback]');
+    await wait("document.querySelector('[data-chat-file=stage][data-path=feedback]')?.offsetWidth>0");
+    await click('[data-chat-file=chat-page]');
+    await wait("document.querySelector('#chatInput').offsetWidth>0");
+    await click('[data-chat-file=stage-close][data-path=feedback]');
+    assert.equal(await run("document.querySelectorAll('[data-chat-file=stage][data-path=feedback]').length"),0);
+    assert.ok(await panelWidth('#chatInput')>0);
+    await click('#workspaceProduct');
+    await click('[data-page=operations]');
+    await click('[data-workspace-product="21"]');
+    await wait("document.querySelector('#operationsView').classList.contains('is-active')");
+    assert.ok(await run("!document.querySelector('#productWorkspaceStages').hidden && !document.querySelector('#chatInput').offsetWidth"));
     await click('[data-workspace-product="11"]');
     await wait("document.querySelector('[data-page=scheduled]').classList.contains('is-active')");
     await drag("#productCatalogResize", 20);
@@ -180,10 +216,12 @@ app.whenReady().then(async () => {
     await draft("[data-task-comment-input]", "保留的待办评论");
     const scroll = await run('(() => { const list = document.getElementById("platformWorkTable"); list.scrollTop = 200; return list.scrollTop; })()');
     assert.ok(scroll > 0);
-    await wait("!document.querySelector('#productConversation [data-reference]').hidden");
-    await click('#productConversation [data-reference]');
-    await draft(question,'工作草稿');
     await screenshot("work-wide.png");
+    await click('#chatSidebarFiles');
+    await wait("document.querySelector('#chatFilesTree').offsetWidth>0");
+    await click('#workspaceProduct');
+    await wait(isOpen('work'));
+    assert.equal(await run('document.querySelector("[data-task-comment-input]").value'),'保留的待办评论');
     await escape();
     assert.equal(await run(closed), true);
     assert.equal(await run('document.activeElement.dataset.platformTaskSelect'), "W-11");
@@ -193,10 +231,8 @@ app.whenReady().then(async () => {
 
     await click('[data-workspace-product="21"]');
     await wait("document.querySelector('[data-page=operations]').classList.contains('is-active')");
-    assert.equal(await run("document.querySelector('#productConversation textarea').value"),'');
     await click('[data-workspace-product="11"]');
     await wait("document.querySelector('#platformWorkTable').scrollTop === " + scroll);
-    assert.equal(await run("document.querySelector('#productConversation textarea').value"),'工作草稿');
     await click(workRow("W-UNKNOWN"));
     await wait('document.getElementById("platformWorkInspector").textContent.includes("Keep an unresolved executor id internal")');
     await click(workRow("W-11"));
@@ -212,11 +248,6 @@ app.whenReady().then(async () => {
     assert.equal(await panelWidth(drawer), 580);
     assert.equal(await panelWidth(rightPanel), 0);
     await draft("[data-feedback-reply]", "保留的反馈回复");
-    assert.equal(await run("document.querySelector('#productConversation textarea').value"),'工作草稿');
-    assert.match(await run("document.querySelector('#productConversation [data-refs]').textContent"),/W-11/);
-    await click('#productConversation [data-refs] button');
-    await click('#productConversation [data-reference]');
-    assert.match(await run("document.querySelector('#productConversation [data-refs]').textContent"),/F-11-V2/);
     await screenshot("feedback-wide.png");
     await click("#productWorkspaceDetailClose");
     assert.equal(await run('document.activeElement.dataset.feedbackSelect'), "F-11-V2");
@@ -298,37 +329,82 @@ app.whenReady().then(async () => {
     assert.equal(await run(closed), true);
     assert.equal(await run('document.querySelector(".release-navigation") === null'), true);
 
-    await draft(question,"结合反馈核对发布记录");
-    await click('#productConversation form button');
-    await wait("!!document.querySelector('#productConversation [data-product-source=feedback]')");
-    await wait("document.querySelector('#productConversation [data-product-source=feedback]').offsetWidth>0");
-    const delivery = await run("window.arckitDesktop.getTestCalls().then(calls=>calls.filter(([op])=>op==='sendChatMessage').at(-1)[1])");
-    assert.equal(delivery.product_context.stage,'release');
-    assert.equal(delivery.product_context.product_id,'11');
-    assert.equal(delivery.product_context.task_id,'');
-    assert.equal(delivery.native_context.refs[0].id,'F-11-V2');
-    await screenshot("feedback-source.png");
-    await click('#productConversation [data-product-source=feedback]');
-    await wait(isOpen("feedback"));
-    assert.equal(await run("document.querySelector('[data-feedback-id]').dataset.feedbackId"),"F-11-V2");
-    await click("#productWorkspaceDetailClose");
-    for (const stage of ['idea','work','command','release','operations','feedback']) {
+    for (const stage of ['scheduled','idea','work','command','release','operations','feedback']) {
       await click(`[data-page="${stage}"]`);
-      await wait("document.querySelector('#productConversation textarea').offsetWidth>0 && document.querySelector('#productConversation select').value==='CHAT-FEEDBACK'");
+      await wait(`document.querySelector('.app-view.is-active')?.dataset.pageView === '${stage}'`);
+      assert.ok(await run("!document.querySelector('#productConversation') && !document.querySelector('#chatInput').offsetWidth"));
+      assert.deepEqual(await run("Array.from(document.querySelectorAll('[data-chat-file=stage]'),b=>b.dataset.path)"),[stage]);
     }
-    await draft(question,'撤权时保留输入');
-    await wait("!!document.querySelector('#productConversation [data-product-source=feedback]')");
-    await run("window.arckitDesktop.holdSessionRead('CHAT-FEEDBACK')");
-    await run("window.arckitDesktop.emitTestChatEvent({type:'chat.message.changed',session_id:'CHAT-FEEDBACK',messages:[]})");
-    await wait("window.arckitDesktop.hasHeldRead()");
-    await run("window.arckitDesktop.revokeTestSession('CHAT-FEEDBACK')");
-    await wait("document.querySelector('#productConversation [data-expand]').disabled");
-    await run("window.arckitDesktop.finishHeldRead()");
-    await new Promise(resolve=>setTimeout(resolve,200));
-    assert.equal(await run("document.querySelector('#productConversation [data-reply]').textContent"),'');
-    assert.equal(await run("document.querySelector('#productConversation [data-results]').childElementCount"),0);
-    assert.equal(await run("document.querySelector('#productConversation textarea').value"),'撤权时保留输入');
-    assert.ok(await run("document.querySelector('#productConversation form button').disabled"));
+    const stageIds = () => run("Array.from(document.querySelectorAll('[data-chat-file=stage]'),b=>b.dataset.path)");
+    const selectStage = async id => {
+      await click(`[data-page="${id}"]`);
+      await wait(`document.querySelector('[data-chat-file=stage][data-path="${id}"][aria-selected=true]')?.offsetWidth>0`);
+    };
+    for (const product of ['11','all']) {
+      await click(`[data-workspace-product="${product}"]`);
+      await wait(`document.querySelector('[data-workspace-product="${product}"][aria-current=true]')`);
+      await selectStage('scheduled');
+      await click('[data-chat-file=stage-retain][data-path=scheduled]');
+      await selectStage('work');
+      await selectStage('feedback');
+      assert.deepEqual(await stageIds(),['scheduled','feedback']);
+      assert.ok(await run(`Array.from(document.querySelectorAll('[data-chat-file=stage]')).every(title => {
+        const pin = title.nextElementSibling;
+        const close = pin.nextElementSibling;
+        const center = el => {
+          const rect = el.getBoundingClientRect();
+          return rect.y + rect.height / 2;
+        };
+        return title.offsetWidth > 0 && Math.abs(center(pin.querySelector('svg')) - center(title) - 1) <= 0.5
+          && parseFloat(getComputedStyle(title).paddingInlineEnd) <= 4
+          && pin.offsetWidth <= 22 && close.offsetWidth <= 22;
+      })`));
+      assert.ok(await run(`(() => {
+        const tab = document.querySelector('[data-chat-file=stage]').parentElement.cloneNode(true);
+        const title = tab.querySelector('[role=tab]');
+        document.querySelector('.chat-file-tabs').append(tab);
+        const contained = () => {
+          const [label, pin, close] = Array.from(tab.children, el => el.getBoundingClientRect());
+          const bounds = tab.getBoundingClientRect();
+          return label.left >= bounds.left && label.right <= pin.left && pin.right <= close.left
+            && close.right <= bounds.right - 1 && close.width === 20;
+        };
+        try {
+          for (const label of ['Git', '产品工作区对话详情与页签切换体验']) {
+            title.textContent = label;
+            const range = document.createRange();
+            range.selectNodeContents(title);
+            const css = getComputedStyle(title);
+            const expected = range.getBoundingClientRect().width + parseFloat(css.paddingLeft) + parseFloat(css.paddingRight);
+            if (!contained() || Math.abs(title.offsetWidth - expected) > 1 || title.scrollWidth > title.clientWidth) return false;
+          }
+          title.textContent = '超长标题'.repeat(20);
+          return contained() && title.offsetWidth === 240 && title.scrollWidth > title.clientWidth && getComputedStyle(title).textOverflow === 'ellipsis';
+        } finally { tab.remove(); }
+      })()`));
+      await selectStage('scheduled');
+      assert.deepEqual(await stageIds(),['scheduled','feedback']);
+      await selectStage('release');
+      assert.deepEqual(await stageIds(),['scheduled','release']);
+      const selectedTab = '.chat-file-tab:has([data-chat-file=stage][aria-selected=true])';
+      const targets = await run(`Array.from(document.querySelector('${selectedTab}').children, el => el.getBoundingClientRect().toJSON())`);
+      const strip = {x:Math.ceil(targets[0].left), y:Math.round(targets[0].bottom)-2, width:Math.floor(targets[2].right)-Math.ceil(targets[0].left), height:2};
+      const underline = async () => (await window.webContents.capturePage(strip)).toBitmap();
+      const baseline = await underline();
+      const protocol = window.webContents.debugger;
+      if (!protocol.isAttached()) protocol.attach('1.3');
+      for (const [index, rect] of targets.entries()) {
+        await protocol.sendCommand('Input.dispatchMouseEvent', {type:'mouseMoved', x:rect.x+rect.width/2, y:rect.y+rect.height/2});
+        await wait(`Boolean(document.querySelector('${selectedTab} > button:nth-child(${index+1}):hover'))`);
+        assert.ok((await underline()).equals(baseline), 'Hover must preserve the entire selected tab underline');
+      }
+      await click('[data-chat-file=stage-retain][data-path=scheduled][aria-pressed=true]');
+      assert.deepEqual(await stageIds(),['scheduled']);
+      await selectStage('operations');
+      assert.deepEqual(await stageIds(),['operations']);
+    }
+    await click('[data-workspace-product="11"]');
+    await wait(`document.querySelector('[data-workspace-product="11"][aria-current=true]')`);
     await run("window.arckitDesktop.setTestVisibleProjects([])");
     await click("#syncButton");
     await wait(`document.querySelector('#productWorkspaceProjects > [data-new-product-idea=""]')?.textContent.includes('新建 Idea')`);

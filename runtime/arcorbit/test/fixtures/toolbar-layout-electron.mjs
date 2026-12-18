@@ -20,11 +20,11 @@ try {
  await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
  await Promise.all(document.getAnimations().map(animation=>animation.finished));
  const rect=s=>{const r=document.querySelector(s).getBoundingClientRect();return {top:r.top,left:r.left,height:r.height,bottom:r.bottom};};
- return {app:rect('.desktop-app'),stage:rect('.app-stage'),scroll:scrollY,logo:rect('.sidebar-brand'),toolbar:rect('.commandbar'),chat:rect('.chat-workspace'),divider:getComputedStyle(document.querySelector('.sidebar'),'::after').top};})()`);
+ return {app:rect('.desktop-app'),stage:rect('.app-stage'),scroll:scrollY,logo:rect('.sidebar-brand'),toolbar:!!document.querySelector('.commandbar'),chat:rect('.chat-workspace'),divider:getComputedStyle(document.querySelector('.sidebar'),'::after').top};})()`);
  const normal=await measure(false);await writeFile(join(output,'window.png'),(await win.webContents.capturePage()).toPNG());
  const full=await measure(true);await writeFile(join(output,'fullscreen.png'),(await win.webContents.capturePage()).toPNG());
- assert.equal(normal.toolbar.top,0);assert.equal(normal.toolbar.height,44);assert.ok(normal.logo.top>=44);
- assert.ok(full.logo.top<10);assert.equal(full.chat.top,normal.chat.top);assert.equal(normal.divider,'44px');
+ assert.equal(normal.toolbar,false);assert.equal(normal.chat.top,0);assert.ok(normal.logo.top>=40);assert.equal(normal.stage.left,84);
+ assert.ok(full.logo.top<10);assert.equal(full.chat.top,normal.chat.top);assert.equal(full.stage.left,84);
  console.log(JSON.stringify({output,normal,full}));
 } finally {win.destroy();}
 app.quit();

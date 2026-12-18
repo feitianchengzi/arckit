@@ -1,6 +1,6 @@
 # ArcOrbit 正式交互原型
 
-[体验产品与 Chat 融合场景](product-chat.html)。在阅读器中引用反馈，切到 Release，输入问题后切到笔记处理确认。返回阅读器继续发送，展开完整对话后返回原阶段。演示使用本地样例数据。
+[体验产品与 Chat 融合场景](product-chat.html)。在左侧切换产品，查看对应对话。在右侧打开生命周期、文件或 Git，在中央切换页面标签。演示使用本地样例数据。
 
 打开 [default.html](default.html) 使用产品视图；打开 [scenarios.html](scenarios.html) 逐项体验正常、失败、恢复、权限和冲突场景。
 
@@ -27,3 +27,7 @@ node runtime/arcorbit/node_modules/electron/cli.js arckit/interaction/chat-works
 - `legacy-default.html`、`legacy-interaction.md`、`legacy-README.md`、`legacy-scenarios.html` 和根目录原有脚本：旧独立会话形态的历史对照，不作为本轮入口及验收依据。`verify-unified*`、`verify-navigation`、`verify-worksets` 保留此前版本验证记录，其旧导航选择器不适用于本次五入口；当前运行 `verify-suite.cjs`。
 
 本轮只维护交互域。Spec、Tech、Visual 及生产实现保持原样，不能从原型推断跨域契约已同步。
+
+## 2026-12-17 桌面回归
+
+在隔离数据下验证了按产品筛选会话、上下分隔比例、跨产品状态、选择会话后切回原产品阶段、窄窗详情及六阶段无常驻公共输入框。另验证了本地 Idea 接入、发布讨论追问、Auto 恢复说明、人工接管与长历史草稿切换。对应测试位于 runtime/arcorbit/test/fixtures，未连接生产服务。

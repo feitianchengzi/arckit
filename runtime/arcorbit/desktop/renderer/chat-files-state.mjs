@@ -53,7 +53,7 @@ export function createChatFilesState({ api, changed = () => {}, loadingDelayMs =
   }
   async function release() {
     observation = '';
-    releasePending = observationPending = observationPending.catch(() => {}).then(() => api.chatFiles('release').catch(() => {}));
+    releasePending = observationPending = observationPending.catch(() => {}).then(() => api.chatFiles?.('release').catch(() => {}));
     await releasePending;
   }
   async function deactivate() {
@@ -162,7 +162,15 @@ export function createChatFilesState({ api, changed = () => {}, loadingDelayMs =
     const visible = [...s.directories.keys()].filter(candidate => candidate === path || candidate.startsWith(path + '/')).filter(candidate => visibleDirectory(s, candidate));
     await Promise.all(visible.map(candidate => reconcile(s, candidate, request)));
   }
+  // Files and Git comparisons each have one replaceable preview.
+  function replacePreview(s, next) {
+    const previous = s.tabs.find(t => t !== next && !t.retained && Boolean(t.external) === Boolean(next.external));
+    if (!previous) return;
+    if (fileDirty(previous) || previous.saving) throw Error('请先保存或钉住正在编辑的文件，再打开另一份文件。');
+    close(s, previous);
+  }
   async function openFile(s, path) {
+    s.openIntent = path;
     const request = epoch;
     const existing = s.tabs.find(t => t.path === path);
     if (existing) { s.active = path; emit(); await check(s, existing); return existing; }
@@ -170,10 +178,10 @@ export function createChatFilesState({ api, changed = () => {}, loadingDelayMs =
     if (s.opening.has(path)) return s.opening.get(path);
     const promise = (async () => {
       const file = await command(s, 'read', {path});
-      if (request !== epoch || current !== s) return null;
-      const tab = {...file, base: file.text, error: '', saving: false, id: crypto.randomUUID(), model: null, view: null};
-      for(const old of [...s.tabs]) { if(!old.retained&&!fileDirty(old)&&!old.saving) close(s,old); else if(fileDirty(old)||old.saving)old.retained=true; }
-      s.tabs.push(tab); s.active = path; emit(); return tab;
+      if (request !== epoch || current !== s || s.openIntent !== path) return null;
+      const tab = {...file, retained: false, base: file.text, error: '', saving: false, id: crypto.randomUUID(), model: null, view: null};
+      replacePreview(s, tab);
+      s.tabs.push(tab); if (s.openIntent === path) s.active = path; emit(); return tab;
     })();
     s.opening.set(path, promise); emit();
     try { return await promise; } finally { s.opening.delete(path); emit(); }
@@ -246,7 +254,7 @@ export function createChatFilesState({ api, changed = () => {}, loadingDelayMs =
     for (const path of event.invalidated || []) if (s.directories.has(path)) void reconcile(s, path, request);
     emit();
   });
-  return {sessions, select, command, list, reconcile, setExpanded, observe, release, deactivate, openFile, check, save, reload, close, rename, trash, affected, refresh, discardSession, reset,
+  return {sessions, select, command, list, reconcile, setExpanded, observe, release, deactivate, openFile, replacePreview, check, save, reload, close, rename, trash, affected, refresh, discardSession, reset,
     pendingSaves, settleSaves, destroy() { off?.(); reset(); }, current: () => current, error: () => error, changed: emit,
     dirty: () => [...sessions.values()].flatMap(s => s.tabs.filter(fileDirty).map(t => ({s,t})))};
 }

@@ -137,6 +137,8 @@ export function conversationExecutionRows({ sessions = [], projects = [], runtim
       if (turn.pendingDecision) statuses.add('decision');
     }
     rows.push({
+      taskKey: latestAuto?.item.feedback_id ? '' :
+        taskKey(latestAuto?.item.project_id, latestAuto?.item.task_id) || taskKey(session.remote_project_id, session.task_id),
       rowKey, sessionId: session.id, title: session.title, projectId, project: names.get(projectId),
       enteredAt, turns, resultKeys,
       statuses: [...statuses].map(key => ({ key, label: labels[key] })),
@@ -144,6 +146,24 @@ export function conversationExecutionRows({ sessions = [], projects = [], runtim
     });
   }
   return rows.sort((left, right) => right.enteredAt.localeCompare(left.enteredAt) || left.rowKey.localeCompare(right.rowKey));
+}
+
+// Count a task once across the overview and linked conversation. Keep
+// unlinked actions separate, even when different projects reuse a task id.
+export function pendingActionCount(rows, runtime) {
+  const tasks = new Set();
+  let unlinked = 0;
+  for (const item of [...(runtime.attention_items || []), ...(runtime.recovery_items || [])]) {
+    const key = !item.feedback_id && taskKey(item.project_id, item.task_id);
+    if (key) tasks.add(key);
+    else unlinked++;
+  }
+  for (const row of rows) {
+    if (!row.needsAction) continue;
+    if (row.taskKey) tasks.add(row.taskKey);
+    else unlinked++;
+  }
+  return tasks.size + unlinked;
 }
 
 // The product counters include executions even when the global menu row was dismissed.

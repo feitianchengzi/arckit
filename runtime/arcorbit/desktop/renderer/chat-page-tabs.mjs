@@ -1,4 +1,4 @@
-export function createChatPageTabs({coordinator, getTitle, changed, canOpen = () => true}) {
+export function createChatPageTabs({coordinator, getTitle, changed, scoped = () => false, canOpen = () => true}) {
   const retained = [];
   const drafts = new Map();
   let temporary = null;
@@ -51,8 +51,9 @@ export function createChatPageTabs({coordinator, getTitle, changed, canOpen = ()
     active = temporary;
   }
 
+  let dismissed = false;
   function sync() {
-    if (!navigating) activateOwner();
+    if (!navigating && !dismissed) activateOwner();
   }
 
   function adoptDraftSession(previous, owner) {
@@ -65,6 +66,7 @@ export function createChatPageTabs({coordinator, getTitle, changed, canOpen = ()
     const requestedGeneration = generation;
     const result = navigation.catch(() => {}).then(async () => {
       if (requestedGeneration !== generation) return;
+      dismissed = false;
       capture();
       navigating = true;
       try {
@@ -163,28 +165,31 @@ export function createChatPageTabs({coordinator, getTitle, changed, canOpen = ()
 
   function close(id) {
     return navigate(async () => {
-      const pages = list();
+      const pages = list().filter(item => !scoped() || item.project === active?.project || item.id === id);
       const page = pages.find(item => item.id === id);
       if (!page) return;
       let next = active;
       if (active === page) {
         next = pages.filter(item => item !== page).at(-1) || null;
         if (next) await loadPage(next);
-        else await coordinator.newDraft(page.project, coordinator.getState().configuration);
+        else if (!scoped()) await coordinator.newDraft(page.project, coordinator.getState().configuration);
       }
       return () => {
         park(page);
         if (page === temporary) temporary = null;
         else retained.splice(retained.indexOf(page), 1);
         active = next;
+        dismissed = scoped() && !next;
       };
     });
   }
 
   return {
     sync, capture, adoptDraftSession, select, openSession, newPage, changeDraftWorkspace, retain, close, list,
+    reveal() { dismissed = false; sync(); },
     current: () => active && canOpen(active) ? active.id : '',
     reset() {
+      dismissed = false;
       generation += 1;
       retained.length = 0;
       drafts.clear();

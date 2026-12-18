@@ -20,6 +20,34 @@ export function isProductWorkspacePage(page) {
   return Boolean(productStage(page)) || page === 'product-detail';
 }
 
+// One preview per product scope. Revisiting a pin leaves the preview intact.
+export function createProductPageTabs() {
+  const pinned = new Set();
+  let preview = '';
+  function list() {
+    return [...pinned, ...(preview ? [preview] : [])];
+  }
+  return {
+    list,
+    isPinned: id => pinned.has(id),
+    open(id) {
+      if (!pinned.has(id)) preview = id;
+    },
+    togglePin(id) {
+      if (pinned.delete(id)) preview = id;
+      else if (preview === id) {
+        pinned.add(id);
+        preview = '';
+      }
+    },
+    close(id) {
+      if (preview === id) preview = '';
+      else pinned.delete(id);
+    },
+    fallback: () => preview || [...pinned].at(-1)
+  };
+}
+
 const nameOrder = new Intl.Collator('zh-Hans-CN-u-co-pinyin', { sensitivity: 'base' });
 
 export function groupProjects(projects, organizations) {
@@ -39,7 +67,7 @@ export function groupProjects(projects, organizations) {
   return [...groups].sort(([aId, a], [bId, b]) => nameOrder.compare(a.name, b.name) || aId.localeCompare(bId));
 }
 
-export function createProductWorkspace({ root, getProjects, getOrganizations, selectProject, getLocalIdeas, openLocalIdea, deleteLocalIdea, newIdea }) {
+export function createProductWorkspace({ root, getProjects, getOrganizations, onDetail, selectProject, getLocalIdeas, openLocalIdea, deleteLocalIdea, newIdea }) {
   const catalog = root.querySelector('#productWorkspaceCatalog');
   const list = root.querySelector('#productWorkspaceProjects');
   const stages = root.querySelector('#productWorkspaceStages');
@@ -110,9 +138,7 @@ export function createProductWorkspace({ root, getProjects, getOrganizations, se
     root.style.setProperty('--product-right-column', `${rightColumn}px`);
     drawer.classList.toggle('is-full-width', fullDetail);
     const focus = document.activeElement;
-    const composer = root.querySelector('#productConversation');
-    if (composer) composer.inert = fullDetail;
-    if (fullDetail && (composer?.contains(focus) || focus === drawerResize || focus === left.toggle || catalog.contains(focus) || opened.view.contains(focus))) {
+    if (fullDetail && (focus === drawerResize || focus === left.toggle || catalog.contains(focus) || opened.view.contains(focus))) {
       drawerClose.focus({ preventScroll: true });
     }
     drawerResize.hidden = !opened || fullDetail;
@@ -187,7 +213,18 @@ export function createProductWorkspace({ root, getProjects, getOrganizations, se
   }
   new ResizeObserver(updatePanels).observe(root);
 
-  function closeDetails(restoreFocus = true) {
+  let suspendedDetail;
+  function suspendDetail() {
+    if (!opened) return;
+    suspendedDetail = [opened.kind, drawerTitle.textContent, opened.focus];
+    closeDetails(false, true);
+    setPanel('right', true);
+  }
+  function restoreDetail() {
+    if (suspendedDetail) openDetails(...suspendedDetail);
+  }
+  function closeDetails(restoreFocus = true, suspend = false) {
+    if (!suspend) suspendedDetail = null;
     if (!opened) return;
     const { source, marker, focus, view, kind } = opened;
     detailScroll.set(source, [...source.querySelectorAll('.workspace-pane-scroll, .feedback-inspector-scroll, .feedback-message-list, .release-overview, #releaseTranscript')]
@@ -226,6 +263,7 @@ export function createProductWorkspace({ root, getProjects, getOrganizations, se
     drawer.dataset.kind = kind;
     drawerTitle.textContent = title;
     drawer.hidden = false;
+    onDetail?.();
     closeOverlay('left');
     updatePanels();
     for (const [node, scrollTop] of detailScroll.get(source) || []) {
@@ -405,11 +443,12 @@ export function createProductWorkspace({ root, getProjects, getOrganizations, se
   }
 
   return {
-    renderCounts,
+    renderCounts, suspendDetail, restoreDetail, closeTools: () => closeOverlay("right"), showTools: () => setPanel("right", true),
     closeDetails,
     openDetails,
     isDetailOpen: kind => opened?.kind === kind,
     render(page, currentId, referencedProject, nextScopeKey) {
+      if (suspendedDetail && (suspendedDetail[0] !== page || scopeKey !== nextScopeKey)) suspendedDetail = null;
       if (opened && (opened.kind !== page || scopeKey !== nextScopeKey)) closeDetails(false);
       scopeKey = nextScopeKey;
       active = isProductWorkspacePage(page);

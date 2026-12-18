@@ -86,7 +86,7 @@ export function createChatNativeSurface({api,coordinator,getProject,getSession,r
   bind.hidden=!getSession();bind.disabled=active(getSession())||state().sending;bind.textContent=getSession()?.task_id?'更改关联待办':'关联已有待办';
   association.hidden=Boolean(getSession()?.task_id);associationInput.checked=state().auto_associate_task!==false;
   associationInput.disabled=state().sending||active(getSession());
-  const s=getSession(),t=catalog?.tasks?.find(t=>t.id===s?.task_id);identity.hidden=!s?.task_id;identity.innerHTML=s?.task_id?`本会话对应待办 #${esc(s.task_id)} · ${esc(t?.state||'待读取')} <button type="button" data-read>查看最新内容</button>${s.execution?.resumable&&!document.getElementById('chatAutoControls')?` <button type="button" data-resume>继续 Auto</button>`:""}${s.source_session_id?` <button data-source="${esc(s.source_session_id)}">创建来源</button>`:''}`:'';
+  const s=getSession(),t=catalog?.tasks?.find(t=>t.id===s?.task_id);identity.hidden=!s?.task_id;identity.innerHTML=s?.task_id?`<span class="native-task-state">#${esc(s.task_id)} · ${esc(t?.state||'待读取')}</span> <button type="button" data-read>请 AI 读取最新内容</button>${s.execution?.resumable&&!document.getElementById('chatAutoControls')?` <button type="button" data-resume>继续 Auto</button>`:""}${s.source_session_id?` <button data-source="${esc(s.source_session_id)}">创建来源</button>`:''}`:'';
   for(const button of identity.querySelectorAll('[data-read],[data-resume]'))button.disabled=active(s)||state().sending;
   identity.querySelector('[data-read]')?.addEventListener('click',()=>performAction(async()=>{await coordinator.send({text:'读取本会话对应待办的最新内容。',preserve_draft:true});render()}));
   identity.querySelector('[data-resume]')?.addEventListener('click',()=>performAction(async()=>{

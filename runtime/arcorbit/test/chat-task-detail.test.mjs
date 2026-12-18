@@ -14,7 +14,7 @@ function fixture(){
  let session={id:'s1',project_id:'local',remote_project_id:'107',task_id:'1'},deferred=null;
  const calls=[];
  const context={document,state,els:{chatSessionList:document.getElementById('chatSessionList'),newChatButton:document.getElementById('newChatButton'),platformWorkInspector:document.getElementById('platformWorkInspector'),chatTaskInspector:document.getElementById('chatTaskInspector')},
-  taskAttachmentIdentityKey,productWorkspace:{isDetailOpen:()=>true},
+  taskAttachmentIdentityKey,productWorkspace:{isDetailOpen:()=>true},conversationOverview:{render(){},active:()=>({kind:"task"})},workspacePanels(){},sidebarWorkspace:()=>null,toolProjects:()=>[],isProductWorkspacePage:()=>false,isWorkspaceVisible:()=>true,toolProjectId:()=>session.project_id,chatState:()=>({owner:session}),recentConversation:()=>session,
   chatWorkSurface:{paintSidebars(){}},renderAutoChat(){},
   consultationSurface:{mountTaskLinks:(target,task)=>{target.mountedTask=task.id;}},taskInspectorRenders:new WeakMap(),chatTaskPanelMode:'detail',chatTaskDetailOwner:'',chatTaskDetailStatus:'idle',chatTaskDetailError:'',chatGitSurface:{render:()=>{}},
   selectedChatSession:()=>session,refreshSnapshot:()=>deferred?new Promise((resolve,reject)=>{deferred.resolve=resolve;deferred.reject=reject}):Promise.resolve(),
@@ -47,7 +47,7 @@ test('both hosts share task details and retain editors while mounting their cont
  assert.equal(chat.querySelector('[data-task-consultations]'),null);
  assert.equal(work.querySelector('[data-task-consultations]').mountedTask,h.task.id);
  const editor=chat.querySelector('textarea');editor.value='unsent comment';chat.scrollTop=120;
- h.context.setChatTaskPanel('files');assert.equal(chat.hidden,true);h.context.setChatTaskPanel('detail');
+ h.context.setChatTaskPanel('files');assert.equal(chat.hidden,false,'switching tools keeps the central task visible');h.context.setChatTaskPanel('detail');
  assert.equal(chat.querySelector('textarea'),editor);assert.equal(editor.value,'unsent comment');
  h.task.content='Agent changed content';h.context.renderChatTaskPanel();h.context.renderPlatformWorkInspector(h.task);
  assert.match(chat.textContent,/Agent changed content/);assert.match(work.textContent,/Agent changed content/);

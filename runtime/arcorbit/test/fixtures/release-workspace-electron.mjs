@@ -126,8 +126,8 @@ try {
     input.dispatchEvent(new Event('input'));document.querySelector('#releaseQuestionSend').click()})()`);
 
   await wait('document.querySelector(\'[data-workspace-product="11"]\')','product catalog');
-  await click('[data-page="release"]');
   await selectProject('11');
+  await click('[data-page="release"]');
   await wait('document.querySelector(\'[data-method="fixture-command"]\')','command method');
   assert.equal(await js('document.querySelector("#releaseTabs, #releaseTerminal, #releaseDetailsButton")'),null);
 
@@ -166,6 +166,7 @@ try {
 
   await rowAction('验收包','publication-conversation');
   await wait('document.querySelector("#releaseCommandLog").textContent.includes("PUBLICATION_42") && !document.querySelector("#releaseQuestion").disabled','command logs in sidebar');
+  await wait("document.querySelector('#releaseAsk #releaseQuestion')?.offsetWidth>0",'release inspector composer');
   assert.equal(analysisThreads.length,0);
   await ask('这次运行的输出是什么？');
   await wait('document.querySelector("#releaseTranscript").textContent.includes("已分析命令日志")','command analysis reply');
@@ -189,7 +190,8 @@ try {
 
   const run = await coordinator.projectTool('11',projects[0].local_project_path,{action:'start',id:'fixture-agent',revision:agentDefinition.revision});
   await js(`window.arckitDesktop.setTestReleaseReceipt(${JSON.stringify({action:'publication.start',project_id:'11',run_id:run.id,name:'团队测试'})})`);
-  await click('[data-page="chat"]');
+  await click('[data-chat-list-mode="all"]');
+  await js("window.arckitDesktop.emitTestChatEvent({type:'chat.native.updated',session_id:'CHAT-RELEASE'})");
   await wait('document.querySelector(\'[data-chat-session-id="CHAT-RELEASE"]\')','Chat session');
   await click('[data-chat-session-id="CHAT-RELEASE"]');
   await wait(`document.querySelector('[data-publication-run="${run.id}"]')`,'Chat receipt');
@@ -197,6 +199,7 @@ try {
   await wait(`document.querySelector('dialog[open] h2')?.textContent==='团队测试'`,'open exact Chat release');
   await closeRecord();
   await selectProject('12');
+  await click('[data-page="release"]');
   await wait('document.getElementById("releaseProjectTitle").textContent==="Workshop Todo"','second product');
   assert(!await js(`document.querySelector('#releaseMain [data-id="${run.id}"]')`));
   await assert.rejects(command('publication.read',{id:run.id},'12'),/不属于/);

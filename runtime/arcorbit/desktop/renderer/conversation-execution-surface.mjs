@@ -1,14 +1,11 @@
-import { conversationExecutionRows } from './conversation-executions.mjs';
+import { conversationExecutionRows, pendingActionCount } from './conversation-executions.mjs';
 
 export function createConversationExecutionSurface({
   document, storage, loadChat, getIdentity, getRuntime, getDecisions, onSnapshot, openChat, runAction, escapeHtml
 }) {
   const menu = document.getElementById('globalRuntimeMenu');
   const summary = document.getElementById('globalRuntimeSummary');
-  const statusSummary = document.getElementById('globalControlsSummary');
-  const overviewTab = document.getElementById('runtimeOverviewTab');
-  const executionTab = document.getElementById('conversationExecutionsTab');
-  const tabs = [overviewTab, executionTab];
+  const heading = document.getElementById('executionHeading');
   const list = document.getElementById('conversationExecutionsList');
   const badges = [...document.querySelectorAll('[data-conversation-execution-count]')];
   const view = document.defaultView;
@@ -23,15 +20,6 @@ export function createConversationExecutionSurface({
   let rendered = '';
   let rowsByKey = new Map();
   const storageKey = () => `arcorbit:conversation-executions:${identity}`;
-
-  function activate(tab) {
-    for (const item of tabs) {
-      const active = item === tab;
-      item.tabIndex = active ? 0 : -1;
-      item.setAttribute('aria-selected', String(active));
-      document.getElementById(item.getAttribute('aria-controls')).hidden = !active;
-    }
-  }
 
   function updatePreference(row, field, turns) {
     preferences[row.rowKey] ||= {};
@@ -65,9 +53,20 @@ export function createConversationExecutionSurface({
       badge.textContent = count > 99 ? '99+' : count || '';
       badge.title = badgeLabel;
     }
-    summary.setAttribute('aria-label', [summary.querySelector('span').textContent, badgeLabel].filter(Boolean).join('，'));
-    statusSummary.setAttribute('aria-label', ['同步状态与全局操作', badgeLabel].filter(Boolean).join('，'));
-    executionTab.setAttribute('aria-label', ['会话执行', badgeLabel].filter(Boolean).join('，'));
+    const runtime = summary.dataset;
+    const hasStatus = (...keys) => rows.some(row => row.statuses.some(status => keys.includes(status.key)));
+    runtime.executionError = String(failed || hasStatus('failed','recovery') || runtime.recovery === 'true');
+    runtime.running = String(runtime.active === 'true' || hasStatus('running'));
+    const label = ['运行与同步', failed && '会话执行状态读取失败', summary.querySelector('span').textContent, runtime.sync, badgeLabel].filter(Boolean).join('，');
+    summary.title = label;
+    summary.setAttribute('aria-label', label);
+    const snapshot = getRuntime();
+    const pendingCount = snapshot ? pendingActionCount(rows, snapshot) : Number(runtime.attention);
+    const total = pendingCount || count;
+    const indicator = summary.querySelector('[data-conversation-execution-count]');
+    indicator.hidden = !total;
+    indicator.textContent = total > 99 ? '99+' : total || '';
+    heading.setAttribute('aria-label', ['会话执行', badgeLabel].filter(Boolean).join('，'));
 
     const groups = new Map();
     for (const row of rows) {
@@ -109,7 +108,7 @@ export function createConversationExecutionSurface({
     if (openMenu) openMenu.open = true;
     if (focusedKey || focusRow) {
       const sameRow = rowElements.find(row => row.dataset.executionKey === focusedKey);
-      const target = sameRow?.querySelector(focusedAction) || list.querySelector('[data-execution-open],[data-execution-retry]') || executionTab;
+      const target = sameRow?.querySelector(focusedAction) || list.querySelector('[data-execution-open],[data-execution-retry]') || heading;
       target.focus({ preventScroll: true });
     }
     list.scrollTop = scroll;
@@ -144,16 +143,6 @@ export function createConversationExecutionSurface({
     }, 35);
   }
 
-  for (const tab of tabs) {
-    tab.addEventListener('click', () => activate(tab));
-    tab.addEventListener('keydown', event => {
-      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-      event.preventDefault();
-      const next = event.key === 'Home' ? overviewTab : event.key === 'End' ? executionTab : tabs.find(item => item !== tab);
-      activate(next);
-      next.focus();
-    });
-  }
   menu.addEventListener('toggle', () => {
     if (menu.open) scheduleRefresh();
     else for (const item of list.querySelectorAll('[data-execution-more][open]')) item.open = false;

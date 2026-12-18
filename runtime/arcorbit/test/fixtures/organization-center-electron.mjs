@@ -23,7 +23,7 @@ app.whenReady().then(async () => {
       const click = (selector) => document.querySelector(selector).click();
       const wait = () => new Promise((resolve) => setTimeout(resolve, 60));
       const accountName = document.querySelector('#accountName').textContent;
-      click('#accountButton'); await wait();
+      click('#settingsButton'); await wait();
       const authIdentity = document.querySelector('#authIdentity').textContent;
       click('#closeSettingsButton'); await wait();
       click('[data-page="command"]'); await wait();

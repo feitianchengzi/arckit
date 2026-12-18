@@ -1,106 +1,12 @@
-/* A single product-wide control surface, independent of the active page. */
-body{ --commandbar-height:var(--layout-commandbar-height); }
-.app-stage, .chat-active .app-stage{ grid-template-rows:var(--layout-commandbar-height) minmax(0,1fr); }
-.commandbar, .chat-active .commandbar{ display:flex; height:var(--layout-commandbar-height); padding:0 18px; z-index:50; }
-.commandbar-actions { flex:1; min-width:0; width:100%; gap:8px; }
-.commandbar .automation-toggle{ display:flex; }
-.global-status-menu { position:relative; flex:none; -webkit-app-region:no-drag; }
-.global-status-menu > summary { display:flex; align-items:center; min-height:36px; cursor:pointer; color:var(--semantic-text); list-style:none; font-size:var(--type-label); white-space:nowrap; }
-.global-status-menu > summary { gap:8px; padding:0 9px; border:1px solid var(--semantic-control-border); border-radius:6px; background:var(--semantic-elevated); box-sizing:border-box; }
-.global-status-menu > summary::after { content:""; width:6px; height:6px; border-right:1.5px solid currentColor; border-bottom:1.5px solid currentColor; transform:rotate(45deg); margin:0 2px 3px; flex:none; }
-.global-status-menu > summary:hover { background:var(--semantic-chrome); }
-.global-status-menu[open] > summary { background:var(--semantic-nav-selected); }
-.global-status-menu[open] > summary::after { transform:rotate(225deg); margin-top:5px; margin-bottom:0; }
-.global-status-menu > summary:focus-visible { outline:2px solid var(--semantic-focus); outline-offset:2px; }
 .global-status-menu > summary::-webkit-details-marker { display:none; }
-.global-status-menu .sync-state { display:flex; gap:6px; font-size:var(--type-label); }
 .global-popover { position:absolute; top:calc(100% + 8px); right:0; width:320px; max-width:calc(100vw - 24px); padding:16px; border:1px solid var(--semantic-divider); border-radius:10px; background:var(--semantic-elevated); box-shadow:var(--shadows-small); white-space:normal; -webkit-app-region:no-drag; }
 .global-popover p { line-height:1.5; white-space:pre-line; font-size:var(--type-body); }
 .global-popover small { color:var(--semantic-muted); font-size:var(--type-caption); }
 .global-popover button { margin-top:8px; }
-.commandbar summary,.commandbar details,.commandbar a { -webkit-app-region:no-drag; }
-.profile-button > .account-avatar { grid-row:1 / 3; }
-:root[data-window-control-mode="custom"] .commandbar { padding-right:154px; }
-@media(max-width:1100px) {
- .commandbar #productFeedbackButton strong { display:none; }
- .commandbar #accountSync span { max-width:125px; overflow:hidden; text-overflow:ellipsis; }
-}
-@media(max-width:760px) {
- body,body.chat-active { --sidebar-width:0px; min-width:0; }
- .desktop-app > .sidebar { display:none; }
- .page-navigation-toggle { display:flex; align-items:center; justify-content:center; width:36px; }
- body.page-navigation-open .desktop-app > .sidebar { display:flex; position:fixed; inset:0 auto 0 0; width:220px; padding-top:54px; z-index:80; box-shadow:var(--shadows-small); }
- .commandbar,.chat-active .commandbar{ padding-left:50px; padding-right:8px; }
- :root[data-window-control-mode="native-macos"] .commandbar { padding-left:124px; }
- :root[data-window-control-mode="custom"] .commandbar { padding-right:146px; }
- .commandbar-actions { gap:4px; overflow-x:auto; scrollbar-width:thin; }
- .commandbar #accountSync span { max-width:75px; }
- .global-status-menu[open] .global-popover { position:fixed; top:54px; right:12px; }
- .commandbar #productFeedbackButton,.commandbar #settingsButton,.commandbar #syncButton { flex:none; }
-}
-/* Explicit grid track prevents a dense header's intrinsic width expanding the content. */
-.app-stage { grid-template-columns:minmax(0,1fr); }
-.global-controls-menu,.global-controls-content { display:contents; }
-.global-controls-menu > summary { display:none; }
-.page-navigation-toggle { z-index:70; }
-@media(max-width:760px) {
- .commandbar-actions { overflow:visible; }
- .global-controls-menu { display:block; flex:none; min-width:0; -webkit-app-region:no-drag; }
- .global-controls-menu > summary { display:block; cursor:pointer; min-height:36px; line-height:36px; list-style:none; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:var(--type-label); }
- .global-controls-menu > summary::-webkit-details-marker { display:none; }
- .global-controls-menu > summary { max-width:86px; }
- .commandbar .global-controls-menu:not([open]) .global-controls-content { display:none; }
- .global-controls-menu[open] .global-controls-content { display:flex; flex-direction:column; align-items:stretch; position:fixed; top:54px; left:12px; right:12px; width:auto; margin:0; padding:16px; border:1px solid var(--semantic-divider); border-radius:10px; background:var(--semantic-elevated); box-shadow:var(--shadows-small); }
- .commandbar #productFeedbackButton strong { display:block; }
- .global-status-menu[open] .global-popover { position:static; width:auto; max-width:none; box-shadow:none; }
- .commandbar #accountSync span { max-width:none; }
- #chatView .chat-header-actions { flex-wrap:wrap; justify-content:flex-end; }
-}
-#globalRuntimeObjects { display:grid; gap:6px; max-height:40vh; overflow:auto; margin:8px 0; }
-#globalRuntimeObjects button { white-space:normal; text-align:left; overflow-wrap:anywhere; }
-
-/* Quick capture stays outside the compact status menu. */
-.commandbar #globalCreateTaskButton { margin-left:auto; flex:none; -webkit-app-region:no-drag; }
-
-/* One shared toolbar; the native control corner has no vertical divider. */
-body, body.chat-active{ --layout-commandbar-height:44px; }
-.desktop-app { padding-top:0; }
-.commandbar, .chat-active .commandbar{
- position:fixed; top:0; left:0; right:0; height:44px; padding:0 16px 0 100px;
- z-index:75; background:var(--semantic-canvas); -webkit-app-region:drag;
-}
-.commandbar-actions { width:auto; }
-.window-controls { z-index:100; }
-@media(min-width:761px) {
- .desktop-app > .sidebar,
- :root[data-window-control-mode="native-macos"] .desktop-app > .sidebar {
-   position:relative; padding:52px 8px 12px; border-right:0;
- }
- .desktop-app > .sidebar::after { content:""; position:absolute; right:0; top:44px; bottom:0; width:1px; background:var(--semantic-divider); pointer-events:none; }
- :root[data-window-fullscreen="true"] .desktop-app > .sidebar { padding-top:4px; }
- :root[data-window-fullscreen="true"] .sidebar-brand { position:relative; z-index:76; }
- :root[data-window-fullscreen="true"] .commandbar { padding-left:76px; }
-}
-@media(max-width:760px) {
- .page-navigation-toggle, :root[data-window-control-mode="native-macos"] .page-navigation-toggle { top:4px; left:84px; }
- :root[data-window-control-mode="native-macos"] .commandbar { padding-left:124px; }
- :root[data-window-fullscreen="true"] .page-navigation-toggle { left:8px; }
- :root[data-window-fullscreen="true"] .commandbar { padding-left:50px; }
- .global-status-menu[open] .global-popover,
- .global-controls-menu[open] .global-controls-content { top:48px; }
-}
-/* The fixed toolbar still owns track one; content starts below it. */
-.app-stage > .view-host { grid-row:2; }
-@media(min-width:761px) {
- :root[data-window-fullscreen="true"][data-window-control-mode] .desktop-app > .sidebar { padding-top:4px; }
- :root[data-window-fullscreen="true"][data-window-control-mode] .commandbar { padding-left:76px; }
-}
 
 .workspace-settings-actions { display:flex; gap:10px; flex-wrap:wrap; }
 
 /* Sync details use a summary, quiet facts and a bounded exception list. */
-.global-popover.sync-popover { width:352px; box-sizing:border-box; padding:0; overflow:auto; max-height:calc(100vh - 72px); border-radius:14px; color:var(--semantic-text); }
-.sync-popover-heading { padding:16px 18px 12px; font-size:var(--type-label); font-weight:600; }
 .sync-overview { display:flex; align-items:flex-start; gap:12px; margin:0 12px; padding:14px; border-radius:10px; background:var(--semantic-chrome); --sync-accent:var(--semantic-muted); }
 .sync-overview[data-tone="success"] { --sync-accent:#27815c; }
 .sync-overview[data-tone="busy"] { --sync-accent:var(--semantic-focus); }
@@ -120,19 +26,43 @@ body, body.chat-active{ --layout-commandbar-height:44px; }
 .sync-issues h4 span { border-radius:8px; padding:1px 6px; background:var(--semantic-chrome); color:var(--semantic-muted); font-size:11px; }
 .sync-issues ul { margin:0; padding:10px 12px 10px 26px; border:1px solid var(--semantic-divider); border-radius:8px; max-height:160px; overflow:auto; font-size:12px; line-height:1.6; overflow-wrap:anywhere; }
 .sync-issues li + li { margin-top:8px; }
-.sync-popover-footnote { border-top:1px solid var(--semantic-divider); padding:12px 18px; color:var(--semantic-muted); font-size:11px; line-height:1.6; }
-
-.runtime-popover { width: min(450px, calc(100vw - 24px)); max-height: calc(100vh - 70px); box-sizing: border-box; overflow: auto; }
-.runtime-tabs { display: flex; gap: 4px; padding-bottom: 8px; border-bottom: 1px solid var(--semantic-divider); margin-bottom: 12px; }
-.runtime-tabs button, .runtime-execution-open, [data-execution-more] summary {
-  margin: 0; border: 0; border-radius: 6px; background: transparent; color: var(--semantic-text);
+/* Stable rail panel: keep summary and sync visible while long lists scroll. */
+.runtime-popover {
+  display:grid; width:456px; height:min(600px,calc(100vh - 60px));
+  grid-template-rows:auto minmax(138px,1fr) auto;
+  grid-template-columns:minmax(0,1fr); gap:12px; font-size:13px;
 }
-.runtime-tabs button { min-height: 32px; padding: 4px 8px; font-weight: 600; }
-.runtime-tabs button[aria-selected="true"], .runtime-tabs button:hover, .runtime-execution-open:hover, [data-execution-more] summary:hover {
-  background: var(--semantic-nav-selected);
+.runtime-popover .runtime-row { display:flex; align-items:center; justify-content:space-between; gap:6px; }
+.runtime-popover .runtime-row button { margin:0; padding:4px 8px; font-size:12px; min-height:30px; }
+.runtime-popover .automation-toggle { display:flex; }
+.runtime-popover small { font-size:12px; line-height:1.5; }
+#globalRuntimeDetails { margin:6px 0; padding:8px 12px; background:var(--semantic-chrome); border-radius:7px; font-weight:600; }
+.runtime-lists {
+  display:flex; flex-direction:column; min-height:0; gap:8px; padding:10px 0;
+  border-block:1px solid var(--semantic-divider);
 }
+#globalRuntimeObjects { display:grid; grid-template-columns:minmax(0,1fr); flex:none; max-height:46%; overflow:auto; gap:2px; }
+#globalRuntimeObjects:empty { display:none; }
+#globalRuntimeObjects button { display:block; min-width:0; min-height:28px; height:28px; text-align:left; border:none; background:var(--semantic-chrome); margin:0; padding:4px 8px; font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#globalRuntimeObjects button:hover { background:var(--semantic-nav-selected); }
+#conversationExecutionsPanel { display:flex; flex-direction:column; min-height:0; }
+#executionHeading { margin:0 0 6px; font-size:13px; }
+#conversationExecutionsList { overflow:auto; min-height:0; }
+#syncPanel .sync-popover { max-height:min(180px,25vh); overflow:auto; }
+#syncPanel .sync-overview { margin:4px 0; padding:6px 8px; align-items:center; gap:8px; }
+#syncPanel .sync-overview > div { display:flex; align-items:baseline; flex-wrap:wrap; gap:6px; }
+#syncPanel .sync-overview p { margin:0; }
+#syncPanel .sync-overview-icon { width:20px; height:20px; font-size:13px; }
+#syncPanel .sync-facts { margin:6px 0; display:flex; flex-wrap:wrap; gap:6px; }
+#syncPanel .sync-facts > div { display:block; flex:1; padding:0; border:0; }
+#syncPanel .sync-facts dd { text-align:left; }
+#syncPanel .sync-issues { margin:6px 0; }
+.runtime-execution-open, [data-execution-more] summary {
+  margin:0; border:0; border-radius:6px; background:transparent; color:var(--semantic-text);
+}
+.runtime-execution-open:hover, [data-execution-more] summary:hover { background:var(--semantic-nav-selected); }
 .runtime-attention-count { background: var(--semantic-nav-selected); color: var(--semantic-text); border-radius: 1em; padding: 1px 5px; font-size: var(--type-caption); font-weight: 600; }
-#conversationExecutionsList { max-height: min(55vh, calc(100vh - 162px)); overflow: auto; }
+
 .runtime-execution-group + .runtime-execution-group { margin-top: 10px; }
 .runtime-execution-group h3 { margin: 0 0 3px; color: var(--semantic-muted); font-size: var(--type-caption); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .runtime-execution-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 4px; align-items: start; }
@@ -146,9 +76,3 @@ body, body.chat-active{ --layout-commandbar-height:44px; }
 [data-execution-more] button { grid-column: 1 / -1; justify-self: end; margin: 0 0 4px; }
 .runtime-executions-empty { color: var(--semantic-muted); margin: 0; }
 .runtime-executions-empty button { margin: 0 0 0 6px; }
-@media (max-width: 760px) {
-  #globalControlsSummary { max-width: 120px; }
-  #globalControlsSummaryText { display: inline-block; max-width: 78px; overflow: hidden; text-overflow: ellipsis; vertical-align: top; }
-  .global-controls-menu[open] .global-controls-content { max-height: calc(100vh - 58px); overflow: auto; }
-  #globalRuntimeMenu[open] .runtime-popover { max-height: none; }
-}

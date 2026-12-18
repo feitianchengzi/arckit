@@ -175,9 +175,8 @@ try {
  assert.equal(await js(`document.querySelector('.chat-header').getBoundingClientRect().height`),64);
  assert.equal(await js(`!document.querySelector('#chatProjectMenuButton').hidden && document.querySelector('#chatSessionMenuButton').hidden`),true);
  checks.push('Temporary draft keeps the 64px header and compact project listbox trigger; existing sessions were verified separately with the fixed project and action menu.');
- await js(`document.querySelector('#legacyPagesButton').click()`);
  assert.equal(await js(`getComputedStyle(document.querySelector('.sidebar')).display`),'flex');
- await js(`document.querySelector('#accountButton').click()`);await pause();
+ await js(`document.querySelector('#settingsButton').click()`);await pause();
  assert.equal(await js(`!document.querySelector('#settingsOverlay').classList.contains('hidden')`),true);
  checks.push('Escape restores focus; compact main navigation and full account settings are reachable.');
  assert.deepEqual(errors,[]);

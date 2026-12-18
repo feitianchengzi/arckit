@@ -753,7 +753,7 @@ async function chatFixture() {
   };
 }
 
-test('Reactivating a historical chat keeps both lists in message order until a new send', async t => {
+test('Reactivation and new sends keep historical chats in creation order in both lists', async t => {
   const fixture = await chatFixture();
   let fail = true;
   let tick = 0;
@@ -766,16 +766,16 @@ test('Reactivating a historical chat keeps both lists in message order until a n
   });
   t.after(async () => { await coordinator.close(); await fixture.cleanup(); });
   await fixture.options.runManager.updateDesktopStore(store => {
-    store.sessions['PROJECT-1'] = ['C', 'B', 'A'].map(id => ({
+    store.sessions['PROJECT-1'] = ['C', 'B', 'A'].map((id, index) => ({
       id, kind: 'chat', title: id, status: 'completed', chat_has_messages: true,
-      created_at: '2025-01-01', chat_active_accounts: id === 'B' ? [] : ['account']
+      created_at: `2025-01-0${index + 1}`, chat_active_accounts: id === 'B' ? [] : ['account']
     }));
     return store;
   });
-  const check = async (active, all = 'ABC') => {
+  const check = async active => {
     const { sessions } = await coordinator.getSnapshot();
     const order = mode => chatSessionListGroups({ sessions, mode })[0].sessions.map(s => s.id).join('');
-    assert.deepEqual([order('active'), order('all')], [active, all]);
+    assert.deepEqual([order('active'), order('all'), sessions.map(s => s.id).join('')], [active, 'ABC', 'ABC']);
   };
   const send = async (session_id, client_request_id) => {
     await coordinator.send({ session_id, client_request_id, text: 'Continue' });
@@ -792,7 +792,11 @@ test('Reactivating a historical chat keeps both lists in message order until a n
   await send('B', 'retry-b');
   await check('ABC');
   await send('B', 'new-b');
-  await check('BAC', 'BAC');
+  await check('ABC');
+  await coordinator.setActivity({ session_id: 'B', active: false });
+  await check('AC');
+  await send('B', 'reactivate-b');
+  await check('ABC');
 });
 
 test('Chat activity survives reopening, follows the account, and returns only on successful send', async () => {

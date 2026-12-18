@@ -45,6 +45,7 @@ app.whenReady().then(async()=>{
   const writeDraft=value=>run(`(()=>{const input=document.getElementById('chatInput');input.value=${JSON.stringify(value)};input.dispatchEvent(new InputEvent('input',{bubbles:true}));})()`);
   const pages=()=>run('arcorbitChatFiles.chats.list().map(({id,project,session,retained})=>({id,project,session,retained}))');
   await click(tab('chat-retain',a1));
+  await click('[data-chat-list-mode=all]');
   await click(newIn('local-12'));
   const temporary=await run('arcorbitChatFiles.chats.current()');
   await writeDraft('B project draft');

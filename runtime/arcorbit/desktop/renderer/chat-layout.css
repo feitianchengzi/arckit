@@ -101,8 +101,6 @@ html:has(body.chat-active), body.chat-active { min-width:0; min-height:0; }
 #chatAutoPanel #autoChatDetails { max-height:none; padding:0; overflow:visible; border:0; }
 #chatAutoPanel #autoChatHeading { display:none; }
 #chatAutoDecisionSlot:not(:empty) { margin-block:8px; }
-#chatAutoHistoryPicker:not([hidden]) { display:grid; gap:4px; margin-block-end:8px; }
-#chatAutoHistorySelect { width:100%; min-width:0; }
 .chat-attention-badge:not([hidden]) { display:inline-grid; place-items:center; flex:none; min-width:16px; min-height:16px; padding-inline:3px; margin-inline-start:3px; border-radius:10px; background:var(--semantic-surface); color:var(--semantic-danger-text,var(--red-600)); border:1px solid currentColor; font-size:11px; line-height:1; }
 #chatConsultationPanel .chat-consultation-content { padding:0; }
 #chatView .chat-task-inspector { position:static; min-width:0; min-height:0; overflow:auto; overscroll-behavior:contain; }

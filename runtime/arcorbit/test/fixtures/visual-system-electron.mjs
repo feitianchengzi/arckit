@@ -55,7 +55,7 @@ try {
     await capture(page);
   }
   // Real settings entry, without modifying account or executing commands.
-  await js(`document.querySelector('#accountButton').click()`);
+  await js(`document.querySelector('#settingsButton').click()`);
   await new Promise(r => setTimeout(r, 150));
   await capture('settings');
   window.webContents.focus();

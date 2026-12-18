@@ -145,14 +145,14 @@ export function createChatConsultationSurface({ api, pane, onAttention=()=>{}, o
       timeline.append(item);
     }
     section.append(timeline);
-    body.replaceChildren(backButton(), section);
+    body.replaceChildren(...(dialog.open ? [backButton()] : []), section);
   }
 
   async function select(id) {
     const generation = ++detailGeneration;
     selected = text(id);
     detailResult = null;
-    body.replaceChildren(backButton(), element('p', '正在读取协同…'));
+    body.replaceChildren(element('p', '正在读取协同…'));
     try {
       const result = await api.chatConsultationsDetail({ id: selected, mark_read: true });
       if (generation !== detailGeneration) return;
@@ -162,7 +162,7 @@ export function createChatConsultationSurface({ api, pane, onAttention=()=>{}, o
       paintDetail();
     } catch (error) {
       if (generation !== detailGeneration) return;
-      body.replaceChildren(backButton(), element('p', error.message, 'chat-error'), button('重试', () => void select(id)));
+      body.replaceChildren(element('p', error.message, 'chat-error'), button('重试', () => void select(id)));
     }
   }
 
@@ -176,9 +176,9 @@ export function createChatConsultationSurface({ api, pane, onAttention=()=>{}, o
   function commitRows(next) {
     const previous = rows.find(item => text(item.id) === selected);
     rows = next;
-    onListChange();
     listError = '';
     paintLinks();
+    onListChange();
     if (!selected) paintList();
     else if (detailResult && JSON.stringify(previous) !== JSON.stringify(rows.find(item => text(item.id) === selected))) paintDetail();
   }
@@ -227,6 +227,7 @@ export function createChatConsultationSurface({ api, pane, onAttention=()=>{}, o
         } catch (error) {
           if (generation !== snapshotGeneration) continue;
           listError = error.message;
+          onListChange();
           if (!selected) paintList();
         } finally {
           pendingUpdates = null;
@@ -277,6 +278,8 @@ export function createChatConsultationSurface({ api, pane, onAttention=()=>{}, o
     render,
     refresh,
     receive,
+    error: () => listError,
+    openDocument: id => select(id),
     requests: () => account === getAccount() ? rows : [],
     mountTaskLinks(target, task) {
       if (!target) return;

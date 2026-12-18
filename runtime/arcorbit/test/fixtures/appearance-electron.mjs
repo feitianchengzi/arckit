@@ -143,7 +143,7 @@ try {
   assert.equal(created[0][1].priority, '1');
   assert.equal(await js("document.querySelector('#platformActionOverlay').classList.contains('hidden')"), true);
   checks.push('create-task controls and expanded tag editor adapt in both themes; project changes, native scheme, focus, placeholders, disabled states, draft and submission preserved');
-  await js("document.querySelector('#accountButton').click()");await wait();
+  await js("document.querySelector('#settingsButton').click()");await wait();
   const callsBefore = await js('arckitDesktop.getTestCalls()');
   await js("document.querySelector('#codexChatModel').value='unsaved-model';document.querySelector('#appearanceTheme').focus()");
   win.webContents.focus();
@@ -168,7 +168,7 @@ try {
   checks.push('rapid updates persist the last successful choice');
   win.destroy();win=null;await open();await wait();
   assert.equal(await js('document.documentElement.dataset.theme'),'dark');
-  await js("document.querySelector('#accountButton').click()");await wait();
+  await js("document.querySelector('#settingsButton').click()");await wait();
   assert.equal(await js("document.querySelector('#appearanceTheme').value"),'dark');
   checks.push('recreated window receives current persisted preference through production preload bridge');
   await js("document.querySelector('#settingsOverlay').classList.add('login-gate');document.querySelector('#authLoginPanel').classList.remove('hidden')");

@@ -206,8 +206,12 @@ if (todayCreateIdentityMode) {
   automation.acceptance_feedback_counts = { open: 0 };
 }
 
+if (releaseFixture || process.env.ARCORBIT_CHAT_SWITCH_STORAGE_FIXTURE === '1') projects[0].local_project_id = 'local-11';
 if (autoChatFixture) {
-  if (process.env.ARCORBIT_PRODUCT_WORKSPACE_ELECTRON_TEST === '1') projects[0].local_project_id = 'local-11';
+  if (process.env.ARCORBIT_PRODUCT_WORKSPACE_ELECTRON_TEST === '1') {
+    projects[0].local_project_id = 'local-11';
+    platform.tasks.push({...platform.tasks[0], id:'T-21', project_id:'21',project_name:'Personal Lab',title:'优化阅读体验',content:'优化阅读体验\n在窄窗口中保留文章阅读位置，返回时恢复未发送的评论。'});
+  }
   projects[2].local_project_id = "local-21";
   automation.projects[2].local_project_id = "local-21";
   automation.local_projects.push({ id: "local-21", name: "Personal Lab Local", path: "/repo/personal-lab" });
@@ -253,7 +257,7 @@ const testChatSnapshot = async (input = {}) => {
 };
 contextBridge.exposeInMainWorld("arckitDesktop", {
   ...(scheduledTasksFixture ? { scheduledTasks: (action, input) => ipcRenderer.invoke("arckit:scheduled-tasks", action, input) } : {}),
-  ...(process.env.ARCORBIT_CHAT_FILES_FIXTURE === "1" ? {
+  ...(process.env.ARCORBIT_CHAT_FILES_FIXTURE === "1" || process.env.ARCORBIT_PRODUCT_TOOLS_FIXTURE === "1" ? {
     chatFiles: (action,input) => ipcRenderer.invoke('arckit:chat-files',action,input)
   } : autoChatFixture || releaseFixture ? {
     chatFiles: async (action, input) => ({
@@ -324,7 +328,9 @@ contextBridge.exposeInMainWorld("arckitDesktop", {
       const decisions=task_id==='T-21'?[{id:'review',reason:'Review history option',options:[{id:'a',label:'Ready',description:'Option A'}],recommended_option:'a',selected_option:'a',review_status:'pending',execution_status:'adopted',assumptions:[],missing_information:[],evidence:[],feedback:[]}]:[];
       return {task,executions,history,decisions,recovery:[],attention:[],scene:{revision:1,content_history:[]}};
     },
-    chatConsultationsList:async()=>[{id:1,subject:'Inbox request',viewer_id:7,requester_id:8,expert_id:7,waiting_for_id:7,unread:true,revision:1}],
+    chatConsultationsList:async()=>[{id:1,subject:'Inbox request',viewer_id:7,requester_id:8,expert_id:7,waiting_for_id:7,unread:true,revision:1},
+      {id:2,subject:'Linked request',local_session_id:'CHAT-T-21',viewer_id:7,requester_id:7,expert_id:8,waiting_for_id:8,revision:1}],
+    chatConsultationsDetail:async({id})=>({consultation:{id:Number(id),subject:'Linked request',local_session_id:'CHAT-T-21',viewer_id:7,requester_id:7,expert_id:8,waiting_for_id:8,revision:1},messages:[{author_name:'Alex',content:'Fixture response',created_at:'2026-12-01T12:00:00Z'}]}),
   }:{}),
   chatNativeOpen: async input => {calls.push(['chatNativeOpen',input]);if((input.task_id==='W-RUNNING' || autoChatFixture)){
     const id='CHAT-'+input.task_id; if(!chatSessions.some(s=>s.id===id))chatSessions.push({id,project_id:input.project_id,task_id:input.task_id,title:'Running work',status:'completed'});
@@ -362,17 +368,6 @@ contextBridge.exposeInMainWorld("arckitDesktop", {
   interruptChat: noOp, decideChatApproval: noOp,
   sendChatMessage: async (input = {}) => {
     calls.push(["sendChatMessage", input]);
-    if (input.product_context && autoChatFixture) {
-      if (input.text === "模拟超时" && calls.filter(([op,arg]) => op === "sendChatMessage" && arg.text === input.text).length === 1) throw Error("连接超时");
-      if (input.text === "后台回复") await new Promise(resolve => setTimeout(resolve,350));
-      const id = input.session_id || (input.product_context.product_id === "11" ? "CHAT-FEEDBACK" : "CHAT-QUESTION");
-      if (!input.session_id) chatSessions.push({id,project_id:input.project_id,remote_project_id:input.product_context.product_id,title:"产品临时提问",status:"completed"});
-      chatMessages[id] = [{id:"M-Q",role:"assistant",content:"回答 " + input.text,status:"completed"}];
-      const ref = input.native_context.refs.find(r => r.kind === "feedback");
-      if (ref) chatMessages[id].push({id:"M-F",role:"tool",kind:"tool",status:"completed",content:"反馈已读取",
-        native_result:{action:"feedback.read",status:"completed",product_action:true,project_id:ref.remote_project_id,feedback_id:ref.id}});
-      return testChatSnapshotValue(id);
-    }
     return scheduledTasksFixture ? ipcRenderer.invoke('test:scheduled-chat-send', input) : {};
   },
   automationSnapshot: async (input) => process.env.ARCORBIT_TODAY_ACCEPTANCE_FIXTURE === "1"
@@ -799,6 +794,6 @@ contextBridge.exposeInMainWorld("arckitDesktop", {
     for (const listener of workSyncListeners) listener(event);
   },
   ...(process.env.ARCORBIT_UNIFIED_CONVERSATION_FIXTURE === '1' ? require('./unified-conversation-preload.cjs') : {}),
-  ...(process.env.ARCORBIT_CHAT_GIT_TEST === '1' ? {chatGit:(action,input)=>ipcRenderer.invoke('test:chat-git',action,input),onChatGitEvent:listener=>{const handler=(_e,state)=>listener(state);ipcRenderer.on('test:chat-git-event',handler);return()=>ipcRenderer.off('test:chat-git-event',handler);}} : {}),
+  ...(process.env.ARCORBIT_CHAT_GIT_TEST === '1' || process.env.ARCORBIT_PRODUCT_TOOLS_FIXTURE === '1' ? {chatGit:(action,input)=>ipcRenderer.invoke('test:chat-git',action,input),onChatGitEvent:listener=>{const handler=(_e,state)=>listener(state);ipcRenderer.on('test:chat-git-event',handler);return()=>ipcRenderer.off('test:chat-git-event',handler);}} : {}),
   ...(process.env.ARCORBIT_AUTO_CONVERSATION_TEST === '1' ? require('./automation-conversation-preload.cjs')(automation) : {})
 });

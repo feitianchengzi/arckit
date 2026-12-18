@@ -1,6 +1,6 @@
 # ArcOrbit Platform Workspace - 交互规范
 
-[体验产品与 Chat 融合场景](../chat-workspace/product-chat.html)。在阅读器中引用反馈，切到 Release，输入问题后切到笔记处理确认。返回阅读器继续发送，展开完整对话后返回原阶段。演示使用本地样例数据。
+[体验产品与 Chat 融合场景](../chat-workspace/product-chat.html)。在左侧切换产品，查看对应对话。在右侧打开生命周期、文件或 Git，在中央切换页面标签。演示使用本地样例数据。
 
 ## 产品定位
 
@@ -37,11 +37,11 @@ ArcOrbit 在本地项目上开发多个软件产品。产品工作台提供定�
 
 ## 应用壳
 
-主导航合并产品与 Chat 入口，保留 Organization 和 Engineering。产品工作台左栏按组织分组选择产品，中间显示选中页面，右栏从上至下提供定时任务、Idea、Work、Automation、Release、Operations 和 Feedback。首次进入定时任务，再次选择产品恢复上次阶段。上方产品和下方会话独立标识选中态，拖动分隔线调整高度并记忆比例。未选中的产品也显示运行中、等待确认和已完成的数量，突出等待确认，同一执行与其关联会话只计一次。执行完成不表示验收通过。产品目录和详情从工作台内进入。
+窗口与主导航遵循 [跨页面契约](../CONVENTIONS.md#全局主导航)。产品与 Chat 共用产品入口，Organization 和 Engineering 均为一级入口。产品工作台左栏按组织分组选择产品，中间显示选中页面，右栏常驻产品、对话、文件、Git，产品入口提供定时任务、Idea、Work、Automation、Release、Operations 和 Feedback。首次进入定时任务，再次选择产品恢复上次阶段。定时任务和六个生命周期阶段共用一个临时产品页签。钉住 Work 后依次打开 Feedback 和 Release，最终保留 Work 与 Release，回到 Work 不影响 Release。上方产品和下方会话独立标识选中态，拖动分隔线调整高度并记忆比例。未选中的产品也显示运行中、等待确认和已完成的数量，突出等待确认，同一执行与其关联会话只计一次。执行完成不表示验收通过。产品目录和详情从工作台内进入。
 
 Operations 显示当前范围的接入状态。原型使用示意数据时标明其来源和接入边界。
 
-产品工作台的左栏选择应用于定时任务、Idea、Work、Automation、Release、Operations 和 Feedback。下方「活跃 / 全部」和搜索跟随当前产品。顶部保留同步、运行状态和全局动作。
+产品工作台的左栏选择应用于定时任务、Idea、Work、Automation、Release、Operations 和 Feedback。下方「活跃 / 全部」和搜索跟随当前产品。运行与同步、产品反馈、账户与设置常驻主导航底部。头像直达设置。左中右顶栏均高 44px。两种产品范围复用同一套[页签保留规则](../chat-workspace/interaction.md#git-工作区与中央页签已采纳-v8)。
 
 左侧主导航不展示 `TASK STATUS` 或七状态条目。七状态筛选属于 Work 面板，“仅看验收问题”属于 Automation 面板。
 
@@ -181,6 +181,6 @@ Feedback 按产品工作台左栏的项目选择展示 Workshop 用户反馈，�
 
 ## 历史原型
 
-`default.html` 使用 `_shared/global-context.js`、`global-shell.js` 与 `context-pages.js`，连续演示 CONVENTIONS.md 定义的产品范围、对象选择、草稿和统一顶部能力；页面专项状态图保留在 `page-states.html`，其旧窗口壳仅作历史示意。原型保存及运行状态均为浏览器本地模拟，服务调用和页面专项深层操作的验证边界沿用各自说明。
+`default.html` 使用 `_shared/global-context.js`、`global-shell.js` 与 `context-pages.js`，连续演示 CONVENTIONS.md 定义的产品范围、对象选择、草稿和全局动作（旧顶部布局仅作历史示意）；页面专项状态图保留在 `page-states.html`，其旧窗口壳仅作历史示意。原型保存及运行状态均为浏览器本地模拟，服务调用和页面专项深层操作的验证边界沿用各自说明。
 
 历史原型中的独立阶段入口与常驻双栏用于查看业务状态。产品工作台的现行导航与详情以本说明和 CONVENTIONS.md 为准。

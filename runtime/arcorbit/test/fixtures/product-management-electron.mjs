@@ -60,6 +60,7 @@ try {
   await wait(()=>!document.querySelector('#ideaStart').classList.contains('hidden'),'start after deletion');
   click('#ideaFolder');
   await wait(()=>document.querySelector('#ideaEditor [data-product-action="review-save"]')&&!document.querySelector('#ideaEditor [data-product-action="review-save"]').disabled,'auto analysis');
+  await wait(()=>document.querySelector('#ideaBody #ideaChatInput')?.offsetWidth>0,'Idea editor conversation');
   const before=document.querySelector('#ideaEditor [data-field="description"]').value;
   if(document.querySelector('#ideaEditor [data-field="plan.organization_id"]').value!=='31')throw new Error('Missing organization in the proposed plan');
   input('#ideaEditor [data-field="description"]','帮助创意同学正式管理 Demo');click('#ideaEditor [data-product-action="review-save"]');

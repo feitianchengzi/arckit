@@ -1,0 +1,69 @@
+#conversationOverview, #conversationList {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  padding: 0 2px 20px;
+  font-size: 13px;
+  color: var(--semantic-text);
+  overflow-wrap: anywhere;
+}
+#conversationOverview details { padding: 10px 0; border-bottom: 1px solid var(--semantic-divider); }
+#conversationOverview summary { cursor: pointer; padding: 6px 4px; font-weight: 600; }
+#conversationOverview summary::marker { color: var(--semantic-muted); }
+#conversationOverview summary span { margin-left: 6px; }
+#conversationOverview p, #conversationList p { margin: 4px 6px; line-height: 1.55; color: var(--semantic-muted); }
+#conversationOverview p:empty { display: none; }
+#conversationOverview .overview-excerpt { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+#conversationAttention { background: var(--semantic-nav-selected); border-radius: 8px; padding: 10px 6px 6px; margin-top: 6px; }
+#conversationAttention strong { padding-inline: 6px; }
+#chatDetailsPanel :is([data-overview],.overview-link) {
+  display: block;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  line-height: 1.45;
+  font-size: 13px;
+  border-radius: 5px;
+  padding: 6px;
+  cursor: pointer;
+}
+#chatDetailsPanel :is([data-overview],.overview-link):hover { background: var(--semantic-nav-selected); }
+#chatDetailsPanel :is(.overview-link,.overview-actions button) { color: var(--semantic-nav-selected-text); width: auto; }
+#chatDetailsPanel :is(.overview-link,[data-overview])[hidden] { display:none; }
+#chatDetailsPanel [data-overview] span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+#chatDetailsPanel [data-overview] small { display:block; color:var(--semantic-muted); font-size:12px; margin-top:3px; }
+#conversationTask [data-overview=task] span { font-size: 15px; font-weight: 600; }
+.overview-actions { display:flex; flex-wrap:wrap; }
+#conversationRows h3 { font-size:14px; margin:14px 6px 6px; }
+#conversationBack { position:sticky; top:0; background:var(--semantic-canvas); }
+#chatTaskOverview { margin: 6px; font-size: 12px; }
+#chatTaskOverview[hidden], #chatTaskIdentity[hidden] { display:none !important; }
+#chatView .chat-main.showing-document > :is(.chat-header,.chat-message-area,.chat-composer),
+#chatView .conversation-document[hidden] { display:none !important; }
+#chatView .chat-main .conversation-document:not([hidden]) {
+  display: block !important;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  padding: 20px clamp(14px,4%,48px);
+  background: var(--semantic-canvas);
+  overflow-wrap: anywhere;
+}
+.product-workspace-active #chatView .chat-main.showing-document { height:100%; }
+.product-workspace-active:has(.showing-document) > .app-view.is-active { visibility:hidden; }
+#chatView .conversation-document .chat-consultation-content { height:auto; overflow:visible; }
+#chatView .conversation-document #autoChatHeading { display:block; margin:0 0 14px; }
+#chatView .conversation-document #autoChatDetails { background:transparent; }
+#chatView .conversation-document .work-inspector-facts {
+  grid-template-columns: repeat(auto-fit,minmax(min(200px,100%),1fr));
+}
+#chatView .conversation-document .work-inspector-facts .is-wide { grid-column:1/-1; }
+#chatDetailsPanel #chatTaskOverview { margin-block:0; align-items:center; }
+#chatDetailsPanel #chatTaskOverview button { font-size:12px; padding:4px 0; border:none; background:transparent; color:var(--semantic-muted); }
+#chatDetailsPanel #chatTaskOverview button:hover { text-decoration:underline; }
+#chatDetailsPanel #chatTaskOverview button:disabled { opacity:.6; }
+#conversationOverview.has-task .native-task-state { display:none; }

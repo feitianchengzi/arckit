@@ -7,7 +7,7 @@
  document.addEventListener('input',e=>{if(e.target.dataset.sampleComment){C.state.drafts['comment:'+e.target.dataset.sampleComment]=e.target.value;C.save();}});
  if(document.body.dataset.page==='Work'){
   const root=document.getElementById('gc-page');
-  const paint=()=>{const host=root.querySelector('.gc-object-detail');if(!host||host.querySelector('[data-work-chat]'))return;const task=workTask(host.dataset.selected);if(!task)return;host.insertAdjacentHTML('beforeend',`<div class="work-chat-sample">${detail(task)}<a data-work-chat href="../chat-workspace/default.html?workTask=${encodeURIComponent(task.id)}">打开 Chat</a></div>`);};
+  const paint=()=>{const host=root.querySelector('.gc-object-detail');if(!host||host.querySelector('[data-work-chat]'))return;const task=workTask(host.dataset.selected);if(!task)return;host.insertAdjacentHTML('beforeend',`<div class="work-chat-sample">${detail(task)}<a data-work-chat href="../chat-workspace/product-chat.html?workTask=${encodeURIComponent(task.id)}">打开 Chat</a></div>`);};
   new MutationObserver(paint).observe(root,{childList:true,subtree:true});paint();
  }else{
   const M=ChatModel,N=ChatNative,P=ChatPrototype,V=ChatViews,base=V.render;

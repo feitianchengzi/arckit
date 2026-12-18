@@ -31,7 +31,7 @@ app.whenReady().then(async () => {
     await window.loadFile(join(fixtureDir, "../../desktop/renderer/index.html"));
     await new Promise((resolveWait) => setTimeout(resolveWait, 300));
     const inspect = () => window.webContents.executeJavaScript(`(() => {
-      const menu = document.getElementById('globalSyncMenu'); menu.open = true;
+      const menu = document.getElementById('globalRuntimeMenu'); menu.open = true;
       const panel = menu.querySelector('.sync-popover');
       const rect = panel.getBoundingClientRect();
       return { text: document.getElementById('globalSyncDetails').innerText, width: rect.width, height: rect.height,

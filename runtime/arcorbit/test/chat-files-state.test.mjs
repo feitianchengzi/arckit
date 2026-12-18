@@ -118,5 +118,25 @@ test('deactivation releases after an in-flight observe and discards a late direc
 
 test('clean preview is replaced, retained and dirty pages survive with one temporary file',async()=>{
  const f=fixture(),m=f.state;await m.select({project_id:'p'});const s=m.current();await m.openFile(s,'a');await m.openFile(s,'b');assert.deepEqual(s.tabs.map(t=>t.path),['b']);
- s.tabs[0].text='keep draft';await m.openFile(s,'c');assert.equal(s.tabs[0].retained,true);assert.equal(s.tabs[0].text,'keep draft');await m.openFile(s,'d');assert.deepEqual(s.tabs.map(t=>t.path),['b','d']);
+ s.tabs[0].text='keep draft';
+ await assert.rejects(m.openFile(s,'c'),/保存或钉住/);
+ assert.equal(s.tabs[0].retained,false);
+ s.tabs[0].retained=true;
+ await m.openFile(s,'c');assert.equal(s.tabs[0].retained,true);assert.equal(s.tabs[0].text,'keep draft');await m.openFile(s,'d');assert.deepEqual(s.tabs.map(t=>t.path),['b','d']);
+});
+
+test('Git previews and file previews are independent and require explicit retention', async () => {
+ const m=fixture().state;
+ await m.select({project_id:'p'});
+ const s=m.current();
+ const git={path:'diff:a',external:{},retained:false};
+ s.tabs.push(git);
+ const file=await m.openFile(s,'a');
+ assert.deepEqual(s.tabs,[git,file]);
+ m.replacePreview(s,{external:{}});
+ assert.deepEqual(s.tabs,[file]);
+ git.retained=true;
+ s.tabs.push(git);
+ m.replacePreview(s,{external:{}});
+ assert.deepEqual(s.tabs,[file,git]);
 });

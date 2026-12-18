@@ -14,6 +14,7 @@ import { EventEmitter } from "node:events";
 import { resolve } from "node:path";
 import { createCodexAppServerAdapter } from "../adapters/codex-app-server-adapter.mjs";
 import { deleteProjectSession, findSessionById } from "./desktop/desktop-store.mjs";
+import { compareChatSessions } from "./chat-session-order.mjs";
 import { chatSessionIsActive, setChatSessionActivity } from "./chat-session-activity.mjs";
 
 const ACTIVE_STATUSES = new Set(["starting", "running", "waiting_approval", "interrupting"]);
@@ -99,7 +100,7 @@ export function createChatCoordinator({
     const store = await (runManager.readDesktopChatSnapshotStore?.(input) || readChatStore());
     const sessions = Object.values(store.sessions || {}).flat()
       .filter((session) => accepts(session) && (!session.chat_hidden || (includeHidden && session.id === input.session_id)))
-      .sort((left, right) => String(right.last_message_at || right.created_at || "").localeCompare(String(left.last_message_at || left.created_at || "")) || String(left.id).localeCompare(String(right.id)));
+      .sort(compareChatSessions);
     const accountScope = await getAccountScope?.();
     const accessContext={store,accountScope};
     const allowed = await Promise.all(sessions.map(session => authorizeSession(session,accessContext)));

@@ -4,7 +4,7 @@ import { createChatPageTabs } from '../desktop/renderer/chat-page-tabs.mjs';
 
 const emptyContext = () => ({capability: null, refs: []});
 
-function fixture() {
+function fixture(scoped = false) {
   const owner = (project_id, session_id = '') => ({project_id, session_id});
   let state = {owner: owner('a', 'a1'), draft: '', native_context: emptyContext(), configuration: {}, auto_associate_task: true};
   const saved = new Map();
@@ -35,7 +35,7 @@ function fixture() {
     },
   };
   const tabs = createChatPageTabs({
-    coordinator,
+    coordinator, scoped: () => scoped,
     getTitle: () => state.owner.session_id || '新对话',
     changed() {},
     canOpen: page => allowedProjects.has(page.project) && (!page.session || sessions.has(page.session)),
@@ -153,4 +153,34 @@ test('retained pages obey product scope and renderer reset isolates accounts', a
   t.sync();
   assert.equal(t.list().length, 1);
   assert.equal(t.list()[0].retained, false);
+});
+
+for (const scoped of [false,true]) test('one temporary chat until pinned, scoped=' + scoped, async () => {
+  const f = fixture(scoped), tabs = f.tabs;
+  const first = tabs.current();
+  await tabs.openSession('a2');
+  assert.equal(tabs.current(), first);
+  assert.deepEqual(tabs.list().map(p=>p.session), ['a2']);
+  await tabs.retain(first);
+  await tabs.openSession('a1');
+  await tabs.newPage('a', {});
+  f.state.draft = 'unsent';
+  await tabs.openSession('b1');
+  assert.deepEqual(tabs.list().map(p=>p.session), ['a2','b1']);
+  await tabs.newPage('a', {});
+  assert.equal(f.state.draft,'unsent');
+  await tabs.retain(first);
+  assert.deepEqual(tabs.list().map(p=>p.session), ['a2']);
+  await tabs.newPage('a', {});
+  assert.equal(f.state.draft,'unsent');
+});
+
+test('closing the last scoped preview does not activate another product', async () => {
+  const f = fixture(true), tabs = f.tabs;
+  await tabs.retain(tabs.current());
+  await tabs.openSession('b1');
+  await tabs.close(tabs.current());
+  tabs.sync();
+  assert.equal(tabs.current(), '');
+  assert.deepEqual(tabs.list().map(page=>page.project), ['a']);
 });

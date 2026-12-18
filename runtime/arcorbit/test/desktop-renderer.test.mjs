@@ -842,7 +842,7 @@ test("Chat project menu changes only the new draft owner and persisted session o
   assert.match(source, /role=\"option\" data-chat-project-option/);
   assert.match(source, /aria-selected=\"\$\{item\.id === project\?\.id\}\" title=\"\$\{escapeHtml\(item\.name\)\}\"/);
   assert.match(source, /setChatProjectMenuOpen\(false, \{ restoreFocus: true \}\);\s*await globalThis\.arcorbitChatFiles\.chats\.changeDraftWorkspace\(projectId\)/);
-  assert.match(source, /const projectId = defaultChatDraftProject\(\)\?\.id \|\| ""/);
+  assert.match(source, /await createSidebarChat\(sidebarDraftProject\(\)\?\.id\)/);
   assert.match(source, /projects.find\(p=>p.id===chat.owner.project_id\)/);
   assert.match(source, /session\?\.project_id \? `\$\{session\.project_id\} · 不可用`/);
   assert.match(source, /function handleChatProjectMenuKeydown/);
@@ -880,7 +880,7 @@ test("Chat Renderer groups authorized sessions by Product Workspace with bounded
     readFile(rendererStylesPath, "utf8")
   ]);
 
-  assert.match(source, /chatSessionListGroups\(\{ sessions: chat\.snapshot\.sessions, projects, mode: chatListMode/);
+  assert.match(source, /mode: chatListMode, search: chatListSearch/);
   assert.match(source, /limit: chatProjectLimits\.get/);
   assert.match(source, /查看更多（剩余 \$\{visibility\.hidden_count\} 个）/);
   assert.match(source, /data-chat-history-project-id/);
@@ -1097,7 +1097,7 @@ test("desktop primary surface is a simultaneous multi-product platform while pre
   assert.match(styles, /\.product-grid \{ display: grid; grid-template-columns: repeat\(3, minmax\(0, 1fr\)\)/);
   assert.match(styles, /\.platform-two-column, \.feedback-lanes \{ display: grid;/);
   assert.match(styles, /\.command-grid \{ display: grid; grid-template-columns: minmax\(0, 1fr\) 298px;/);
-  assert.match(html, /class="commandbar"/);
+  assert.doesNotMatch(html, /class="commandbar"/);
   for (const id of ["chatProjectMenuButton", "chatProjectMenu", "chatSessionList", "chatTranscript", "chatInput", "chatStopButton", "chatSendButton"]) {
     assert.match(html, new RegExp(`id="${id}"`));
   }
@@ -1116,10 +1116,10 @@ test("desktop groups lifecycle entries in Product while Chat remains an isolated
     readFile(rendererStylesPath, "utf8")
   ]);
 
-  const sidebar = html.slice(html.indexOf('id="legacyPagesMenu"'), html.indexOf('id="accountButton"'));
-  assert.ok(html.indexOf('id="legacyPagesButton"') < html.indexOf('class="sidebar"'));
-  assert.match(html, /id="legacyPagesButton"[^>]+aria-controls="legacyPagesMenu"/);
+  const sidebar = html.slice(html.indexOf('id="legacyPagesMenu"'), html.indexOf('<main class="app-stage">'));
   assert.match(sidebar, /class="primary-nav"/);
+  assert.doesNotMatch(sidebar, /class="nav-label"/);
+  assert.match(sidebar, /globalRuntimeSummary[\s\S]*syncPanel[\s\S]*syncButton[\s\S]*productFeedbackButton[\s\S]*settingsButton/);
   assert.doesNotMatch(html, /id="projectWorkbenchNav"|class="legacy-pages-menu"/);
   const pagesIn = markup => [...markup.matchAll(/data-page="([^"]+)"/g)].map(match => match[1]);
   const productStages = html.slice(html.indexOf('id="productWorkspaceStages"'), html.indexOf('id="chatView"'));
@@ -1128,7 +1128,7 @@ test("desktop groups lifecycle entries in Product while Chat remains an isolated
   for (const page of ["chat", "idea", "release", "operations", "engineering"]) {
     assert.match(html, new RegExp(`data-page-view="${page}"`));
   }
-  assert.match(html, /class="commandbar"/);
+  assert.doesNotMatch(html, /class="commandbar"/);
   const chatPage = html.slice(html.indexOf('id="chatView"'), html.indexOf('id="productDetailView"'));
   assert.ok(chatPage.indexOf('class="chat-main"') < chatPage.indexOf('id="chatSessionsPanel"'));
   assert.ok(chatPage.indexOf('id="newChatButton"') < chatPage.indexOf('id="chatSessionList"'));
@@ -1377,6 +1377,7 @@ test("Feedback V2 read state respects notification capability and refreshes visi
   };
   const context = {
     document: { activeElement: null, querySelector: () => null },
+    productConversation: { render() {} },
     productWorkspace: { isDetailOpen: () => true },
     state: {
       platform: {
@@ -1687,11 +1688,10 @@ test("Product workspace owns project selection while Work and Automation retain 
   ]);
 
   const sidebar = html.slice(html.indexOf('<aside class="sidebar">'), html.indexOf('<main class="app-stage">'));
-  const commandbar = html.slice(html.indexOf('<header class="commandbar">'), html.indexOf('<div class="view-host">'));
   const workView = html.slice(html.indexOf('id="workView"'), html.indexOf('id="feedbackView"'));
   const commandView = html.slice(html.indexOf('id="commandView"'), html.indexOf('id="taskView"'));
   assert.doesNotMatch(sidebar, /TASK STATUS|仅看验收问题|添加本地项目|本地 Runtime|<strong>任务源<\/strong>/);
-  assert.doesNotMatch(commandbar, /productSetCluster|worksetSelect|productScopeSelect|editWorksetButton/);
+  assert.doesNotMatch(sidebar, /productSetCluster|worksetSelect|productScopeSelect|editWorksetButton/);
   assert.match(source, /getProjects: \(\) => state\.platform\.projects/);
   assert.match(workView, /id="workStateFilters"/);
   assert.match(workView, /class="platform-work-layout"/);
@@ -1703,7 +1703,7 @@ test("Product workspace owns project selection while Work and Automation retain 
   assert.match(commandView, /验收问题队列/);
   assert.doesNotMatch(commandView, /验收反馈/);
   assert.doesNotMatch(commandView, /AUTOMATION FILTER|id="projectNavigation"/);
-  assert.match(html, /id="accountButton"/);
+  assert.match(html, /id="settingsButton"/);
   assert.match(html, /id="accountAvatar"/);
   assert.doesNotMatch(html, /id="sourceHealthButton"|id="runtimeHealthButton"|id="pickProjectButton"/);
   assert.match(source, /item\.project_id \|\| item\.source_project_id/);
@@ -2545,8 +2545,8 @@ test('Empty Chat projects render a new-conversation row rather than a persisted 
   const {gitSummaryButton}=await import('../desktop/renderer/chat-git-surface.mjs');
   const { chatSessionListGroups, chatSessionVisibility, CHAT_SESSION_PREVIEW_LIMIT } = await import('../desktop/renderer/chat-session-groups.mjs');
   const source = await readFile(rendererPath, 'utf8');
-  const start = source.indexOf('function renderChatSessionGroups(chat)');
-  const end = source.indexOf('\nfunction renderChat()', start);
+  const start = source.indexOf('function sidebarWorkspace()');
+  const end = source.indexOf('\nfunction renderWorkspaceSessions(', start);
   const context = {
     chatSessionListGroups, chatSessionVisibility, CHAT_SESSION_PREVIEW_LIMIT, gitSummaryButton,
     state: { platform: { projects: [{id: "BOUND", local_project_id: "EMPTY"}, {id: "REMOTE", name: "Unbound project"}] } },
@@ -2561,6 +2561,25 @@ test('Empty Chat projects render a new-conversation row rather than a persisted 
   assert.match(html, /新建对话/);
   assert.match(html, /data-chat-bind-project-id="REMOTE"/);
   assert.doesNotMatch(html, /data-chat-session-id|Automation/);
+  context.defaultChatDraftProject = () => ({ id: 'OTHER' });
+  context.renderChatSession = session => session.title;
+  context.chat.snapshot.sessions = [
+    { id: 'a', project_id: 'EMPTY', title: 'Bound conversation' },
+    { id: 'b', project_id: 'OTHER', title: 'Other conversation' }
+  ];
+  assert.equal(context.sidebarDraftProject().id, 'OTHER');
+  context.state.selectedProjectId = 'BOUND';
+  assert.equal(context.sidebarDraftProject().id, 'EMPTY');
+  const bound = context.renderChatSessionGroups(context.chat);
+  assert.match(bound, /Bound conversation/);
+  assert.doesNotMatch(bound, /Other conversation|data-chat-bind-project-id/);
+  context.state.selectedProjectId = 'REMOTE';
+  assert.equal(context.sidebarDraftProject(), undefined);
+  const unbound = context.renderChatSessionGroups(context.chat);
+  assert.match(unbound, /data-chat-bind-project-id="REMOTE"/);
+  assert.doesNotMatch(unbound, /data-chat-new-project-id|Bound conversation|Other conversation/);
+  context.chat.snapshot.sessions = [];
+  context.state.selectedProjectId = 'all';
   context.collapsedChatProjectIds.add('EMPTY');
   assert.match(vm.runInNewContext(source.slice(start, end) + '\nrenderChatSessionGroups(chat)', context), /class="chat-project-sessions" hidden/);
 });

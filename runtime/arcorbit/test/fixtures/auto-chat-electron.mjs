@@ -57,6 +57,8 @@ try {
       document.querySelector('#globalRuntimeMenu').open=true;
       document.querySelector('[data-global-task="T-21"]').click();
     };
+    const projectGroups=()=>[...document.querySelectorAll('[data-chat-project-group]')].map(el=>el.dataset.chatProjectGroup).sort().join(',');
+    const beforeOpen=projectGroups();
     openOutsideChat();
     const transcript=document.querySelector('#chatTranscript');
     await until(()=>transcript.textContent.includes('Outside Workset transcript'));
@@ -70,29 +72,49 @@ try {
       scope:selectedProduct(),title:document.querySelector('#chatTitle').textContent,
       project:document.querySelector('#chatWorkspaceFixedLabel').textContent,
       transcript:transcript.textContent.includes('Outside Workset transcript'),
-      scopedList:!document.querySelector('[data-chat-project-group="local-21"]'),
+      scopedList:beforeOpen===projectGroups(),
       menuClosed:!document.querySelector('#globalRuntimeMenu').open,
       standardChat:!document.querySelector('#chatView').classList.contains('auto-chat')
     };
     await until(()=>document.querySelector('#chatAutoBadge').textContent==='1');
-    document.querySelector('#chatSidebarAuto').click();
-    await until(()=>document.querySelector('#chatAutoPanel #autoChatFacts').textContent.includes('exec') ||
-      document.querySelector('#chatAutoHistorySelect').options.length===2);
-    const history=document.querySelector('#chatAutoHistorySelect');
-    history.value='older';history.dispatchEvent(new Event('change'));
+    const q=s=>document.querySelector(s);
+    await until(()=>q('#conversationRequests').textContent.includes('Linked request'));
+    if(q('#conversationRequests').textContent.includes('Inbox request'))throw Error('unrelated request in overview');
+    if(!q('#conversationOverview').offsetWidth || q('#chatDetailsPanel .chat-sidebar-tabs'))throw Error('expected a single overview');
+    q('#chatSidebarAuto').click();
+    await until(()=>q('#conversationRows [data-id=older]')?.offsetWidth);
+    if(!q('#chatInput').offsetWidth)throw Error('history list replaced conversation');
+    q('#conversationRows [data-id=older]').click();
+    if(q('#chatInput').offsetWidth || !q('.chat-main #chatAutoPanel').offsetHeight)throw Error('missing central execution');
+    q('#conversationBack').click();
     await until(()=>document.querySelector('#chatAutoPanel #autoChatFacts').textContent.includes('Historical step'));
     document.querySelector('#autoChatEvidence').open=true;
     await until(()=>document.querySelector('#autoChatEvidenceBody').textContent.includes('当前 Run 与证据'));
     document.querySelector('#chatAutoPanel [data-decision-review]').click();
     await until(()=>document.querySelector('.chat-brief-revisions[open]').textContent.includes('Review history option'));
     document.querySelector('.chat-brief-revisions[open]').close();
-    document.querySelector('#chatSidebarConsultation').click();
-    await until(()=>document.querySelector('#chatConsultationPanel').textContent.includes('Inbox request'));
+    const detailCount=()=>document.querySelectorAll('[data-chat-file=object]').length;
+    q('[data-chat-file=object-retain][data-path="auto:older"]').click();
+    q('#conversationTask [data-overview=task]').click();
+    if(detailCount()!==2 || !q('[data-chat-file=object][data-path^="task:"]'))throw Error('pinned Auto should coexist with task');
+    q('#chatSidebarConsultation').click();
+    await until(()=>q('#conversationRows').textContent.includes('Inbox request'));
+    q('#conversationRows [data-overview=request]').click();
+    await until(()=>q('.chat-main #chatConsultationPanel').textContent.includes('Fixture response'));
+    q('#conversationBack').click();
+    q('[data-chat-file=object][data-path="auto:older"]').click();
+    await until(()=>q('#chatAutoPanel #autoChatFacts').textContent.includes('Historical step'));
+    if(detailCount()!==2 || !q('[data-chat-file=object][data-path^="request:"]'))throw Error('request should replace task and survive pinned Auto selection');
+    q('[data-chat-file=object-retain][data-path="auto:older"]').click();
+    if(detailCount()!==1 || !q('[data-chat-file=object][data-path="auto:older"]'))throw Error('unpinned Auto should replace request');
+    q('[data-chat-file=object-close][data-path="auto:older"]').click();
+    await until(()=>q('#chatInput').offsetWidth);
+
     await until(()=>document.querySelector('#chatConsultationBadge').textContent==='1');
     document.querySelector('#chatDetailsClose').click();
     if(document.querySelector('#chatDetailsBadge').textContent!=='2')throw Error('Folded inspector lost its attention badge');
     document.querySelector('#chatDetailsToggle').click();
-    await until(()=>document.querySelector('#chatSidebarAuto').getAttribute('aria-pressed')==='true');
+    await until(()=>document.querySelector('#conversationOverview').offsetWidth>0);
     const left=document.querySelector('#chatSessionsToggle'),right=document.querySelector('#chatDetailsToggle');
     if(left.closest('header')||right.closest('header'))throw Error('Panel controls still in the title bar');
     document.querySelector('#chatSessionsClose').click();
@@ -101,8 +123,7 @@ try {
     if(document.activeElement.id!=='chatSessionsClose'||getComputedStyle(right).display!=='none')throw Error('Left restore affected right panel');
     await window.arcorbitChatFiles.openDocument({key:'diff:fixture',path:'fixture.txt',render:()=>'<p>Fixture diff</p>'});
     if(!window.arcorbitChatFiles.fileActive())throw Error('Fixture file tab did not open');
-    scope.value='all';
-    scope.dispatchEvent(new Event('change'));
+    q('#newChatButton').click();
     await until(()=>!transcript.textContent.includes('Outside Workset transcript'));
     return {target,visible,direct,shared:composer===document.querySelector('#chatInput')};
   })()`);
@@ -173,21 +194,17 @@ try {
     await api.emitTestAutomationEvent();
     await setTurn('first', 'completed');
     await until(() => row()?.textContent.includes('已完成 · 待查看') && q('#globalRuntimeSummaryText').textContent === '运行空闲');
-    if (q('#globalControlsSummary [data-conversation-execution-count]').hidden) throw Error('Compact control lost the idle attention badge');
-    q('#globalControlsMenu').open = true;
+    if (q('#globalRuntimeSummary [data-conversation-execution-count]').hidden) throw Error('Compact control lost the idle attention badge');
     q('#globalRuntimeMenu').open = true;
     if (q('#runtimeOverviewPanel').hidden || !q('#automationEnabled')) throw Error('Original overview actions are unavailable');
-    const overview = q('#runtimeOverviewTab');
-    overview.focus();
-    overview.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
-    if (document.activeElement.id !== 'conversationExecutionsTab') throw Error('Keyboard could not switch tracker view');
+    if (!q('#syncButton').offsetWidth) throw Error('Sync must be available alongside executions');
     const panel = q('#conversationExecutionsList').getBoundingClientRect();
     if (panel.left < 0 || panel.right > innerWidth || panel.height < 30) throw Error('Execution list does not fit a compact window');
+    const listed = Boolean(q('[data-chat-session-id="CHAT-TRACKED-21"]'));
     row().querySelector('[data-execution-open]').click();
     await until(() => q('#chatTranscript').textContent.includes('Tracked execution result') && !q('#globalRuntimeMenu').open);
-    if (selectedProduct() !== 'all' || q('[data-chat-session-id="CHAT-TRACKED-21"]')) throw Error('Tracking navigation changed the project filter');
+    if (selectedProduct() !== 'all' || Boolean(q('[data-chat-session-id="CHAT-TRACKED-21"]')) !== listed) throw Error('Tracking navigation changed the project filter');
     if (!row()?.textContent.includes('已完成') || row().textContent.includes('待查看')) throw Error('Viewing removed or failed to acknowledge the result');
-    q('#globalControlsMenu').open = true;
     q('#globalRuntimeMenu').open = true;
     const more = row().querySelector('summary');
     more.click();

@@ -1,4 +1,5 @@
-import {createProductConversation} from './product-conversation.mjs';
+import { createConversationOverview, historyRows } from './conversation-overview.mjs';
+import { createWorkspacePanels } from './workspace-panels.mjs';
 import { createWorkspaceSidebar } from './workspace-sidebar.mjs';
 import {executionItems,belongsToAutoChat} from './auto-chat-context.mjs';
 import { createChatWorkSurface } from './chat-work-surface.mjs';
@@ -25,7 +26,7 @@ import { applyWorkSyncHealth } from './work-sync-health.mjs';
 import { openMemberAddSheet } from "./project-member-add.mjs";
 import { createEngineeringSurface } from './engineering-surface.mjs';
 import { createScheduledTasksPage } from './scheduled-tasks.mjs';
-import { createProductWorkspace, groupProjects, isProductWorkspacePage, productStage } from './product-workspace.mjs';
+import { createProductPageTabs, createProductWorkspace, groupProjects, isProductWorkspacePage, productStage } from './product-workspace.mjs';
 import { createReleaseSurface } from "./release-surface.mjs";
 import { createProductSurface } from "./product-surface.mjs";
 import { createConversationComposer } from "./conversation-composer.mjs";
@@ -400,11 +401,17 @@ const productWorkspace = createProductWorkspace({
   root: document.getElementById('productWorkspace'),
   getProjects: () => state.platform.projects,
   getOrganizations: productOrganizations,
+  onDetail: () => {
+    chatTaskPanelMode = 'product';
+    renderChatTaskPanel();
+    globalThis.arcorbitChatFiles.sync();
+  },
   selectProject: id => runAction(async () => {
     if (scheduledReferencedProject?.id === id) return;
+    ++taskChatOpenVersion;
     scheduledReferencedProject = null;
     const target = restoredStage(id);
-    if (state.page === target && state.selectedProjectId === String(id)) return;
+    chatTaskPanelMode = 'product';
     await selectProductWorkspace(id, { navigating: true });
     if (state.selectedProjectId === String(id)) await showPage(target);
   }),
@@ -485,15 +492,14 @@ document.getElementById('productWorkspace').addEventListener('click', event => {
   const retry = event.target.closest('[data-recover-feedback]');
   if (retry) {
     const {sourceProject:project,recoverFeedback:id,recoverAction:action} = retry.dataset;
-    const inline = retry.closest('#productConversation');
     if (!includesProject(chatAccountProjectScope(),project) ||
-        (inline ? String(state.selectedProjectId) : selectedChatSession()?.remote_project_id) !== project) {
+        selectedChatSession()?.remote_project_id !== project) {
       return showToast('来源范围已变化，请重新打开反馈。');
     }
     const text = '请先核对反馈 #' + id + (action === 'feedback.convert' ?
       ' 是否已转待办。已关联时返回原待办，未关联才按上次内容重新转待办。' :
       ' 的沟通记录，确认上次回复是否送达。先不重发。');
-    const input = inline ? inline.querySelector('textarea') : els.chatInput;
+    const input = els.chatInput;
     if (input.disabled || input.readOnly || input.value.trim()) return showToast('请先处理当前输入，原草稿已保留。');
     input.value = text;
     input.dispatchEvent(new Event('input',{bubbles:true}));
@@ -550,9 +556,6 @@ els.chatTranscript.addEventListener('click', event => {
   });
 });
 
-document.getElementById('chatSidebarTask').addEventListener('click', () => setChatTaskPanel('detail'));
-document.getElementById('chatSidebarAuto').addEventListener('click', () => setChatTaskPanel('auto'));
-document.getElementById('chatSidebarConsultation').addEventListener('click', () => setChatTaskPanel('consultation'));
 const chatInspectorAttention = { auto:0, consultation:0 };
 function setChatInspectorAttention(kind,count) {
   if(chatInspectorAttention[kind]===count)return;
@@ -569,7 +572,7 @@ function setChatInspectorAttention(kind,count) {
 }
 document.addEventListener('chat-details-reveal', () => {
   const kind=chatInspectorAttention.auto?'auto':chatInspectorAttention.consultation?'consultation':'';
-  if(kind){chatTaskPanelMode=kind;renderChatTaskPanel();}
+  if(kind){chatTaskPanelMode='detail';renderChatTaskPanel();}
 });
 chatNativeSurface=createChatNativeSurface({api,coordinator:chatStateCoordinator,getProject:selectedChatProject,getSession:selectedChatSession,render:renderChat,performAction:runAction,closeList:()=>setChatSessionsOpen(false),onTaskOpened:()=>setChatTaskPanel("detail")});
 chatWorkSurface=createChatWorkSurface({api,coordinator:chatStateCoordinator,getSession:selectedChatSession,getProject:selectedChatProject,sendAuto:()=>sendChat({start_auto:true}),onDecisionAttention:count=>setChatInspectorAttention('auto',count),onDetail:renderAutoChat,render:renderChat});
@@ -635,12 +638,13 @@ const consultationSurface = createChatConsultationSurface({
   api, getSession: selectedChatSession,
   pane:document.getElementById('chatConsultationPanel'),
   onAttention:count=>setChatInspectorAttention('consultation',count),
-  onListChange: renderChatSessionStatuses,
+  onListChange: () => { renderChatSessionStatuses(); conversationOverview.render(); },
   getAccount: chatAccountScope,
   openChat: async id => {
     await chatStateCoordinator.flushDraft();
     const target = await api.chatConsultationsOpen({ id });
     await globalThis.arcorbitChatFiles.chats.openSession(target.session_id);
+    globalThis.arcorbitChatFiles.showChat();
     showPage('chat');
   },
   openTask: task => openWorkTaskReference(workTaskReference(task)),
@@ -654,34 +658,177 @@ async function selectChatWorkspaceProject(projectId) {
   chatWorkspaceProjectSwitch = globalThis.arcorbitChatFiles.chats.newPage(projectId, state.settings.codex.chat);
   try { await chatWorkspaceProjectSwitch; } finally { chatWorkspaceProjectSwitch = null; renderChat(); }
 }
-document.getElementById('chatSidebarGit').addEventListener('click',()=>chatGitSurface.open(selectedChatProject()?.id||''));
+const openStages = new Map();
+const isWorkspaceVisible = () => state.page === 'chat' || isProductWorkspacePage(state.page);
+function toolProjectId() {
+  return (isProductWorkspacePage(state.page) ? sidebarWorkspace()?.local_project_id : selectedChatProject()?.id) || '';
+}
+function toolOwner() {
+  const id = toolProjectId();
+  return {project_id:id, session_id:state.page === 'chat' ? selectedChatSession()?.id || '' : ''};
+}
+function toolProjects() {
+  return chatWorkspaceProjects().filter(p => !sidebarWorkspace() || p.id === toolProjectId());
+}
+function stagePages() {
+  const key = productViewKey();
+  if (!openStages.has(key)) openStages.set(key, createProductPageTabs());
+  return openStages.get(key);
+}
+const stageTitle = new Map([...document.querySelectorAll('#productWorkspaceStages [data-page]')]
+  .map(button => [button.dataset.page,button.querySelector('strong').textContent]));
+stageTitle.set('product-detail','产品详情');
+function currentStage() {
+  return productStage(state.page) || (state.page === 'product-detail' ? state.page : '');
+}
+function followCenter(mode) {
+  if (!['files','git'].includes(chatTaskPanelMode)) chatTaskPanelMode = mode;
+}
+const workspaceTabs = {
+  scoped:() => Boolean(sidebarWorkspace()),
+  stage:currentStage,
+  inChat:() => state.page === 'chat',
+  pages() {
+    const pages = stagePages();
+    return pages.list().map(id => ({id, title:stageTitle.get(id), retained:pages.isPinned(id)}));
+  },
+  retain(id) {
+    const pages = stagePages();
+    const wasPinned = pages.isPinned(id);
+    pages.togglePin(id);
+    if (wasPinned && currentStage() !== id) return workspaceTabs.open(id);
+    globalThis.arcorbitChatFiles.sync();
+  },
+  label(page) {
+    const row = page.session && els.chatSessionList.querySelector('[data-chat-session-id="'+CSS.escape(page.session)+'"]');
+    const status = (row || null)?.querySelector('.chat-session-statuses')?.textContent || '';
+    return '◌ ' + page.title + (page.input?.draft ? ' ●' : '') + (status ? ' · '+status : '');
+  },
+  open(id) {
+    followCenter('product');
+    return showPage(id);
+  },
+  close(id, fileActive) {
+    const pages = stagePages();
+    pages.close(id);
+    if (currentStage() !== id) return globalThis.arcorbitChatFiles.sync();
+    const files = globalThis.arcorbitChatFiles;
+    const target = files.chats.list().find(page => page.project === toolProjectId() && page.id === files.chats.current());
+    if (target && !fileActive && !pages.fallback()) return workspaceTabs.activateChat();
+    return showPage(pages.fallback() || 'scheduled', null, fileActive);
+  },
+  fallback:(keepFile=false) => showPage(stagePages().fallback() || restoredStage(state.selectedProjectId), null, keepFile),
+  activateChat() {
+    followCenter('detail');
+    if (state.page !== 'chat' || autoChatTarget) showPage('chat');
+    else renderChat();
+  },
+  async ensureChat(id) {
+    if (!id || id !== toolProjectId()) throw Error('工作区已切换。');
+    if (state.page === 'chat') return;
+    if (!chatWorkspaceProjects().some(item => item.id === id) && chatState().owner.project_id !== id) {
+      throw Error('请先打开此产品的已有对话或将产品加入当前工作集。');
+    }
+    if (chatState().owner.project_id !== id || !globalThis.arcorbitChatFiles.chats.current()) await createSidebarChat(id);
+    else workspaceTabs.activateChat();
+    if (state.page !== 'chat' || selectedChatProject()?.id !== id) throw Error('请先打开该产品的对话。');
+  },
+  reset:() => openStages.clear()
+};
+function recentConversation() {
+  return chatState().snapshot.sessions.find(item => item.project_id === toolProjectId());
+}
+const workspacePanels = createWorkspacePanels({
+  select:setChatTaskPanel,
+  create:() => runAction(() => createSidebarChat(toolProjectId())),
+  resume:() => runAction(async () => {
+    const session = recentConversation();
+    if (!session) return;
+    await globalThis.arcorbitChatFiles.chats.openSession(session.id);
+    if (session.project_id !== toolProjectId() || session.id !== selectedChatSession()?.id) return;
+    globalThis.arcorbitChatFiles.showChat();
+    workspaceTabs.activateChat();
+  })
+});
+function overviewScope() {
+  const session = selectedChatSession();
+  return JSON.stringify([productViewKey(),toolProjectId(),session?.id,session?.task_id,globalThis.arcorbitChatFiles?.chats.current()]);
+}
+function overviewData() {
+  const session = selectedChatSession();
+  const task = session?.task_id && chatTaskDetailStatus==='ready' && !state.platform.errors?.some(item=>!item.project_id || String(item.project_id)===String(session.remote_project_id))
+    ? state.platform.tasks.find(item=>String(item.id)===String(session.task_id) && String(item.project_id)===String(session.remote_project_id)) : null;
+  return {
+    session,task,taskError:chatTaskDetailError || (chatTaskDetailStatus==='ready'&&!task?'待办不可用，查看详情':''),
+    meta:task && [STATE_LABELS[task.state] || task.state,formatPriority(task.priority),taskExecutorName(task)].filter(Boolean).join(' · '),
+    attachments:task && state.platformTaskAttachments[String(task.id)]?.items?.length,
+    canEdit:task && canManagePlatformTask(task),
+    detail:chatWorkSurface?.getDetail(),error:chatWorkSurface?.getDetailError(),
+    requests:consultationSurface?.requests() || [],requestError:consultationSurface?.error(),
+    mode:chatTaskPanelMode,attention:chatInspectorAttention.auto
+  };
+}
+function openOverviewDocument(kind,id) {
+  if (kind==='retry') return chatWorkSurface.refresh();
+  if (kind==='retryRequests') return consultationSurface?.refresh();
+  if (kind==='decisions') return document.querySelector('#chatAutoDecisionSlot [data-decision-review]')?.click();
+  if (kind==='handoff' || kind==='approval') {
+    globalThis.arcorbitChatFiles.showChat();
+    workspaceTabs.activateChat();
+    productWorkspace.closeTools();
+    if (window.innerWidth<=1100) document.dispatchEvent(new Event('chat-details-close'));
+    if (kind==='approval') {
+      requestAnimationFrame(()=>document.querySelector('#chatTranscript [data-conversation-approval]')?.scrollIntoView({block:'center'}));
+    } else document.querySelector('#chatAutoControls [data-auto]')?.focus();
+    return;
+  }
+  if (kind==='auto') renderChatAutoHistory();
+  if (kind==='request') void consultationSurface?.openDocument(id);
+  if (kind==='task') renderChatTaskPanel();
+  productWorkspace.closeTools();
+  if (window.innerWidth<=1100) document.dispatchEvent(new Event('chat-details-close'));
+}
+const conversationOverview = createConversationOverview({
+  read:overviewData, scopeKey:overviewScope, phase:automationPhaseLabel, time:formatDateTime, select:setChatTaskPanel,
+  create:button=>runAction(()=> {
+    const project = state.platform.projects.find(p=>p.local_project_id===toolProjectId());
+    if (!project) throw Error('请先选择当前产品。');
+    return createTask(button,{project_id:project.id});
+  }),
+  edit:task=>task && runAction(()=>editTask(task.id)),
+  onDocument:openOverviewDocument
+});
+workspaceTabs.documents=conversationOverview;
+document.getElementById('chatSidebarGit').addEventListener('click',()=>toolProjectId() ? chatGitSurface.open(toolProjectId()) : setChatTaskPanel('git'));
 document.getElementById('chatSidebarFiles').addEventListener('click', () => setChatTaskPanel('files'));
-globalThis.arcorbitChatFiles=createChatFilesSurface({api,getProjects:chatWorkspaceProjects,selectProject:selectChatWorkspaceProject,coordinator:chatStateCoordinator,onChatChanged:()=>renderChat(),getChatTitle:()=>selectedChatSession()?.title||'新对话',newChat:()=>globalThis.arcorbitChatFiles.chats.newPage(selectedChatProject()?.id||'',state.settings.codex.chat),
+globalThis.arcorbitChatFiles=createChatFilesSurface({api,workspace:workspaceTabs,getProjects:toolProjects,selectProject:selectChatWorkspaceProject,coordinator:chatStateCoordinator,onChatChanged:()=>renderChat(),getChatTitle:()=>selectedChatSession()?.title||'新对话',newChat:()=>globalThis.arcorbitChatFiles.chats.newPage(selectedChatProject()?.id||'',state.settings.codex.chat),
   canOpenChatPage:({project,session})=>session
     ? chatState().snapshot.sessions.some(item=>item.id===session && item.project_id===project)
     : chatWorkspaceProjects().some(item=>item.id===project),
   setChatSuspended:value=>chatConversationSurface.setSuspended(value),
-  getOwner:()=>({session_id:selectedChatSession()?.id||'',project_id:selectedChatProject()?.id||''}),
-  isVisible:()=>state.page==='chat',getPanel:()=>chatTaskPanelMode,setPanel:setChatTaskPanel,
-  closeList:()=>{if(window.innerWidth<=1100)document.dispatchEvent(new document.defaultView.Event('chat-details-close'));},openList:()=>document.dispatchEvent(new document.defaultView.Event('chat-details-open')),notify:showToast,
+  getOwner:toolOwner,
+  isVisible:isWorkspaceVisible,getPanel:()=>chatTaskPanelMode,setPanel:setChatTaskPanel,
+  closeList:()=>{productWorkspace.closeTools();if(window.innerWidth<=1100)document.dispatchEvent(new document.defaultView.Event('chat-details-close'));},openList:()=>document.dispatchEvent(new document.defaultView.Event('chat-details-open')),notify:showToast,
   getGitState:projectId=>globalThis.arcorbitChatGit?.get(projectId),
   refreshGit:projectId=>globalThis.arcorbitChatGit?.get(projectId)?.workspace?globalThis.arcorbitChatGit.refresh(projectId):globalThis.arcorbitChatGit?.retry()});
 globalThis.arcorbitChatGit = createChatGitState({ api,
-  getContext: () => ({ active: state.page === 'chat', scope: chatAccountProjectScope().key,
-    project_ids: chatGitProjects().map(p => p.id), selected_project_id: chatState().owner.project_id }),
+  getContext: () => ({ active: isWorkspaceVisible(), scope: chatAccountProjectScope().key,
+    project_ids: chatGitProjects().map(p => p.id), selected_project_id: toolProjectId() }),
   onChange: scheduleChatGitRender });
 function chatGitProjects() {
   const projects = chatWorkspaceProjects();
-  const current = selectedChatSession() && selectedChatProject();
+  const current = isProductWorkspacePage(state.page)
+    ? chatState().snapshot.projects.find(item => item.id === toolProjectId())
+    : selectedChatSession() && selectedChatProject();
   return current && !projects.some(project => project.id === current.id) ? [...projects, current] : projects;
 }
-const chatGitSurface = createChatGitSurface({api,selectProject:selectChatWorkspaceProject,states:globalThis.arcorbitChatGit,host:document.getElementById('chatGitPanel'),getProjects:chatGitProjects,getPanel:()=>chatTaskPanelMode,setPanel:setChatTaskPanel,getProjectId:()=>selectedChatProject()?.id||'',openDocument:doc=>globalThis.arcorbitChatFiles.openDocument(doc),refreshDocument:()=>globalThis.arcorbitChatFiles.refreshDocument(),editFile:path=>globalThis.arcorbitChatFiles.openFile(path),newChat:async projectId=>{await globalThis.arcorbitChatFiles.chats.newPage(projectId,state.settings.codex.chat);globalThis.arcorbitChatFiles.showChat();renderChat();els.chatInput.focus();},addReference:ref=>globalThis.arcorbitChatFiles.addGitReference(ref)});
+const chatGitSurface = createChatGitSurface({api,selectProject:selectChatWorkspaceProject,states:globalThis.arcorbitChatGit,host:document.getElementById('chatGitPanel'),getProjects:chatGitProjects,getPanel:()=>chatTaskPanelMode,setPanel:setChatTaskPanel,getProjectId:toolProjectId,openDocument:doc=>globalThis.arcorbitChatFiles.openDocument(doc),refreshDocument:()=>globalThis.arcorbitChatFiles.refreshDocument(),editFile:path=>globalThis.arcorbitChatFiles.openFile(path),newChat:createSidebarChat,addReference:ref=>globalThis.arcorbitChatFiles.addGitReference(ref)});
 let chatGitRenderFrame = null;
 function scheduleChatGitRender() {
-  if (state.page !== 'chat' || chatGitRenderFrame !== null) return;
+  if (!isWorkspaceVisible() || chatGitRenderFrame !== null) return;
   chatGitRenderFrame = requestAnimationFrame(() => {
     chatGitRenderFrame = null;
-    if (state.page === 'chat') renderChatGitState();
+    if (isWorkspaceVisible()) renderChatGitState();
   });
 }
 function renderChatGitState() {
@@ -733,46 +880,6 @@ function chatState() {
     native_context:{capability:null,refs:[]}, error:'', retry_client_request_id:'', sending:false };
 }
 
-const productConversation = createProductConversation({
-  refreshList: () => void refreshChat({quiet:true}).catch(error => showToast(error.message)),
-  api,
-  scope() {
-    const project = sidebarWorkspace();
-    const product = String(project?.id || '');
-    const workspace = project?.local_project_id || state.platform.product_workspaces?.find(w => String(w.id) === product)?.local_project_id || '';
-    const stage = productStage(state.page);
-    const feedback = stage === 'feedback' && state.platform.feedback_v1?.find(f =>
-      String(f.id) === String(state.selectedFeedbackId) && String(f.project_id) === product);
-    const task = stage === 'work' && [...(state.workQuery.projection?.tasks || []), ...state.platform.tasks]
-      .find(t => String(t.id) === String(state.selectedPlatformTaskId) && String(t.project_id) === product);
-    return {product, workspace, account:chatAccountScope(), stage:stage === 'scheduled' ? '' : stage,
-      sessions:chatState().snapshot.sessions, chatId:chatState().owner.session_id, inChat:state.page === 'chat',
-      reference:feedback && workspace ? {kind:'feedback',id:String(feedback.id),project_id:workspace,
-        remote_project_id:product,updated_at:feedback.updated_at,label:'反馈 #' + feedback.id} : task && workspace ? {kind:'task',id:String(task.id),project_id:workspace,label:'待办 #' + task.id} : null};
-  },
-  async expand(s) {
-    const opening = ++taskChatOpenVersion;
-    s.detail = productWorkspace.isDetailOpen('work') && state.selectedPlatformTaskId;
-    s.feedback = productWorkspace.isDetailOpen('feedback') && state.selectedFeedbackId;
-    s.scroll = [...document.querySelectorAll('#productWorkspace .app-view.is-active *')]
-      .filter(el => el.scrollTop || el.scrollLeft).map(el => [el,el.scrollLeft,el.scrollTop]);
-    await globalThis.arcorbitChatFiles.chats.openSession(s.id);
-    if (opening !== taskChatOpenVersion || s.account !== chatAccountScope() ||
-        s.product !== String(state.selectedProjectId) || s.bucket.id !== s.id || selectedChatSession()?.id !== s.id) return;
-    globalThis.arcorbitChatFiles.showChat({followOwner:true});
-    showPage('chat');
-  },
-  async restore(s) {
-    await showPage(s.stage);
-    if (s.account !== chatAccountScope() || s.product !== String(state.selectedProjectId) || s.stage !== productStage(state.page)) return;
-    if (s.feedback && state.selectedFeedbackId === s.feedback) openProductFeedbackDetail(s.feedback);
-    if (s.detail && state.selectedPlatformTaskId === s.detail) openProductWorkDetail(s.detail);
-    requestAnimationFrame(() => {
-      if (s.account === chatAccountScope() && s.product === String(state.selectedProjectId) && s.stage === productStage(state.page))
-        for (const [el,x,y] of s.scroll) if (el.isConnected) el.scrollTo(x,y);
-    });
-  }
-});
 boot();
 
 async function boot() {
@@ -880,7 +987,6 @@ async function boot() {
     scheduleRefresh();
   });
   api.onChatEvent((event) => {
-    productConversation.changed(event || {});
     if (event?.type === 'chat.native.updated' && ['feedback','work','command'].includes(state.page)) scheduleRefresh();
     if (event?.type === "chat.draft.changed") return;
     if (event?.type === "chat.session.execution_changed") {
@@ -919,7 +1025,6 @@ async function boot() {
 }
 
 function wireEvents() {
-  const legacyButton=document.getElementById('legacyPagesButton'),legacyMenu=document.getElementById('legacyPagesMenu');
   els.workbenchSyncSettings.addEventListener('click', async () => {
     const button = els.workbenchSyncSettings;
     if (button.disabled) return;
@@ -935,10 +1040,6 @@ function wireEvents() {
     } finally { button.disabled = false; }
   });
   els.workbenchFeedbackSettings.addEventListener('click',()=>{els.closeSettingsButton.click();els.productFeedbackButton.click();});
-  function closePageNavigation(restoreFocus=false){document.body.classList.remove('page-navigation-open');legacyButton.setAttribute('aria-expanded','false');if(restoreFocus)legacyButton.focus();}
-  legacyButton.addEventListener('click',()=>{const opening=!document.body.classList.contains('page-navigation-open');document.body.classList.toggle('page-navigation-open',opening);legacyButton.setAttribute('aria-expanded',String(opening));if(opening)legacyMenu.querySelector('.is-active,button')?.focus();});
-  document.addEventListener('click',event=>{if(!event.target.closest('.sidebar,#legacyPagesButton'))closePageNavigation();});
-  document.addEventListener('keydown',event=>{if(event.key==='Escape'&&document.body.classList.contains('page-navigation-open')){event.preventDefault();closePageNavigation(true);}});
   els.setupRetryButton.addEventListener("click", () => runAction(async () => {
     state.setupActionError = "";
     state.setupBusy = true;
@@ -1107,7 +1208,13 @@ function wireEvents() {
     state.setupRecoveryPaths = [...selected];
     renderSetup();
   });
-  document.querySelectorAll("[data-page]").forEach((button) => button.addEventListener("click", () => showPage(button.dataset.page)));
+  document.querySelectorAll("[data-page]").forEach(button => button.addEventListener("click", () => {
+    if (button.closest('.workspace-stage-list') && state.page === 'chat' && !sidebarWorkspace()) {
+      const product = state.platform.projects.find(p => p.local_project_id && p.local_project_id === toolProjectId());
+      if (product) switchProductView(String(product.id));
+    }
+    showPage(button.dataset.page);
+  }));
   installChatResize(document);
   document.getElementById('chatSessionsToggle').addEventListener('click', () => {
     setChatProjectMenuOpen(false);
@@ -1243,7 +1350,6 @@ function wireEvents() {
     await refreshSnapshot();
   }));
   els.settingsButton.addEventListener("click", () => runAction(() => openSettings({ loginGate: false })));
-  els.accountButton.addEventListener("click", () => runAction(() => openSettings({ loginGate: false, section: "account" })));
   els.closeSettingsButton.addEventListener("click", closeSettings);
   els.settingsOverlay.addEventListener("keydown", event => {
     if (event.key !== "Tab" || state.loginGate) return;
@@ -1277,10 +1383,6 @@ function wireEvents() {
   });
   els.backToCommandButton.addEventListener("click", () => showPage("command"));
   els.autoChatEvidence.ontoggle=renderAutoChat;
-  els.chatAutoHistorySelect.onchange=()=>{
-    chatAutoHistory.selected=els.chatAutoHistorySelect.value;
-    renderAutoChat();
-  };
   els.autoChatBack.onclick=()=>showPage("command");
   els.autoChatResume.onclick = () => runAction(resumeAutoChatHistory);
   els.autoChatProject.onchange = () => {
@@ -1376,7 +1478,7 @@ function wireEvents() {
     });
   });
   document.getElementById('globalOpenAutomation').addEventListener('click', () => { document.getElementById('globalRuntimeMenu').open=false; showPage('command'); });
-  initializeGlobalTopbarMenus({document,matchMedia:query=>window.matchMedia(query)});
+  initializeGlobalTopbarMenus({document});
   els.createOrganizationButton.addEventListener("click", () => runAction(createOrganization));
   els.joinByCodeButton.addEventListener("click", () => runAction(joinByInvitationCode));
   els.organizationTabs.querySelectorAll("[data-organization-section]").forEach((button) => button.addEventListener("click", () => {
@@ -1980,7 +2082,7 @@ async function refreshVisibleAutomationActivity(runId) {
 function visibleAutomationRun() {
   if(state.page==='chat'){
     if(autoChatTarget)return autoChatTarget.run;
-    if(chatTaskPanelMode==='auto'&&document.body.classList.contains('chat-details-open')&&chatAutoHistory.owner===chatTaskOwner())return chatAutoHistory.run;
+    if(conversationOverview.active()?.kind==='auto'&&chatAutoHistory.owner===chatTaskOwner())return chatAutoHistory.run;
   }
   return state.page==='command'?state.snapshot.active_run:null;
 }
@@ -2184,6 +2286,7 @@ async function createSidebarChat(projectId) {
   if (opening !== taskChatOpenVersion || account !== chatAccountScope() || chatState().owner.project_id !== projectId) return;
   globalThis.arcorbitChatFiles.showChat();
   chatScopeController.capture();
+  chatTaskPanelMode = 'detail';
   if (isProductWorkspacePage(state.page)) showPage('chat');
   setChatSessionsOpen(false);
   renderChat();
@@ -2260,6 +2363,7 @@ function renderWorkspaceSessions(chat) {
           || selectedChatSession()?.id !== button.dataset.chatSessionId) return;
       globalThis.arcorbitChatFiles.showChat({ followOwner: true });
       chatScopeController.capture();
+      chatTaskPanelMode = 'detail';
       if (isProductWorkspacePage(state.page)) showPage('chat');
       setChatSessionsOpen(false);
       els.chatInput.focus();
@@ -2271,7 +2375,17 @@ function renderWorkspaceSessions(chat) {
     })));
     els.chatSessionList.querySelectorAll("[data-chat-bind-project-id]").forEach(button =>
       button.addEventListener("click", () => runAction(() => openChatWorkspaceSetup(button.dataset.chatBindProjectId))));
-    els.chatSessionList.querySelectorAll("[data-chat-git-project]").forEach(button=>button.addEventListener("click",()=>runAction(async()=>{const id=button.dataset.chatGitProject;if(id!==selectedChatProject()?.id){await globalThis.arcorbitChatFiles.chats.newPage(id,state.settings.codex.chat);renderChat();}if (isProductWorkspacePage(state.page)) showPage("chat");chatGitSurface.open(id);})));
+    els.chatSessionList.querySelectorAll("[data-chat-git-project]").forEach(button => button.addEventListener("click", () => runAction(async () => {
+      const id = button.dataset.chatGitProject;
+      if (id !== toolProjectId()) {
+        const product = state.platform.projects.find(p => p.local_project_id === id);
+        if (!product) throw Error('请先选择已绑定的产品。');
+        await selectProductWorkspace(String(product.id), {navigating:true});
+        await showPage(restoredStage(product.id));
+        if (toolProjectId() !== id) return;
+      }
+      chatGitSurface.open(id);
+    })));
     els.chatSessionList.querySelectorAll("[data-chat-project-toggle]").forEach(button => button.addEventListener("click", () => {
       const id = chatListProjectKey(button.dataset.chatProjectToggle);
       if (collapsedChatProjectIds.has(id)) collapsedChatProjectIds.delete(id);
@@ -2289,7 +2403,6 @@ function renderWorkspaceSessions(chat) {
 }
 
 function renderChat() {
-  productConversation.render();
   void chatSessionDecisions.sync();
   consultationSurface?.render();
   if(autoChatTarget)renderAutoChat();
@@ -2608,6 +2721,12 @@ function renderPageVisibility() {
   const workspaceActive = isProductWorkspacePage(state.page);
   placeSidebar(state.page === 'chat');
   renderProductWorkspace();
+  if (workspaceActive) {
+    const stage = currentStage();
+    stagePages().open(stage);
+    renderChatTaskPanel();
+  }
+  globalThis.arcorbitChatFiles?.sync();
   if (workspaceActive) { void chatSessionDecisions.sync(); renderWorkspaceSessions(chatState()); }
   if (workspaceActive) void productSurface.loadSidebar().catch(() => {});
   document.querySelectorAll("#legacyPagesMenu [data-page]").forEach((button) => {
@@ -2619,7 +2738,6 @@ function renderPageVisibility() {
 }
 
 function renderProductWorkspace() {
-  productConversation.render();
   const stage = productStage(state.page);
   if (stage && !scheduledReferencedProject && chatAccountScope()) {
     try { localStorage.setItem(stageKey(state.selectedProjectId), stage); } catch {}
@@ -2636,15 +2754,13 @@ function renderNavigation() {
   els.feedbackQueueNavCount.textContent = String((state.platform.feedback_v1 || []).filter(platformItemMatchesSelectedProject).length);
   const accountName = currentWorkshopUserName();
   els.accountName.textContent = accountName;
+  els.settingsButton.setAttribute('aria-label', accountName + ' · 账户与设置');
   els.accountAvatar.textContent = accountName.slice(0, 1).toUpperCase() || "W";
-  els.accountStatus.textContent = state.authentication.authenticated ? "已登录" : "未登录";
 
 }
 
 function renderGlobalStatus() {
   const summary=syncSummary(state.snapshot,state.platform,{authenticated:state.authentication.authenticated,syncing:state.manualSyncing});
-  els.accountSync.className=`sync-state ${summary.errors.length?'error':summary.time?'healthy':''}`;
-  els.accountSync.querySelector('span').textContent=summary.label+(summary.time&&!summary.busy?` · ${formatTime(summary.time)}`:'');
   const cooldown = syncCooldownLabel(state.snapshot);
   state.lastRenderedCooldownLabel = cooldown;
   const cooling = cooldown.startsWith('限流冷却中');
@@ -2656,9 +2772,13 @@ function renderGlobalStatus() {
     <div class="sync-overview" data-tone="${tone}"><span class="sync-overview-icon" aria-hidden="true">${statusIcon}</span><div><strong>${escapeHtml(headline)}</strong><p>${escapeHtml(description)}</p></div></div>
     <dl class="sync-facts"><div><dt>最近更新</dt><dd>${escapeHtml(summary.time ? formatDateTime(summary.time) : '尚未同步')}</dd></div><div><dt>实时连接</dt><dd>${escapeHtml(realtimeStatusLabel(state.snapshot.realtime).replace(/^实时/, ''))}</dd></div><div><dt>请求状态</dt><dd>${escapeHtml(cooldown === '无请求冷却' ? '正常' : cooldown)}</dd></div></dl>
     ${summary.errors.length ? `<section class="sync-issues"><h4>需要关注 <span>${summary.errors.length}</span></h4><ul>${summary.errors.map(error => `<li>${escapeHtml(error)}</li>`).join('')}</ul></section>` : ''}`;
-  document.getElementById('globalControlsSummaryText').textContent=summary.label;
-  document.getElementById('globalControlsSummary').title=els.accountSync.querySelector('span').textContent;
   const snap=state.snapshot, runs=snap.active_executions||[], count=runs.length, queue=(snap.queue||[]).length, attention=(snap.attention_items||[]).length+(snap.recovery_items||[]).length;
+  const indicator = document.getElementById('globalRuntimeSummary');
+  Object.assign(indicator.dataset, {
+    sync: headline, syncError: String(Boolean(summary.errors.length || cooling)),
+    recovery: String(Boolean(snap.recovery_items?.length)),
+    attention: String(attention), active: String(Boolean(count || summary.busy || queue))
+  });
   els.automationEnabled.checked = Boolean(snap.enabled);
   document.getElementById('globalRuntimeSummaryText').textContent=attention?`运行 · ${attention} 项待处理`:count?`运行中 ${count}`:queue?`排队 ${queue}`:'运行空闲';
   document.getElementById('globalRuntimeDetails').textContent=`执行 ${count} · 排队 ${queue} · 待处理 ${attention}`;
@@ -3105,8 +3225,15 @@ async function openWorkTaskChat(task, initialDraft = "", { existingOnly = false,
 }
 
 function setChatTaskPanel(mode) {
+  if (isProductWorkspacePage(state.page)) {
+    if (mode === 'product') productWorkspace.restoreDetail();
+    else {
+      productWorkspace.suspendDetail();
+      productWorkspace.showTools();
+    }
+  }
   chatTaskPanelMode = mode === "sessions" ? "detail" : mode;
-  document.dispatchEvent(new document.defaultView.Event("chat-details-open"));
+  if (state.page === "chat") document.dispatchEvent(new document.defaultView.Event("chat-details-open"));
   renderChatTaskPanel();
   globalThis.arcorbitChatFiles?.sync();
 }
@@ -3118,7 +3245,7 @@ function chatTaskOwner() {
 
 async function refreshChatTaskDetail() {
   const owner = chatTaskOwner();
-  if (!owner || state.page !== 'chat') return;
+  if (!owner || !isWorkspaceVisible() || chatState().owner.project_id !== toolProjectId()) return;
   if (owner === chatTaskDetailOwner && chatTaskDetailStatus === 'loading') return;
   chatTaskDetailOwner = owner;
   chatTaskDetailStatus = 'loading';
@@ -3139,29 +3266,32 @@ async function refreshChatTaskDetail() {
 function renderChatTaskPanel() {
   const host = document.getElementById('chatTaskInspector');
   const detail = chatTaskPanelMode === 'detail', files = chatTaskPanelMode === 'files', git = chatTaskPanelMode === 'git';
-  const auto = chatTaskPanelMode === 'auto', consultation = chatTaskPanelMode === 'consultation';
+  conversationOverview.render();
   const panel = document.getElementById('chatDetailsPanel');
+  panel.classList.toggle('is-scoped',Boolean(sidebarWorkspace()));
+  const linked = state.page === 'chat' || Boolean(toolProjectId() && toolProjectId() === chatState().owner.project_id && globalThis.arcorbitChatFiles?.chats.current());
+  workspacePanels({product:isProductWorkspacePage(state.page), mode:chatTaskPanelMode,
+    bound:Boolean(toolProjectId()),canCreate:toolProjects().some(p => p.id === toolProjectId()),
+    linked,recent:Boolean(recentConversation()),title:linked ? selectedChatSession()?.title || '新对话' : ''});
   panel.classList.toggle('is-task-detail', detail);
   panel.classList.toggle('is-files', files);
   panel.classList.toggle('is-git', git);
   chatGitSurface.render();
-  for(const [name,active] of [['Task',detail],['Auto',auto],['Consultation',consultation],['Files',files],['Git',git]]){
+  for(const [name,active] of [['Files',files],['Git',git]]){
     document.getElementById('chatSidebar'+name).setAttribute('aria-pressed', String(active));
   }
-  document.getElementById('chatAutoPanel').hidden=!auto;
-  document.getElementById('chatConsultationPanel').hidden=!consultation;
-  if(auto)renderAutoChat();
   els.chatSessionList.hidden = false;
   els.newChatButton.hidden = false;
-  host.hidden = !detail;
+  host.hidden = conversationOverview.active()?.kind !== "task";
   const owner = chatTaskOwner();
   if (owner !== chatTaskDetailOwner) {
     chatTaskDetailOwner = owner;
     chatTaskDetailStatus = 'idle';
     updateTaskInspector(host, '', '<div class="empty-state">正在读取待办详情…</div>');
-    if (owner && state.page === 'chat') void refreshChatTaskDetail();
+    if (owner && linked) void refreshChatTaskDetail();
   }
-  if (!detail) return;
+  if (!linked || (!detail && host.hidden)) return;
+  if (owner && chatTaskDetailStatus === 'idle') void refreshChatTaskDetail();
   const session = selectedChatSession();
   if (!owner) {
     updateTaskInspector(host, '', '<div class="empty-state">当前会话尚未关联待办。</div>');
@@ -3185,7 +3315,7 @@ function refreshTaskInspectors(taskId) {
     const task = (state.workQuery.projection?.tasks || state.platform.tasks).find(item => String(item.id) === String(taskId));
     renderPlatformWorkInspector(task);
   }
-  if (state.page === 'chat' && String(selectedChatSession()?.task_id) === String(taskId)) renderChatTaskPanel();
+  if (isWorkspaceVisible() && String(selectedChatSession()?.task_id) === String(taskId)) renderChatTaskPanel();
 }
 
 function openProductWorkDetail(taskId) {
@@ -3197,7 +3327,6 @@ function openProductWorkDetail(taskId) {
 }
 
 function renderPlatformWorkInspector(task) {
-  productConversation.render();
   if (productWorkspace.isDetailOpen('work')) renderTaskDetail(task, els.platformWorkInspector);
 }
 
@@ -3302,10 +3431,12 @@ function updateTaskInspector(host, taskId, html) {
   const sameTask = sameAccount && platformWorkInspectorRender.taskId === taskId;
   if (sameTask && platformWorkInspectorRender.html === html) return false;
   const editors = ["[data-task-comment-input]", "#workAcceptanceFeedbackInput"];
-  if (sameAccount && !sameTask && platformWorkInspectorRender.taskId) {
+  // Loading the timeline temporarily removes its editor even for the same task.
+  if (sameAccount && platformWorkInspectorRender.taskId) {
+    const previous = drafts.get(platformWorkInspectorRender.taskId);
     drafts.set(platformWorkInspectorRender.taskId, {
       scrollTop: host.scrollTop,
-      text: editors.map(selector => host.querySelector(selector)?.value)
+      text: editors.map((selector,index) => host.querySelector(selector)?.value ?? previous?.text[index])
     });
   }
   const preservedEditors = sameTask
@@ -3318,10 +3449,10 @@ function updateTaskInspector(host, taskId, html) {
   for (const [selector, editor] of preservedEditors) {
     template.content.querySelector(selector)?.replaceWith(editor);
   }
-  const saved = !sameTask && drafts.get(taskId);
+  const saved = drafts.get(taskId);
   if (saved) editors.forEach((selector, index) => {
     const editor = template.content.querySelector(selector);
-    if (editor && typeof saved.text[index] === 'string') editor.value = saved.text[index];
+    if (editor && !preservedEditors.some(([,node])=>node===editor) && typeof saved.text[index] === 'string') editor.value = saved.text[index];
   });
   const scrollTop = sameTask ? host.scrollTop : saved?.scrollTop || 0;
   const focused = host.contains(document.activeElement) ? document.activeElement : null;
@@ -3552,7 +3683,6 @@ function renderPlatformFeedback() {
   });
   const ordinary = [...filtered].sort(compareFeedbackItems);
   if (!ordinary.some((item) => String(item.id) === String(state.selectedFeedbackId))) state.selectedFeedbackId = String(ordinary[0]?.id || "");
-  productConversation.render();
   const selected = ordinary.find((item) => String(item.id) === String(state.selectedFeedbackId)) || null;
   const managementUnread = (state.platform.product_workspaces || []).filter(platformItemMatchesSelectedProject).reduce((total, workspace) => total + Number(workspace.feedback_management?.unread_count || 0), 0);
   els.feedbackListSummary.textContent = `${filtered.length === scoped.length ? `${scoped.length} 条` : `${filtered.length} / ${scoped.length} 条`}${managementUnread ? ` · ${managementUnread} 未读` : ""}`;
@@ -3578,7 +3708,6 @@ function renderPlatformFeedback() {
 }
 
 function renderFeedbackInspector(feedback) {
-  productConversation.render();
   const currentScroll = els.feedbackInspector.querySelector(".feedback-inspector-scroll");
   const sameFeedback = feedback && currentScroll?.dataset.feedbackId === String(feedback.id) && currentScroll?.dataset.feedbackProject === String(feedback.project_id);
   const previousScrollTop = sameFeedback ? currentScroll.scrollTop : 0;
@@ -4740,7 +4869,7 @@ async function createTask(trigger = document.activeElement, chatDefaults = null)
         if (state.page === "work") await refreshWorkQuery({ quiet: true });
         if (state.page === "chat") chatWorkSurface?.refresh(true);
       } catch (error) {
-        warnings.push(`刷新失败，请使用顶部同步恢复显示：${error?.message || String(error)}`);
+        warnings.push(`刷新失败，请在「运行与同步」中手动同步恢复显示：${error?.message || String(error)}`);
       }
       if (warnings.length) showToast(`待办已创建；${warnings.join("；")}`);
     }
@@ -6034,12 +6163,11 @@ async function openAutoChat(item) {
 }
 
 function renderAutoChat() {
+  if(!autoChatTarget){conversationOverview.render();renderChatAutoHistory();return;}
   if(state.page!=='chat')return;
-  if(!autoChatTarget){renderChatAutoHistory();return;}
   const workspace=els.chatView.querySelector('.chat-workspace');
   if(els.autoChatDetails.parentElement!==workspace)workspace.insertBefore(els.autoChatDetails,els.chatView.querySelector('.chat-main'));
   els.autoChatDetails.hidden=false;
-  els.chatAutoHistoryPicker.hidden=true;
   const snapshot=state.snapshot;
   const rows=executionItems(snapshot);
   const current = rows.find(row => (autoChatTarget.execution_id && row.execution_id === autoChatTarget.execution_id) || (autoChatTarget.history_id && row.history_id === autoChatTarget.history_id)) || autoChatTarget;
@@ -6064,24 +6192,19 @@ function renderAutoChat() {
 }
 
 function renderChatAutoHistory() {
-  if(chatTaskPanelMode!=='auto')return;
+  const page=conversationOverview.active();
+  if(page?.kind!=='auto' || autoChatTarget)return;
   if(els.autoChatDetails.parentElement!==els.chatAutoPanel)els.chatAutoPanel.prepend(els.autoChatDetails);
   els.autoChatDetails.hidden=false;
   const owner=chatTaskOwner();
   if(chatAutoHistory.owner!==owner)chatAutoHistory={owner,selected:'',runId:'',run:null};
   const detail=chatWorkSurface?.getDetail();
-  const executions=detail?.executions||[],history=detail?.history||[];
-  const key=row=>row.execution_id||row.history_id;
-  const rows=executionItems({active_executions:executions,execution_history:history},{includeArchived:true});
-  const current=rows.find(row=>key(row)===chatAutoHistory.selected)
-    || rows.find(row=>executions.some(active=>key(active)===key(row))) || rows[0];
-  const options=rows.map(row=>({value:key(row),label:[automationPhaseLabel(row.phase||row.status),formatDateTime(row.updated_at||row.started_at)].filter(Boolean).join(' · ')}));
-  setChatSelectOptions(els.chatAutoHistorySelect,options,key(current||{}));
-  els.chatAutoHistoryPicker.hidden=rows.length<2;
+  const current=historyRows(detail).find(row=>String(row.execution_id||row.history_id)===page.id);
   if(!current){
     renderAutoExecutionDetails(null,null);
+    chatAutoHistory.runId='';chatAutoHistory.run=null;
     const error=chatWorkSurface?.getDetailError();
-    els.autoChatFacts.textContent=owner ? (detail?'当前待办暂无执行记录。':error||'正在读取执行记录…') : '关联待办后可查看执行记录。';
+    els.autoChatFacts.textContent=owner ? (detail?'这条执行记录已不可用。':error||'正在读取执行记录…') : '关联待办后可查看执行记录。';
     if(owner&&error){
       const retry=document.createElement('button');
       retry.type='button';
@@ -6093,8 +6216,8 @@ function renderChatAutoHistory() {
     return;
   }
   const runId=current.run_id||current.active_run?.id||'';
-  if(chatAutoHistory.runId!==runId){
-    chatAutoHistory={...chatAutoHistory,runId,run:current.active_run||null};
+  if(chatAutoHistory.runId!==runId || chatAutoHistory.selected!==page.id){
+    chatAutoHistory={...chatAutoHistory,selected:page.id,runId,run:current.active_run||null};
     if(runId&&api.runActivitySnapshot){
       const selection=chatAutoHistory;
       void api.runActivitySnapshot(runId).then(result=>{
@@ -6116,6 +6239,7 @@ function renderAutoExecutionDetails(current,run,recoveries=[],attentions=[],canR
   if(els.autoChatQuestion.textContent!==question)els.autoChatQuestion.textContent=question;
   els.autoChatQuestion.hidden=!question;
   els.autoChatEvidence.hidden=!current;
+  els.autoChatResume.textContent=autoChatTarget?'恢复此执行':'返回对话继续 Auto';
   els.autoChatResume.hidden = !current || !canResume || !(current.history_id||current.execution_id) || current.archived_at || current.status === 'resolved' || recovery.length > 0 || (current.active && ['starting', 'running', 'continuing', 'closeout_running', 'closeout_starting', 'switching_to_cli'].includes(current.status));
   renderRecovery(els.autoChatRecovery,recovery);
   if(!current){els.autoChatEvidenceBody.replaceChildren();return;}
@@ -6127,7 +6251,7 @@ function renderAutoExecutionDetails(current,run,recoveries=[],attentions=[],canR
 
 async function resumeAutoChatHistory() {
   const target = autoChatTarget;
-  if(!target){if(!els.autoChatResume.hidden)await sendChat({start_auto:true});return;}
+  if(!target){if(!els.autoChatResume.hidden)openOverviewDocument('handoff');return;}
   if (!target?.history_id || selectedChatSession()?.id !== target.session_id) return;
   const message = els.chatInput.value;
   await api.manageAutomationExecution({ history_id: target.history_id, action: "resume", message });
@@ -6361,7 +6485,7 @@ function invalidatePlatformTaskSelectionContext() {
   setPlatformTaskSelectionIntent("");
 }
 
-function showPage(page, autoTarget=null) {
+function showPage(page, autoTarget=null, keepFile=false) {
   if (page !== 'scheduled') {
     ++scheduledNavigationEpoch;
     scheduledReferencedProject = null;
@@ -6380,10 +6504,20 @@ function showPage(page, autoTarget=null) {
   els.autoChatList.hidden=els.autoChatDetails.hidden=!autoTarget;
   els.autoChatQuestion.hidden=true;
   setChatSessionsOpen(false);
-  document.body.classList.remove('page-navigation-open');
-  document.getElementById('legacyPagesButton').setAttribute('aria-expanded','false');
+  conversationOverview.leave();
   if (page !== 'chat') cancelChatSessionSwipe();
+  if (page === 'chat' && sidebarWorkspace() && !autoTarget && selectedChatProject()?.id) {
+    const project = state.platform.projects.find(p => p.local_project_id === selectedChatProject().id);
+    if (project && String(project.id) !== state.selectedProjectId) switchProductView(String(project.id));
+  }
+  if (isProductWorkspacePage(page)) {
+    followCenter('product');
+  } else if (page === 'chat') {
+    if (chatTaskPanelMode === 'product') chatTaskPanelMode = 'detail';
+    globalThis.arcorbitChatFiles.chats.reveal();
+  }
   state.page = page;
+  if (isProductWorkspacePage(page) && !keepFile) globalThis.arcorbitChatFiles.showChat({followOwner:true});
   void chatSessionDecisions.sync();
   automationDecisionReviews.update();
   if (["product-detail", "idea", "idea-add"].includes(page)) {
@@ -6423,6 +6557,8 @@ function showPage(page, autoTarget=null) {
 async function openSettings({ loginGate = false, section = settingsSection } = {}) {
   settingsSection = section;
   settingsReturnFocus = document.activeElement;
+  const distribution = state.setup?.distribution;
+  document.getElementById('aboutVersion').textContent = [distribution?.runtime_version, distribution?.release_tag].filter(Boolean).join(' · ');
   const [settings, authentication] = await Promise.all([api.getSettings(), api.getAuthStatus()]);
   state.settings = normalizeSettings(settings);
   state.authentication = normalizeAuthentication(authentication);
@@ -6920,6 +7056,8 @@ function runtimeStages(phase, run) {
 
 function automationPhaseLabel(phase) {
   return {
+    completed: "已完成", resolved: "已解决", failed: "执行失败", paused: "已暂停",
+    queued: "排队中", waiting_approval: "等待审批", interrupted: "已中断",
     starting: "正在启动",
     running: "自动执行中",
     continuing: "自动续轮",
@@ -7024,7 +7162,7 @@ function formatDuration(value) {
 function renderSyncing(active) {
   const busy = active || state.manualSyncing;
   els.syncButton.disabled = busy || !state.authentication.authenticated;
-  els.syncButton.textContent = busy ? "…" : "↻";
+  els.syncButton.textContent = busy ? "同步中…" : "立即同步";
   renderGlobalStatus();
 }
 
@@ -7037,7 +7175,7 @@ async function syncAutomationNow() {
     await refreshSnapshot({ quiet: true, afterMutation: true });
     if(state.page==='chat') await refreshChat({quiet:true});
     if(['product','product-detail','idea','idea-add'].includes(state.page)) await productSurface.show(state.page);
-    showToast("工作空间同步已完成，请查看顶部各来源状态。");
+    showToast("工作空间同步已完成，请在「运行与同步」查看各来源状态。");
   } finally {
     state.manualSyncing = false;
     renderSyncing(false);

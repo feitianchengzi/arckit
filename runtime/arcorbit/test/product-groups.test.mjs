@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { groupProjects } from '../desktop/renderer/product-workspace.mjs';
+import { groupProjects, createProductPageTabs, productStage } from '../desktop/renderer/product-workspace.mjs';
 
 test('product groups sort both levels by pinyin and case-insensitive name without changing default order', () => {
   const projects = Object.freeze([
@@ -23,4 +23,24 @@ test('personal products stay together and teams with identical or missing names 
   assert.equal(groups.size, 5);
   assert.equal(groups.get('personal').projects.length, 2);
   assert.deepEqual(groupProjects([], teams), []);
+});
+
+test('product navigation shares a single preview, including scheduled and nested routes', () => {
+  const pages = createProductPageTabs();
+  for (const page of ['scheduled','idea','idea-add','tasks','command','release','operations','feedback']) {
+    pages.open(productStage(page));
+    assert.deepEqual(pages.list(), [productStage(page)]);
+  }
+  pages.togglePin('feedback');
+  pages.open('work');
+  pages.togglePin('work');
+  pages.open('scheduled');
+  pages.open('feedback');
+  assert.deepEqual(pages.list(), ['feedback','work','scheduled']);
+  pages.togglePin('feedback');
+  assert.deepEqual(pages.list(), ['work','feedback']);
+  pages.close('feedback');
+  assert.equal(pages.fallback(),'work');
+  pages.close('work');
+  assert.deepEqual(pages.list(),[]);
 });

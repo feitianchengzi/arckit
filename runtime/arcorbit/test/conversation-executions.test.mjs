@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { conversationExecutionRows, productExecutionCounts } from '../desktop/renderer/conversation-executions.mjs';
+import { conversationExecutionRows, productExecutionCounts, pendingActionCount } from '../desktop/renderer/conversation-executions.mjs';
 
 const projects = [{ id: 'p1', name: '项目一' }, { id: 'p2', name: '项目二' }];
 const session = (id, project, chatTurn, extra = {}) => ({
@@ -102,4 +102,15 @@ test('product counters merge Auto and its session, retain other projects and res
   assert.deepEqual(productExecutionCounts({ sessions, runtime, workspaces, decisions }).get('a'),
     { waiting: 1, running: 0, completed: 1 });
   assert.equal(productExecutionCounts({ workspaces }).size, 0);
+});
+
+test('rail merges repeated task actions but retains other projects and independent approvals', () => {
+  const issue = {project_id:'11', task_id:'5'};
+  const runtime = {attention_items:[issue], recovery_items:[issue, {...issue, project_id:'12'}]};
+  const sessions = [
+    session('linked', 'p1', turn('a','waiting_approval','2026-12-01'), {remote_project_id:'11', task_id:'5'}),
+    session('independent', 'p1', turn('b','failed','2026-12-02')),
+    session('read-later', 'p2', turn('c','completed','2026-12-03'))
+  ];
+  assert.equal(pendingActionCount(conversationExecutionRows({sessions,projects,runtime}),runtime),3);
 });

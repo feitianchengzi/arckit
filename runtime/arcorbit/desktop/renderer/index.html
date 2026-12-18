@@ -21,6 +21,8 @@
     <link rel="stylesheet" href="./chat-native.css">
     <link rel="stylesheet" href="./scheduled-tasks.css">
     <link rel="stylesheet" href="./product-workspace.css">
+    <link rel="stylesheet" href="./conversation-overview.css">
+    <link rel="stylesheet" href="./application-rail.css">
 </head>
   <body class="auth-pending">
     <svg class="icon-sprite" aria-hidden="true">
@@ -127,7 +129,6 @@
         <button id="windowMaximizeButton" class="window-control maximize" type="button" aria-label="最大化窗口" title="最大化窗口"><svg class="maximize-glyph" aria-hidden="true"><use href="#icon-window-maximize"></use></svg><svg class="restore-glyph" aria-hidden="true"><use href="#icon-window-restore"></use></svg></button>
         <button id="windowCloseButton" class="window-control close" type="button" aria-label="关闭窗口" title="关闭窗口"><svg aria-hidden="true"><use href="#icon-window-close"></use></svg></button>
       </div>
-      <button id="legacyPagesButton" class="page-navigation-toggle" type="button" aria-label="页面导航" aria-controls="legacyPagesMenu" aria-expanded="false"><svg class="ui-icon" aria-hidden="true"><use href="#icon-window-maximize"></use></svg></button>
 
       <aside class="sidebar">
         <div id="windowDragRegion" class="sidebar-brand">
@@ -135,73 +136,61 @@
           <strong>Arc<span>Orbit</span></strong>
         </div>
 
+        <button id="globalCreateTaskButton" class="icon-button" type="button" title="创建待办" aria-label="创建待办"><svg class="ui-icon" aria-hidden="true"><use href="#icon-plus"></use></svg><span class="rail-label">新建待办</span></button>
         <nav id="legacyPagesMenu" class="primary-nav" aria-label="主导航">
 
-          <p class="nav-label">产品</p>
+
           <button class="nav-item" data-page="product" type="button" title="产品" aria-label="产品"><svg class="ui-icon" aria-hidden="true"><use href="#icon-work"></use></svg><strong>产品</strong></button>
           <button class="nav-item" hidden data-page="chat" type="button" title="Chat" aria-label="Chat"><svg class="ui-icon" aria-hidden="true"><use href="#icon-chat"></use></svg><strong>Chat</strong><em>Codex</em></button>
 
 
-          <p class="nav-label">组织</p>
-          <button class="nav-item" data-page="organization" type="button" title="Organization" aria-label="Organization"><svg class="ui-icon" aria-hidden="true"><use href="#icon-organization"></use></svg><strong>Organization</strong><em id="organizationNavCount">0</em></button>
-          <button class="nav-item" data-page="engineering" type="button" title="Engineering" aria-label="Engineering"><svg class="ui-icon" aria-hidden="true"><use href="#icon-engineering"></use></svg><strong>Engineering</strong></button>
+
+          <button class="nav-item" data-page="organization" type="button" title="组织" aria-label="组织"><svg class="ui-icon" aria-hidden="true"><use href="#icon-organization"></use></svg><strong>组织</strong><em id="organizationNavCount">0</em></button>
+          <button class="nav-item" data-page="engineering" type="button" title="工程" aria-label="工程"><svg class="ui-icon" aria-hidden="true"><use href="#icon-engineering"></use></svg><strong>工程</strong></button>
 
         </nav>
 
         <div class="sidebar-footer">
-          <button id="accountButton" aria-label="账户" title="账户" class="profile-button" type="button"><span id="accountAvatar" class="account-avatar">W</span><strong id="accountName">Workshop 账户</strong><small id="accountStatus">未登录</small></button>
-
+            <details class="global-status-menu" id="globalRuntimeMenu">
+              <summary id="globalRuntimeSummary" aria-label="运行与同步"><svg class="ui-icon" aria-hidden="true"><use href="#icon-automation"></use></svg><span id="globalRuntimeSummaryText" class="sr-only">运行状态</span><span class="runtime-attention-count" data-conversation-execution-count aria-hidden="true" hidden></span><span class="rail-label">运行与同步</span></summary>
+              <div class="global-popover runtime-popover">
+                <section id="runtimeOverviewPanel" aria-label="运行概况">
+                  <div class="runtime-row"><strong>本机运行</strong><button id="globalOpenAutomation" class="text-button" type="button">查看 Automation →</button></div>
+                  <p id="globalRuntimeDetails"></p>
+                  <div class="runtime-row">
+                    <label class="automation-toggle" title="控制是否领取新任务；仅作用于已绑定且已授权的项目，不停止当前任务"><input id="automationEnabled" type="checkbox"><span></span><strong>自动领取</strong></label>
+                    <button id="queuePauseButton" class="secondary-button" type="button">暂停领取</button>
+                  </div>
+                  <small>所有已授权项目 · 暂停领取不影响执行中的任务</small>
+                </section>
+                <section class="runtime-lists" aria-label="运行任务与会话">
+                  <div id="globalRuntimeObjects"></div>
+                  <div id="conversationExecutionsPanel">
+                    <h3 id="executionHeading" tabindex="-1">会话执行 <span class="runtime-attention-count" data-conversation-execution-count aria-hidden="true" hidden></span></h3>
+                    <div id="conversationExecutionsList" role="region" aria-label="会话执行列表" tabindex="0"></div>
+                  </div>
+                </section>
+                <section id="syncPanel" aria-label="工作空间同步">
+                  <div class="runtime-row"><strong>工作空间同步</strong><button id="syncButton" class="secondary-button" type="button">立即同步</button></div>
+                  <div class="sync-popover">
+                    <div id="globalSyncDetails" aria-live="polite"></div>
+                    <small>涵盖任务源与平台数据，Git 与对话状态单独显示</small>
+                  </div>
+                </section>
+              </div>
+            </details>
+            <button id="productFeedbackButton" class="product-feedback-trigger" type="button" title="给 ArcOrbit 提反馈"><svg class="ui-icon" aria-hidden="true"><use href="#icon-feedback"></use></svg><strong>产品反馈</strong><em id="productFeedbackUnreadBadge" class="product-feedback-unread hidden" aria-label="未读反馈">0</em></button>
+            <button id="settingsButton" class="profile-button" type="button" aria-label="账户与设置" title="账户与设置" aria-haspopup="dialog">
+              <span id="accountAvatar" class="account-avatar">W</span>
+              <span class="sr-only" id="accountName"></span>
+            <span class="rail-label">设置</span></button>
         </div>
       </aside>
 
       <main class="app-stage">
-        <header class="commandbar">
-          <div class="breadcrumbs sr-only"><strong id="scopeTitle">所有项目</strong><span id="pageTitle">自动化总览</span></div>
-          <div class="commandbar-actions">
-            <button id="globalCreateTaskButton" class="icon-button" type="button" title="创建待办" aria-label="创建待办"><svg class="ui-icon" aria-hidden="true"><use href="#icon-plus"></use></svg></button><details id="globalControlsMenu" class="global-controls-menu" open><summary id="globalControlsSummary" aria-label="同步状态与全局操作"><span id="globalControlsSummaryText">状态</span><span class="runtime-attention-count" data-conversation-execution-count aria-hidden="true" hidden></span></summary><div class="global-controls-content">
-            <details class="global-status-menu" id="globalSyncMenu"><summary aria-label="同步状态与详情"><span id="accountSync" class="sync-state"><i aria-hidden="true"></i><span>准备同步</span></span></summary><div class="global-popover sync-popover"><div class="sync-popover-heading">工作空间同步</div><div id="globalSyncDetails" aria-live="polite"></div><div class="sync-popover-footnote">涵盖任务源与平台数据<br>Git 资料共享与 Agent 对话状态单独显示</div></div></details>
-            <details class="global-status-menu" id="globalRuntimeMenu">
-              <summary id="globalRuntimeSummary"><span id="globalRuntimeSummaryText">运行状态</span><span class="runtime-attention-count" data-conversation-execution-count aria-hidden="true" hidden></span></summary>
-              <div class="global-popover runtime-popover">
-                <div class="runtime-tabs" role="tablist" aria-label="运行状态">
-                  <button id="runtimeOverviewTab" type="button" role="tab" aria-controls="runtimeOverviewPanel" aria-selected="true">运行概况</button>
-                  <button id="conversationExecutionsTab" type="button" role="tab" aria-controls="conversationExecutionsPanel" aria-selected="false" tabindex="-1">会话执行 <span class="runtime-attention-count" data-conversation-execution-count aria-hidden="true" hidden></span></button>
-                </div>
-                <div id="runtimeOverviewPanel" role="tabpanel" aria-labelledby="runtimeOverviewTab">
-                  <strong>所有已授权项目 · 此设备</strong>
-                  <p id="globalRuntimeDetails"></p>
-                  <div id="globalRuntimeObjects"></div>
-                  <label class="automation-toggle" title="控制是否领取新任务；仅作用于已绑定且已授权的项目，不停止当前任务"><input id="automationEnabled" type="checkbox"><span></span><strong>自动领取</strong></label>
-                  <button id="queuePauseButton" class="secondary-button" type="button">暂停领取</button>
-                  <p>领取控制不停止正在执行的任务。</p>
-                  <button id="globalOpenAutomation" class="secondary-button" type="button">查看 Automation</button>
-                </div>
-                <div id="conversationExecutionsPanel" role="tabpanel" aria-labelledby="conversationExecutionsTab" hidden>
-                  <div id="conversationExecutionsList" role="region" aria-label="会话执行列表" tabindex="0"></div>
-                </div>
-              </div>
-            </details>
-            <button id="productFeedbackButton" class="product-feedback-trigger" type="button" title="给 ArcOrbit 提反馈"><svg class="ui-icon" aria-hidden="true"><use href="#icon-feedback"></use></svg><strong>产品反馈</strong><em id="productFeedbackUnreadBadge" class="product-feedback-unread hidden" aria-label="未读反馈">0</em></button>
-            <button id="syncButton" class="icon-button" type="button" title="同步任务源" aria-label="同步任务源"><svg class="ui-icon" aria-hidden="true"><use href="#icon-sync"></use></svg></button>
-            <button id="settingsButton" class="icon-button" type="button" title="设置" aria-label="设置"><svg class="ui-icon" aria-hidden="true"><use href="#icon-settings"></use></svg></button>
-            </div></details>
-          </div>
-        </header>
+        <div class="breadcrumbs sr-only"><strong id="scopeTitle">所有项目</strong><span id="pageTitle">自动化总览</span></div>
 
         <div id="productWorkspace" class="view-host">
-          <section id="productConversation" aria-label="产品对话" hidden>
-            <div class="question-target">
-              <label>发送到 <select aria-label="发送到"></select></label>
-              <button type="button" data-reference></button>
-              <button type="button" data-toggle>收起回复</button>
-              <button type="button" data-expand>完整对话</button>
-            </div>
-            <div data-refs></div>
-            <div data-results></div>
-            <div data-reply tabindex="0" aria-label="最近回复"></div>
-            <div role="status"></div>
-            <form><textarea rows="1" aria-label="向产品提问" placeholder="向当前产品提问…"></textarea><button class="primary-button">发送</button></form>
-          </section>
           <button id="productCatalogToggle" class="chat-panel-reopen" type="button" aria-label="展开组织与产品" title="展开组织与产品" aria-controls="productWorkspaceCatalog" aria-expanded="false" hidden><span class="chat-panel-icon" aria-hidden="true"></span></button>
           <aside id="productWorkspaceCatalog" class="product-workspace-catalog" aria-label="组织与产品" hidden>
             <div id="productCatalogResize" class="chat-sidebar-resize" role="separator" tabindex="0" aria-label="调整组织与产品宽度" aria-controls="productWorkspaceCatalog" aria-orientation="vertical"></div>
@@ -236,10 +225,10 @@
 
             <div class="chat-workspace">
               <aside id="autoChatList" class="auto-chat-side" aria-label="Auto 执行列表" hidden><label class="auto-chat-project">项目队列<select id="autoChatProject"></select></label><button id="autoChatBack" class="text-button" type="button">← 返回 Auto</button><label><input id="autoChatFilter" type="checkbox"> 需要处理</label><div id="autoChatRows"></div></aside>
-              <aside id="autoChatDetails" class="auto-chat-side" aria-label="执行详情" hidden><h3 id="autoChatHeading">执行详情</h3><label id="chatAutoHistoryPicker" hidden>执行记录<select id="chatAutoHistorySelect"></select></label><p id="autoChatQuestion" role="status" hidden></p><div id="autoChatFacts"></div><div id="chatAutoDecisionSlot"></div><div id="autoChatRecovery"></div><button id="autoChatResume" class="secondary-button" type="button" hidden>恢复此执行</button><details id="autoChatEvidence"><summary>查看运行证据</summary><div id="autoChatEvidenceBody"></div></details></aside>
+              <aside id="autoChatDetails" class="auto-chat-side" aria-label="执行详情" hidden><h3 id="autoChatHeading">执行详情</h3><p id="autoChatQuestion" role="status" hidden></p><div id="autoChatFacts"></div><div id="chatAutoDecisionSlot"></div><div id="autoChatRecovery"></div><button id="autoChatResume" class="secondary-button" type="button" hidden>恢复此执行</button><details id="autoChatEvidence"><summary>查看运行证据</summary><div id="autoChatEvidenceBody"></div></details></aside>
               <button id="chatSessionsToggle" class="chat-panel-reopen" type="button" aria-label="展开工作列表" title="展开工作列表" aria-controls="chatSessionsPanel" aria-expanded="true"><span class="chat-panel-icon" aria-hidden="true"></span></button>
               <main class="chat-main">
-                <header class="chat-header"><div class="chat-header-copy"><button id="returnToProduct" type="button" hidden>‹ 返回产品</button><h2 id="chatTitle">新对话</h2></div><div class="chat-header-actions"><div class="chat-header-project"><div id="chatWorkspaceLabel" class="chat-project-fixed" hidden><svg class="chat-project-icon" viewBox="0 0 18 18" fill="none" stroke="currentColor" aria-hidden="true"><path d="M2.5 4.5h5l1.5 2h6.5v7.5h-13z"></path><path d="M2.5 6.5h13"></path></svg><span id="chatWorkspaceFixedLabel" class="chat-project-label">Product Workspace</span></div><button id="chatProjectMenuButton" class="chat-project-menu-button" type="button" aria-label="选择项目" aria-haspopup="listbox" aria-controls="chatProjectMenu" aria-expanded="false"><svg class="chat-project-icon" viewBox="0 0 18 18" fill="none" stroke="currentColor" aria-hidden="true"><path d="M2.5 4.5h5l1.5 2h6.5v7.5h-13z"></path><path d="M2.5 6.5h13"></path></svg><span id="chatProjectMenuLabel" class="chat-project-label">Product Workspace</span><span class="chat-project-chevron" aria-hidden="true">⌄</span></button><div id="chatProjectMenu" class="chat-project-menu-popover" role="listbox" aria-label="新会话所属项目" hidden></div></div><div class="chat-session-menu"><button id="chatSessionMenuButton" class="text-button chat-session-menu-button" type="button" aria-label="会话操作" aria-haspopup="menu" aria-controls="chatSessionMenu" aria-expanded="false">•••</button><div id="chatSessionMenu" class="chat-session-menu-popover" role="menu" hidden><button id="scheduledSourceButton" type="button" role="menuitem" hidden>来源计划</button><button id="renameChatButton" type="button" role="menuitem">重命名</button><button id="deleteChatButton" class="danger" type="button" role="menuitem">删除会话</button></div></div></div></header>
+                <header class="chat-header"><div class="chat-header-copy"><h2 id="chatTitle">新对话</h2></div><div class="chat-header-actions"><div class="chat-header-project"><div id="chatWorkspaceLabel" class="chat-project-fixed" hidden><svg class="chat-project-icon" viewBox="0 0 18 18" fill="none" stroke="currentColor" aria-hidden="true"><path d="M2.5 4.5h5l1.5 2h6.5v7.5h-13z"></path><path d="M2.5 6.5h13"></path></svg><span id="chatWorkspaceFixedLabel" class="chat-project-label">Product Workspace</span></div><button id="chatProjectMenuButton" class="chat-project-menu-button" type="button" aria-label="选择项目" aria-haspopup="listbox" aria-controls="chatProjectMenu" aria-expanded="false"><svg class="chat-project-icon" viewBox="0 0 18 18" fill="none" stroke="currentColor" aria-hidden="true"><path d="M2.5 4.5h5l1.5 2h6.5v7.5h-13z"></path><path d="M2.5 6.5h13"></path></svg><span id="chatProjectMenuLabel" class="chat-project-label">Product Workspace</span><span class="chat-project-chevron" aria-hidden="true">⌄</span></button><div id="chatProjectMenu" class="chat-project-menu-popover" role="listbox" aria-label="新会话所属项目" hidden></div></div><div class="chat-session-menu"><button id="chatSessionMenuButton" class="text-button chat-session-menu-button" type="button" aria-label="会话操作" aria-haspopup="menu" aria-controls="chatSessionMenu" aria-expanded="false">•••</button><div id="chatSessionMenu" class="chat-session-menu-popover" role="menu" hidden><button id="scheduledSourceButton" type="button" role="menuitem" hidden>来源计划</button><button id="renameChatButton" type="button" role="menuitem">重命名</button><button id="deleteChatButton" class="danger" type="button" role="menuitem">删除会话</button></div></div></div></header>
                 <div class="chat-message-area">
                   <div id="chatTranscript" class="conversation-surface chat-transcript" aria-live="polite" aria-label="Chat 消息"></div>
                   <button id="chatJumpLatestButton" class="chat-jump-latest hidden" type="button">回到最新 ↓</button>
@@ -261,8 +250,35 @@
               </aside>
               <button id="chatDetailsToggle" class="chat-panel-reopen" type="button" aria-label="展开右侧面板" title="展开右侧面板" aria-controls="chatDetailsPanel" aria-expanded="false"><span class="chat-panel-icon" aria-hidden="true"></span><span class="chat-attention-badge" id="chatDetailsBadge" hidden></span></button>
               <aside id="chatDetailsPanel" class="chat-sidebar chat-details" aria-label="会话详情与文件"><div id="chatDetailsResize" class="chat-sidebar-resize" role="separator" tabindex="0" aria-label="调整详情面板宽度" aria-orientation="vertical"></div>
-                <div class="chat-sidebar-head"><div class="chat-sidebar-tabs"><button id="chatSidebarTask" class="text-button" type="button">待办详情</button><button id="chatSidebarAuto" class="text-button" type="button">Auto 执行记录<span class="chat-attention-badge" id="chatAutoBadge" hidden></span></button><button id="chatSidebarConsultation" class="text-button" type="button">协同<span class="chat-attention-badge" id="chatConsultationBadge" hidden></span></button><button id="chatSidebarFiles" class="text-button" type="button">文件</button><button id="chatSidebarGit" class="text-button" type="button">Git</button></div><button id="chatDetailsClose" class="text-button" type="button">收起</button></div>
-                <div id="chatTaskOverview" hidden><div id="chatTaskIdentity" class="chat-native-identity" hidden></div></div>
+                <div class="workspace-tools">
+                  <button type="button" id="workspaceProduct">产品</button>
+                  <button type="button" id="workspaceConversation">对话</button>
+                  <button id="chatSidebarFiles" type="button">文件</button>
+                  <button id="chatSidebarGit" type="button">Git</button>
+                  <button id="chatDetailsClose" type="button">收起</button>
+                </div>
+                <div id="conversationOverview" aria-label="对话概览" hidden>
+                  <div id="conversationAttention" hidden></div>
+                  <details open>
+                    <summary>待办</summary>
+                    <div id="conversationTask"></div>
+                    <div id="chatTaskOverview" hidden><div id="chatTaskIdentity" class="chat-native-identity" hidden></div></div>
+                  </details>
+                  <details open>
+                    <summary>Auto 执行<span class="chat-attention-badge" id="chatAutoBadge" hidden></span></summary>
+                    <div id="conversationAuto"></div>
+                    <button id="chatSidebarAuto" class="overview-link" type="button">执行记录 ›</button>
+                  </details>
+                  <details open>
+                    <summary>同事协同<span class="chat-attention-badge" id="chatConsultationBadge" hidden></span></summary>
+                    <div id="conversationRequests"></div>
+                    <button id="chatSidebarConsultation" class="overview-link" type="button">全部协同 ›</button>
+                  </details>
+                </div>
+                <section id="conversationList" hidden>
+                  <button class="overview-link" type="button" id="conversationBack">‹ 对话概览</button>
+                  <div id="conversationRows"></div>
+                </section>
                 <div id="chatTaskInspector" class="workspace-pane-scroll task-inspector chat-task-inspector" aria-label="当前会话待办详情" hidden></div>
                 <section id="chatAutoPanel" class="chat-inspector-content" aria-label="Auto 执行记录" hidden></section>
                 <section id="chatConsultationPanel" class="chat-inspector-content" aria-label="协同" hidden></section>
@@ -436,7 +452,12 @@
           <div class="settings-title-copy"><div class="login-brand" aria-hidden="true"><span class="brand-mark">A</span><strong>ArcOrbit</strong></div><p id="settingsEyebrow" class="eyebrow">DESKTOP SETTINGS</p><h2 id="settingsTitle">设置</h2><p id="settingsLead" class="settings-lead">管理 Workshop 账户、任务源与本地 Runtime。</p></div>
           <button id="closeSettingsButton" class="icon-button" type="button" aria-label="关闭设置">×</button>
         </div>
-        <div class="settings-body"><nav class="settings-nav" aria-label="设置分类"><button type="button" data-settings-tab="account" aria-controls="settings-account">账户</button><button type="button" data-settings-tab="appearance" aria-controls="settings-appearance">外观</button><button type="button" data-settings-tab="runtime" aria-controls="settings-runtime">Codex</button><button type="button" data-settings-tab="source" aria-controls="settings-source">任务源</button><button type="button" data-settings-tab="network" aria-controls="settings-network">网络与代理</button><button type="button" data-settings-tab="workspace" aria-controls="settings-workspace">同步与反馈</button><button type="button" data-settings-tab="diagnostics" aria-controls="settings-diagnostics">运行诊断</button></nav><div class="settings-sections">
+        <div class="settings-body"><nav class="settings-nav" aria-label="设置分类"><button type="button" data-settings-tab="account" aria-controls="settings-account">账户</button><button type="button" data-settings-tab="appearance" aria-controls="settings-appearance">外观</button><button type="button" data-settings-tab="runtime" aria-controls="settings-runtime">Codex</button><button type="button" data-settings-tab="source" aria-controls="settings-source">任务源</button><button type="button" data-settings-tab="network" aria-controls="settings-network">网络与代理</button><button type="button" data-settings-tab="workspace" aria-controls="settings-workspace">同步与反馈</button><button type="button" data-settings-tab="diagnostics" aria-controls="settings-diagnostics">运行诊断</button><button type="button" data-settings-tab="about" aria-controls="settings-about">关于 ArcOrbit</button></nav><div class="settings-sections">
+          <section id="settings-about" data-settings-page="about" class="codex-settings-section" hidden>
+            <h3>ArcOrbit</h3>
+            <p>产品与工程协作工作台</p>
+            <p id="aboutVersion" class="settings-note"></p>
+          </section>
           <section id="settings-diagnostics" data-settings-page="diagnostics"><div id="stallDiagnostics" class="codex-settings-section"></div></section>
           <section id="settings-appearance" data-settings-page="appearance" class="appearance-settings-section"><h3>外观</h3><label class="field"><span>主题</span><select id="appearanceTheme"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label><p class="settings-lead">立即生效，仅保存在此设备。</p><p id="appearanceFeedback" role="status" aria-live="polite"></p></section>
           <section id="settings-workspace" data-settings-page="workspace" class="codex-settings-section"><h3>同步与反馈</h3><p class="settings-note">主动同步当前账户的项目与事情。</p><div class="workspace-settings-actions"><button id="workbenchSyncSettings" class="secondary-button" type="button">同步项目与事情</button><button id="workbenchFeedbackSettings" class="secondary-button" type="button">产品反馈</button></div><p id="settingsSyncFeedback" role="status" aria-live="polite"></p></section>
