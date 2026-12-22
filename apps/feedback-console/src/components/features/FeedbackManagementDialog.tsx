@@ -1,3 +1,4 @@
+import { getApiErrorMessage } from '@/lib/api/interceptors/response'
 import { feedbackSearchOptions } from '@/domain/feedbackSearch'
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import clsx from 'clsx'
@@ -6,6 +7,7 @@ import { CreateTaskDialog } from '@/components/features/CreateTaskDialog'
 import { showGlobalToast } from '@/components/ui/Toast'
 import { useDeleteFeedback, useFeedbackList, useUpdateFeedback } from '@/hooks/useFeedbacks'
 import type { Feedback } from '@/lib/api/endpoints/feedbacks'
+import type { ProjectRole } from '@/types'
 import { OssResourceManager } from '@/lib/oss/OssResourceManager'
 import { FeedbackConversationPanel } from '@/components/features/FeedbackConversationPanel'
 import { FeedbackSubscriptionMenu } from '@/components/features/FeedbackSubscriptionMenu'
@@ -18,6 +20,7 @@ interface FeedbackManagementDialogProps {
   onClose: () => void
   projectId: string
   projectName?: string
+  projectRole?: ProjectRole
   embedded?: boolean
   onOpenMembers?: () => void
   onOpenSettings?: () => void
@@ -456,6 +459,7 @@ export function FeedbackManagementDialog({
   onClose,
   projectId,
   projectName,
+  projectRole,
   embedded = false,
   onOpenMembers,
   onOpenSettings,
@@ -485,6 +489,7 @@ export function FeedbackManagementDialog({
 	const updateFeedback = useUpdateFeedback(projectId)
 	const deleteFeedback = useDeleteFeedback(projectId)
 	const v2Workflow = isFeedbackV2ProjectEnabled(projectId)
+	const triageRestricted = v2Workflow && projectRole === 'member'
 	const v2Notifications = v2Workflow && isFeedbackV2NotificationsProjectEnabled(projectId)
 	const realtimeEnabled = v2Workflow && (embedded || open)
 	const requestedFeedbackId = useMemo(() => {
@@ -690,7 +695,7 @@ export function FeedbackManagementDialog({
 			showGlobalToast('反馈已标记为暂不处理', 'success', 2200)
 			await refetch()
 		} catch (err: any) {
-			showGlobalToast(err?.message || '忽略反馈失败', 'error', 2600)
+			showGlobalToast(getApiErrorMessage(err, err?.message || '忽略反馈失败'), 'error', 2600)
 		} finally {
 			setIgnoringId(null)
 		}
@@ -850,7 +855,10 @@ export function FeedbackManagementDialog({
 				<option key={priority} value={priority}>{PRIORITY_META[priority].menuLabel}</option>
 			  ))}
 			</select>
-				{canConvert ? (
+				{triageRestricted && (canConvert || canIgnore) ? (
+					<span className="text-xs text-foreground-secondary">流转或忽略反馈请联系项目管理员或所有者</span>
+				) : null}
+				{canConvert && !triageRestricted ? (
                 <button
                   type="button"
                   onMouseDown={preventButtonFocus}
@@ -868,7 +876,7 @@ export function FeedbackManagementDialog({
 					流转待办
 				</button>
 			) : null}
-			{canIgnore ? (
+			{canIgnore && !triageRestricted ? (
 				<button
 					type="button"
 					onMouseDown={preventButtonFocus}
@@ -1187,7 +1195,7 @@ export function FeedbackManagementDialog({
       )}
 
       <CreateTaskDialog
-        open={showCreateTaskDialog}
+        open={showCreateTaskDialog && !triageRestricted}
         onClose={() => {
           setShowCreateTaskDialog(false)
           setPendingTaskContent('')
