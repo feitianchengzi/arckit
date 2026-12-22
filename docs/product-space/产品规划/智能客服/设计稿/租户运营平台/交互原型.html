@@ -1,0 +1,477 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>智服台 · 租户运营平台原型</title>
+<style>
+/* ===== 基础设计令牌 ===== */
+:root{--bg:#f4f6f3;--panel:#fff;--ink:#1d2a24;--muted:#78857f;--line:#e2e8e2;--green:#2f6b52;--green-d:#1b3328;--soft:#edf3ef;--amber:#b07c2c;--blue:#4b76b4;--red:#b0543a}
+*{box-sizing:border-box}
+body{margin:0;font:13px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--ink);overflow-x:hidden;-webkit-font-smoothing:antialiased}
+button,input,textarea,select{font:inherit}
+button{cursor:pointer;color:inherit;border:0;background:none;padding:0;text-align:left}
+button:disabled{opacity:.5;cursor:not-allowed}
+button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px solid #8fb3a4;outline-offset:2px}
+input,textarea,select{border:1px solid var(--line);border-radius:8px;background:#fff;color:var(--ink);padding:8px 10px;outline:none;width:100%}
+input:focus,textarea:focus,select:focus{border-color:#9db8ab}
+textarea{min-height:74px;resize:vertical;line-height:1.6}
+h1,h2,h3,p{margin:0}
+h2{font-size:15px;font-weight:650}
+h3{font-size:12.5px;font-weight:650}
+small{color:var(--muted)}
+b{font-weight:600}
+.hidden{display:none!important}
+.muted{color:var(--muted)}
+.mini{font-size:11px;color:var(--muted)}
+.positive{color:#2e7d5c}
+.negative{color:var(--red)}
+.hide-mobile{}
+
+/* ===== 壳层布局 ===== */
+.shell{display:grid;grid-template-columns:238px 1fr;min-height:100vh;background:linear-gradient(90deg,var(--green-d) 238px,var(--bg) 238px)}
+.main{min-width:0}
+.topbar{height:60px;background:#fff;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:14px;padding:0 26px;position:sticky;top:0;z-index:20}
+.content{max-width:1280px;margin:0 auto;padding:26px 30px 55px}
+.page{display:block}
+
+/* ===== 侧栏 ===== */
+.sidebar{background:var(--green-d);color:#d6e2da;display:flex;flex-direction:column;gap:2px;padding:18px 12px 14px;position:sticky;top:0;height:100vh;overflow-y:auto;width:238px}
+.brand{display:flex;align-items:center;gap:9px;padding:2px 8px 16px;color:#fff}
+.brandmark{width:30px;height:30px;border-radius:9px;background:#4e8a6d;color:#eaf4ee;display:grid;place-items:center;font-size:14px;font-weight:700;flex:none}
+.brand strong{display:block;font-size:14px;letter-spacing:.5px;color:#fff}
+.brand small{display:block;font-size:9px;letter-spacing:1.6px;color:#8aa79a}
+.workspace{display:block;width:100%;background:#254535;border:1px solid #35594a;border-radius:9px;padding:8px 10px;margin-bottom:12px;color:#dfece5}
+.workspace:hover{background:#2c503e}
+.workspace small{display:block;font-size:9px;color:#8fae9f}
+.workspace b{display:block;font-size:12px;font-weight:600;color:#fff}
+.nav-label{font-size:9px;letter-spacing:1.4px;color:#71907f;padding:10px 10px 5px;text-transform:uppercase}
+.nav{display:flex;flex-direction:column;gap:1px}
+.nav button{display:flex;align-items:center;gap:8px;width:100%;padding:7px 10px;border-radius:7px;font-size:11.5px;color:#c3d3c9}
+.nav button:hover{background:#2a4a39;color:#fff}
+.nav button.active{background:#3c6650;color:#fff;font-weight:600}
+.nav .ico{width:14px;font-size:11px;color:#8aa79a;text-align:center;flex:none}
+.nav button.active .ico{color:#cfe6d9}
+.nav button.sub{padding-left:32px;font-size:11px;color:#9db9aa}
+.nav button .tag{margin-left:auto;font-size:9px;padding:1px 6px}
+.side-bottom{margin-top:auto;padding-top:14px;border-top:1px solid #335546}
+.profile{display:flex;align-items:center;gap:8px;font-size:11px;color:#d6e2da;padding:0 6px}
+.profile small{display:block;font-size:9px;color:#88a597}
+.avatar{width:26px;height:26px;border-radius:50%;background:#4e8a6d;color:#eaf4ee;display:grid;place-items:center;font-size:11px;font-weight:600;flex:none}
+.sidebar .bell{width:28px;height:28px;border-radius:8px;display:grid;place-items:center;color:#8aa79a;font-size:13px;flex:none}
+.sidebar .bell:hover{background:#2a4a39;color:#fff}
+
+/* ===== 顶栏 ===== */
+.crumb{font-size:12px;color:var(--muted);display:flex;align-items:center;gap:6px;min-width:0}
+.crumb b{color:var(--ink);font-weight:600}
+.mobilemenu{display:none;font-size:18px}
+.top-actions{display:flex;align-items:center;gap:10px;flex:none}
+.topbar .bell{width:30px;height:30px;border-radius:8px;color:#6c7a73;border:1px solid var(--line);display:grid;place-items:center;font-size:13px}
+.topbar .bell:hover{background:var(--soft)}
+.env{font-size:10px;color:#2e7d5c;background:#e9f3ed;border-radius:20px;padding:3px 9px;white-space:nowrap}
+.select{width:auto;padding:6px 10px;font-size:11.5px}
+
+/* ===== 页头与按钮 ===== */
+.pagehead{display:flex;align-items:flex-start;justify-content:space-between;gap:20px;margin-bottom:18px}
+.eyebrow{font-size:9px;letter-spacing:1.6px;color:#8fa197;font-weight:600;margin-bottom:6px}
+.pagehead h1{font-size:24px;letter-spacing:-.3px;font-weight:650;line-height:1.3}
+.pagehead p{font-size:12px;color:var(--muted);margin-top:5px;max-width:640px}
+.actions{display:flex;align-items:center;gap:8px;flex:none}.actions>*{flex:none}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid var(--line);border-radius:8px;padding:8px 14px;background:#fff;font-size:11.5px;color:var(--ink);white-space:nowrap;text-align:center}
+.btn:hover{border-color:#b9c8be;background:#f6f9f7}
+.btn.primary{background:var(--green);border-color:var(--green);color:#fff}
+.btn.primary:hover{background:#275a45;border-color:#275a45}
+.btn.soft{background:var(--soft);border-color:#cfdfd4;color:#2c6249}
+.btn.soft:hover{background:#e3ece6}
+.btn.small{padding:5px 10px;font-size:11px;border-radius:7px}
+.link{background:none;border:0;color:var(--green);font-size:11px;font-weight:500;padding:0;white-space:nowrap}
+.link:hover{text-decoration:underline}
+.close{width:26px;height:26px;border-radius:7px;display:grid;place-items:center;font-size:16px;color:var(--muted);flex:none}
+.close:hover{background:var(--soft)}
+.circle{width:32px;height:32px;border-radius:50%;background:var(--green);color:#fff;display:grid;place-items:center;font-size:13px;flex:none}
+
+/* ===== 卡片与栅格 ===== */
+.card{background:#fff;border:1px solid var(--line);border-radius:12px;overflow:hidden;min-width:0}
+.card.pad{padding:18px}
+.cardhead{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;padding:15px 18px}
+.cardhead h3{font-size:12.5px}
+.cardhead p{font-size:11px;color:var(--muted);margin-top:3px}
+.cardhead .tag,.cardhead .actions{align-self:center}
+.divider{height:1px;background:var(--line);margin:12px 0}
+.grid{display:grid;gap:14px}
+.cols2{grid-template-columns:repeat(2,1fr)}
+.cols3{grid-template-columns:repeat(3,1fr)}
+.cols4{grid-template-columns:repeat(4,1fr)}
+.split{display:grid;grid-template-columns:1fr 320px;gap:14px;align-items:start}
+.metric{padding:15px 17px;display:flex;flex-direction:column;gap:3px}
+.metric .label{font-size:11px;color:var(--muted);display:flex;align-items:center;gap:4px}
+.metric strong{font-size:25px;font-weight:650;letter-spacing:-.6px;line-height:1.2}
+.metric strong.positive{color:#2e7d5c}
+.metric small{font-size:10.5px}
+
+/* ===== 徽章与状态 ===== */
+.tag{display:inline-flex;align-items:center;gap:4px;font-size:9.5px;padding:2px 7px;border-radius:5px;background:#f0f3f0;color:#61706a;border:1px solid #e4e9e4;white-space:nowrap;line-height:1.6}
+.tag.green{background:#e9f3ed;color:#2e7d5c;border-color:#d3e6db}
+.tag.blue{background:#ecf1f9;color:#4a70a8;border-color:#dbe4f2}
+.tag.amber{background:#fbf3e3;color:#a0731f;border-color:#f0e0c2}
+.status{display:inline-flex;align-items:center;gap:4px;font-size:10px;padding:2px 8px;border-radius:20px;background:#f0f3f0;color:#5f6d67;white-space:nowrap;border:1px solid transparent}
+.status.s-green{background:#e9f3ed;color:#2b7655}
+.status.s-amber{background:#fbf2e0;color:#9c6f1c}
+.status.s-blue{background:#ecf1f9;color:#456eab}
+.status.s-red{background:#fbedeb;color:#a9472f}
+.status.s-gray{background:#f2f3f2;color:#6e7a74}
+
+/* ===== 表格 ===== */
+.tablewrap{overflow-x:auto}
+.table{width:100%;border-collapse:collapse;font-size:11.5px}
+.table th{text-align:left;font-size:9.5px;letter-spacing:.7px;text-transform:uppercase;color:#8d9a93;font-weight:600;padding:9px 14px;background:#f8faf8;border-bottom:1px solid var(--line);white-space:nowrap}
+.table td{padding:10px 14px;border-bottom:1px solid #eef2ee;vertical-align:middle;color:#33403a}
+.table tbody tr:last-child td{border-bottom:0}
+.table .titlecell{font-weight:600;color:var(--ink)}
+.subcell{display:block;font-size:10px;color:var(--muted);font-weight:400;margin-top:1px}
+.clickable{cursor:pointer}
+.clickable:hover td{background:#f7faf8}
+.selectedrow td{background:#eef4f0!important}
+
+/* ===== 提示条 ===== */
+.banner{display:flex;align-items:center;justify-content:space-between;gap:16px;background:#eef4f0;border:1px solid #dbe8df;border-left:3px solid var(--green);border-radius:10px;padding:12px 16px;min-width:0}
+.btitle{font-size:12px;font-weight:600;color:#24483a}
+.banner p{font-size:10.5px;color:#6a7f74;margin-top:2px}
+.notice{font-size:11px;color:#8a6420;background:#fbf4e6;border-left:3px solid #d8ab5a;border-radius:0 8px 8px 0;padding:9px 12px;line-height:1.6}
+
+/* ===== 检查行 / 表单 ===== */
+.checkrow{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid #f0f3f0}
+.checkrow:last-child{border-bottom:0}
+.checkrow b{font-size:11.5px;font-weight:600;display:block}
+.checkrow small{font-size:10px;display:block;margin-top:1px}
+.check{width:17px;height:17px;border-radius:50%;display:grid;place-items:center;font-size:9px;font-weight:700;flex:none}
+.check.ok{background:#e5f2ea;color:#2b7655}
+.check.warn{background:#fbf1de;color:#a0731f}
+.field{display:flex;flex-direction:column;gap:5px}
+.field label{font-size:10.5px;color:#5f6d67;font-weight:500}
+.toolbar{display:flex;align-items:center;gap:8px;margin-bottom:12px;flex-wrap:wrap}
+.search{flex:1;min-width:220px;max-width:340px}
+
+/* ===== 来源 / 产品图标 ===== */
+.source{display:flex;align-items:center;gap:10px}
+.sourceicon{width:24px;height:24px;border-radius:7px;background:#f0f4f1;color:#5c7468;display:grid;place-items:center;font-size:11px;flex:none}
+.producticon{width:34px;height:34px;border-radius:9px;background:#e4efe8;color:#2f6b52;display:grid;place-items:center;font-size:14px;font-weight:600;flex:none}
+.product-id{display:flex;align-items:center;gap:11px;min-width:0}
+.product-id p{font-size:10.5px;color:var(--muted);margin-top:2px}
+.producthero{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:16px 18px}
+
+/* ===== 待办 / 图表 ===== */
+.todo{display:flex;flex-direction:column}
+.todoitem{display:flex;align-items:flex-start;gap:10px;padding:11px 0;border-bottom:1px solid #f0f3f0}
+.todoitem:last-child{border-bottom:0}
+.todoitem b{font-size:11.5px;font-weight:600;display:block}
+.todoitem small{font-size:10px;display:block;margin-top:1px}
+.dot{width:7px;height:7px;border-radius:50%;background:#c2643f;margin-top:6px;flex:none}
+.chart{display:flex;align-items:flex-end;gap:14px;height:150px;padding:8px 18px 0}
+.week{flex:1;height:100%;position:relative;display:flex;align-items:flex-end;gap:3px;padding-bottom:20px}
+.week i{flex:1;border-radius:4px 4px 0 0;background:#2f6b52;min-height:4px}
+.week i+i{background:#d3e0d8}
+.week small{position:absolute;bottom:0;left:0;right:0;text-align:center;font-size:9px;color:#8d9a93}
+.barlist{padding:6px 18px 18px;display:flex;flex-direction:column;gap:12px}
+.barrow{display:grid;grid-template-columns:110px 1fr 34px;align-items:center;gap:10px;font-size:11px}
+.barrow b{font-size:11px;text-align:right;font-weight:600}
+.track{height:7px;border-radius:20px;background:#eef2ee;overflow:hidden}
+.fill{height:100%;border-radius:20px;background:var(--green)}
+.fill.amber{background:#c99a44}
+.fill.red{background:#b0543a}
+.progress{height:6px;border-radius:20px;background:#eef2ee;overflow:hidden}
+.progress i{display:block;height:100%;background:var(--green);border-radius:20px}
+
+/* ===== Tabs / 步骤条 ===== */
+.tabs{display:flex;gap:2px;border-bottom:1px solid var(--line);margin-bottom:15px;overflow-x:auto}
+.tabs button{padding:10px 13px;font-size:11.5px;color:#6e7b75;border-bottom:2px solid transparent;margin-bottom:-1px;white-space:nowrap;display:inline-flex;align-items:center;gap:6px}
+.tabs button:hover{color:var(--ink)}
+.tabs button.active{color:#245840;border-bottom-color:var(--green);font-weight:600}
+.flow{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:15px}
+.flow span{font-size:10.5px;color:#77857e;background:#fff;border:1px solid var(--line);border-radius:20px;padding:4px 11px}
+.flow span.on{color:#2b6a4f;border-color:#c7dccf;background:#eef5f0;font-weight:500}
+.flow i{font-style:normal;color:#a8b4ae;font-size:10px}
+
+/* ===== 对话预览 ===== */
+.chatdemo{display:flex;flex-direction:column;height:330px;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:#fff}
+.chathead{display:flex;align-items:center;gap:9px;padding:10px 12px;border-bottom:1px solid var(--line);background:#f8faf8}
+.chathead b{font-size:11.5px;display:block}
+.chathead small{font-size:9.5px;display:block}
+.chatbody{flex:1;overflow-y:auto;padding:14px 12px;display:flex;flex-direction:column;gap:9px;background:#f7f9f7}
+.bubble{max-width:86%;font-size:11.5px;line-height:1.65;padding:9px 12px;border-radius:11px}
+.bubble.agent{background:#fff;border:1px solid var(--line);border-bottom-left-radius:3px;align-self:flex-start}
+.bubble.user{background:var(--green);color:#fff;border-bottom-right-radius:3px;align-self:flex-end}
+.cite{font-size:9.5px;color:#6d8478;margin-top:6px;padding-top:5px;border-top:1px dashed #dde6df}
+.bubble.user .cite{color:#d8e8de;border-top-color:#4a7d63}
+.chatfoot{display:flex;align-items:center;gap:8px;padding:10px 12px;border-top:1px solid var(--line)}
+.chatfoot input{flex:1}
+
+/* ===== 工单消息 / 代码块 ===== */
+.msg{display:flex;align-items:flex-start;gap:9px;padding:8px 0}
+.msg .txt{flex:1;font-size:11.5px;line-height:1.7;color:#33403a;background:#f7faf8;border-radius:10px;padding:8px 11px}
+.msg .txt small{display:block;font-size:9.5px;color:#8d9a93;margin-bottom:2px}
+.thread{padding:16px}
+.snippet{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:10.5px;line-height:1.75;background:#1d2f26;color:#cfe2d6;border-radius:10px;padding:13px 15px;overflow-x:auto}
+/* ===== 右侧抽屉 ===== */
+.drawerback{position:fixed;inset:0;background:#18262066;z-index:80;display:flex;justify-content:flex-end}
+.drawer{width:480px;max-width:94vw;height:100%;background:#fff;display:flex;flex-direction:column;box-shadow:-18px 0 54px #00000026;animation:drawerIn .18s ease-out}
+@keyframes drawerIn{from{transform:translateX(26px);opacity:.5}to{transform:none;opacity:1}}
+.drawerhead{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;padding:16px 18px;border-bottom:1px solid var(--line)}
+.drawerhead h3{font-size:13.5px}
+.drawerhead p{font-size:10px;color:var(--muted);margin-top:2px}
+.drawerbody{flex:1;overflow-y:auto;padding:18px}
+.drawerfoot{padding:12px 18px;border-top:1px solid var(--line);display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;background:#fbfdfb}
+@media(max-width:760px){.drawer{width:100%;max-width:100%}}
+
+/* ===== 弹窗与提示 ===== */
+.modalback{position:fixed;inset:0;background:#18262066;display:flex;align-items:flex-start;justify-content:center;padding:9vh 16px 24px;z-index:70}
+.modal{width:100%;max-width:520px;background:#fff;border-radius:14px;box-shadow:0 24px 70px #00000030;overflow:hidden;max-height:82vh;display:flex;flex-direction:column}
+.modalhead{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:15px 18px;border-bottom:1px solid var(--line)}
+.modalhead h3{font-size:13px}
+.modalbody{padding:18px;overflow-y:auto}
+.toast{position:fixed;bottom:26px;left:50%;transform:translate(-50%,14px);background:#1e332a;color:#eaf4ee;font-size:11.5px;padding:10px 18px;border-radius:9px;box-shadow:0 12px 34px #00000033;opacity:0;pointer-events:none;transition:.2s ease;z-index:90;max-width:88vw;text-align:center}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+.product-pane{min-width:0;border:1px solid var(--line);border-radius:0 0 14px 14px;padding:18px;background:#f7f9f7}.workspace-body{padding:0;background:transparent;border:0;border-radius:0}.workspace-body>.pagehead{margin:0 0 16px}.workspace-body>.content{max-width:none;padding:0}.workspace-body .tabs{margin-bottom:16px}.workspace-tabs{margin-bottom:0;border:1px solid var(--line);border-bottom:0;background:#fff;border-radius:12px 12px 0 0;padding:0 8px}.workspace-tabs button{padding:14px 16px;font-size:11px}.workspace-tabs+.product-pane{border:1px solid var(--line);border-radius:0 0 14px 14px;padding:18px;background:#f7f9f7}.workspace-tabs+.product-pane>.grid:first-child{margin-top:0}.workspace-knowledge .pagehead h1,.workspace-testing .pagehead h1,.workspace-channels .pagehead h1{font-size:19px}.workspace-knowledge .pagehead{background:#fff;padding:16px;border:1px solid var(--line);border-radius:12px}.repo-card{border-left:3px solid var(--green)}.product-card{transition:.15s;border:1px solid var(--line)}.product-card.selected{border-color:var(--green);box-shadow:0 0 0 2px #176b5522,0 12px 30px #18352b12}.product-card.selected .producthero{background:#f3faf6}.nav .sub.selected{background:#254237;color:#fff}.workspace-tabs button.active{background:var(--green2)}
+/* ===== 用户旅程 / 向导 / 帮助中心 / 部署 ===== */
+.chip{display:inline-flex;align-items:center;gap:5px;font-size:10.5px;padding:5px 10px;border-radius:20px;border:1px solid var(--line);background:#fff;color:#3f5a4c}
+.chip:hover{border-color:#b9d0c3;background:#f2f8f4}
+.chip.active{background:#eaf4ee;border-color:#9dc6b3;color:#1f5c43;font-weight:600}
+.chiprow{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 10px}
+.jr{display:flex;flex-direction:column;height:540px;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:#f7f9f7}
+.jrhead{display:flex;align-items:center;gap:9px;padding:11px 13px;border-bottom:1px solid var(--line);background:#fff}
+.jrhead .meta{font-size:9px;color:var(--muted);display:block}
+.jrmeta{display:flex;gap:10px;flex-wrap:wrap;font-size:9.5px;color:var(--muted);padding:7px 13px;background:#fbfdfb;border-bottom:1px solid var(--line)}
+.jrbody{flex:1;overflow-y:auto;padding:14px 13px;display:flex;flex-direction:column;gap:9px}
+.jrfoot{display:flex;align-items:center;gap:8px;padding:9px 12px;border-top:1px solid var(--line);background:#fff}
+.jrfoot input{flex:1}
+.jrmsg{max-width:90%;font-size:11.5px;line-height:1.65;padding:9px 12px;border-radius:11px;background:#fff;border:1px solid var(--line);border-bottom-left-radius:3px;align-self:flex-start;color:#33403a}
+.jrmsg.user{align-self:flex-end;background:var(--green);color:#fff;border:0;border-bottom-left-radius:11px;border-bottom-right-radius:3px}
+.jrmsg.sys{align-self:center;background:#eef2ee;border:0;color:#66756d;font-size:10px;max-width:100%;text-align:center;padding:5px 10px}
+.jrmsg .acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.jrmsg .acts button{font-size:10.5px;padding:4px 9px;border-radius:7px;border:1px solid #bcd6c7;background:#f2f9f4;color:#245840}
+.jrmsg .acts button:hover{background:#e6f3ea}
+.jrmsg.user .acts button{border-color:#4a7d63;background:#3a7058;color:#eaf4ee}
+.evidence{margin-top:7px;padding:8px 10px;border:1px dashed #cfdcd4;border-radius:8px;background:#fbfdfb;font-size:10px;color:#526b5e;line-height:1.7}
+.consent{margin-top:8px;padding:9px 10px;border-left:3px solid #c99a44;background:#fbf5e9;border-radius:0 8px 8px 0;font-size:10.5px;color:#6f5724;line-height:1.65}
+.queuebox{background:#fff;border:1px solid var(--line);border-radius:10px;padding:11px 13px;font-size:10.5px;color:#41564b;line-height:1.75}
+.queuebox b{font-size:11px}
+.rating{display:flex;gap:5px;margin-top:7px}
+.rating button{width:26px;height:26px;border-radius:7px;border:1px solid var(--line);background:#fff;display:grid;place-items:center;font-size:12px;color:#b0bdb5}
+.rating button.on{background:#fbf3e3;border-color:#e0c48c;color:#a0731f}
+.wsteps{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:14px}
+.wsteps span{font-size:9.5px;padding:3px 8px;border-radius:20px;border:1px solid var(--line);color:#8b968f;background:#fff}
+.wsteps span.on{border-color:#9dc6b3;background:#eef7f2;color:#215d44;font-weight:600}
+.wsteps span.done{border-color:#cfe1d6;color:#4a7a63}
+.wzfield{margin-top:12px}
+.wzcatalog{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.wzopt{border:1px solid var(--line);border-radius:9px;padding:10px 12px;background:#fff;font-size:11px;color:var(--ink)}
+.wzopt:hover{border-color:#bcd6c7}
+.wzopt.on{border-color:var(--green);box-shadow:0 0 0 2px #176b5522;background:#f6fbf8}
+.depgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.dep{border:1px solid var(--line);border-radius:10px;padding:11px 13px;background:#fff}
+.dep b{font-size:11px;display:block}
+.dep small{font-size:9.5px;display:block;margin-top:2px}
+.helphero{background:linear-gradient(135deg,#1f4b37,#2f6b52);color:#eaf4ee;border-radius:14px;padding:22px 24px}
+.helphero h2{color:#fff;font-size:18px}
+.helpsrch{display:flex;gap:8px;margin-top:14px;max-width:520px}
+.helpsrch input{background:#ffffff14;border-color:#ffffff33;color:#fff}
+.helpsrch input::placeholder{color:#b7d0c3}
+.helpgrid{display:grid;grid-template-columns:1fr 340px;gap:14px;align-items:start}.helpgrid>div{min-width:0}
+.helpcat{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
+.helpcat .card{padding:13px 15px}
+.helpcat b{font-size:11.5px}
+.article{font-size:12px;line-height:1.85;color:#34423b}
+.article h3{font-size:13px;margin:0 0 4px}
+.article ol{margin:8px 0;padding-left:18px}
+.article li{margin:4px 0}
+.metricline{display:flex;gap:24px;flex-wrap:wrap;padding:2px 18px 16px}
+.metricline div{min-width:92px}
+.metricline b{font-size:19px;display:block;letter-spacing:-.4px}
+.modal.wide{max-width:820px}
+@media(max-width:1280px){.helpgrid{grid-template-columns:1fr 300px}}
+@media(max-width:1024px){.helpcat{grid-template-columns:1fr}.depgrid{grid-template-columns:1fr 1fr}.helpgrid{grid-template-columns:1fr}.modal.wide{max-width:92vw}}
+@media(max-width:480px){.depgrid{grid-template-columns:1fr}.jr{height:76vh}.helphero{padding:18px}.helpsrch{flex-direction:column}.wzcatalog{grid-template-columns:1fr}}
+@media(max-width:1050px){.pagehead{flex-wrap:wrap}.actions{flex-wrap:wrap}.cols4{grid-template-columns:repeat(2,1fr)}.cols2{grid-template-columns:1fr}.split{grid-template-columns:1fr 270px}.content{padding:22px}.sidebar{width:220px}.shell{grid-template-columns:220px 1fr}}
+@media(max-width:760px){.shell{display:block;background:var(--bg)}.sidebar{display:none}.topbar{padding:0 15px;height:55px}.mobilemenu{display:inline-block;border:0;background:none;font-size:18px}.content{padding:18px 14px 35px}.pagehead{display:block}.actions{margin-top:13px;flex-wrap:wrap}.cols4,.cols3,.split,.helpgrid{grid-template-columns:1fr}.top-actions .select{max-width:140px}.tablewrap{overflow:auto}.table{min-width:680px}.pagehead h1{font-size:21px}.producthero{align-items:flex-start;flex-direction:column}.hide-mobile{display:none}}
+</style>
+</head>
+<body>
+<div class="shell" id="platformShell">
+<aside class="sidebar">
+  <div class="brand"><div class="brandmark" style="background:#3f6f8f">P</div><div><strong>智服台</strong><small>PLATFORM OPS</small></div></div>
+  <button class="workspace" data-toast="当前为平台运营台"><small>当前工作空间　⌄</small><b>智服台 · 租户运营平台</b></button>
+  <div><div class="nav-label">平台</div><nav class="nav">
+    <button class="active" data-plat="overview"><span class="ico">◫</span>平台概览</button>
+    <button data-plat="tenants"><span class="ico">▦</span>租户管理</button>
+    <button data-plat="plans"><span class="ico">◉</span>套餐与配额</button>
+    <button data-plat="health"><span class="ico">◒</span>平台健康</button>
+    <button data-plat="audit"><span class="ico">▤</span>审计与访问</button>
+  </nav></div>
+  <div><div class="nav-label">边界</div><div style="padding:0 10px"><p style="font-size:9.5px;color:#8aa79a;line-height:1.75">平台方管理租户生命周期、套餐、容量、健康与访问审批；默认不可读取租户的会话、知识与成员数据。</p></div></div>
+  <div class="side-bottom"><div class="profile"><div class="avatar" style="background:#3f6f8f">平</div><span>平台运营<small>平台管理员</small></span><button class="bell" style="margin-left:auto;color:#a2b4aa" data-toast="平台账号设置">···</button></div></div>
+</aside>
+<main class="main">
+<header class="topbar"><div class="crumb">智服台　/　<b id="platCrumb">平台概览</b></div><div class="top-actions"><span class="env" style="background:#e8f0f5;color:#3f6f8f">● 平台运营</span><button class="bell" data-toast="暂无新的平台告警">♧</button></div></header>
+<div class="content" id="platformContent">
+
+<section class="platpage" id="p-overview">
+  <div class="pagehead"><div><div class="eyebrow">PLATFORM OPERATIONS</div><h1>平台概览</h1><p>租户生命周期、容量与平台风险的入口；租户内的客服、知识与会话由租户管理员负责。</p></div></div>
+  <div class="grid cols4" style="margin-bottom:15px"><div class="card metric"><div class="label">租户</div><strong>24</strong><small>3 个开通中</small></div><div class="card metric"><div class="label">产品客服</div><strong>58</strong><small>跨 24 个租户</small></div><div class="card metric"><div class="label">本月会话</div><strong>312k</strong><small>较上月 ↑ 14%</small></div><div class="card metric"><div class="label">待处理</div><strong>5</strong><small>开通 3 · 配额 1 · 访问 1</small></div></div>
+  <div class="grid cols2" style="margin-bottom:15px"><div class="card"><div class="cardhead"><div><h3>待处理</h3><p>每条都可进入对应流程</p></div><span class="tag">5 项</span></div><div class="todo"><div class="todoitem"><span class="dot"></span><div><b>3 个租户开通进行中</b><small>辰星制造等待管理员接受邀请</small></div><button class="link" style="margin-left:auto" data-plat="tenants">查看 →</button></div><div class="todoitem"><span class="dot" style="background:#b07c2c"></span><div><b>1 个配额调整申请待审批</b><small>海川物流申请专有部署扩容</small></div><button class="link" style="margin-left:auto" data-plat="plans">审批 →</button></div><div class="todoitem"><span class="dot" style="background:#6997c3"></span><div><b>1 个临时访问申请待租户批准</b><small>汇智教育 · 索引队列排查</small></div><button class="link" style="margin-left:auto" data-plat="audit">处理 →</button></div></div></div><div class="card"><div class="cardhead"><div><h3>最近平台事件</h3><p>按影响租户数排序</p></div><button class="link" data-plat="health">平台健康 →</button></div><div class="tablewrap"><table class="table"><thead><tr><th>事件</th><th>影响租户</th><th>状态</th><th></th></tr></thead><tbody><tr class="clickable" data-drawer="incident" data-inc="INC-2041"><td class="titlecell">索引队列积压</td><td>汇智教育</td><td><span class="status s-amber">处置中</span></td><td>→</td></tr><tr class="clickable" data-drawer="incident" data-inc="INC-2039"><td class="titlecell">华东 1 网关延迟升高</td><td>6 个租户</td><td><span class="status s-green">已恢复</span></td><td>→</td></tr></tbody></table></div></div></div>
+  <div class="card"><div class="cardhead"><div><h3>租户健康摘要</h3><p>只展示用量与健康，不展示租户内容；进入详情查看生命周期与配额</p></div><button class="link" data-plat="tenants">全部租户 →</button></div><div class="tablewrap"><table class="table"><thead><tr><th>租户</th><th>套餐</th><th>本月会话</th><th>健康</th><th>状态</th><th></th></tr></thead><tbody><tr class="clickable" data-tenant="明远医疗"><td class="titlecell">明远医疗</td><td>企业版</td><td>21,600</td><td><span class="status s-green">正常</span></td><td><span class="status s-green">运行中</span></td><td>→</td></tr><tr class="clickable" data-tenant="海川物流"><td class="titlecell">海川物流</td><td>企业版</td><td>36,900</td><td><span class="status s-green">正常</span></td><td><span class="status s-green">运行中</span></td><td>→</td></tr><tr class="clickable" data-tenant="汇智教育"><td class="titlecell">汇智教育</td><td>成长版</td><td>4,150</td><td><span class="status s-amber">索引队列积压</span></td><td><span class="status s-green">运行中</span></td><td>→</td></tr></tbody></table></div></div>
+</section>
+
+<section class="platpage hidden" id="p-tenants">
+  <div class="pagehead"><div><div class="eyebrow">TENANT LIFECYCLE</div><h1>租户管理</h1><p>开通、运行、配额预警、暂停与停用各有独立流程；租户详情聚合该租户全部平台侧事实。</p></div><div class="actions"><button class="btn" data-toast="租户列表已导出">导出</button><button class="btn primary" data-plat="provision">＋ 开通租户</button></div></div>
+  <div class="toolbar"><input class="search" placeholder="搜索租户、管理员或区域"><select class="select"><option>全部状态</option><option>运行中</option><option>开通中</option><option>预警</option><option>停用</option></select><select class="select"><option>全部套餐</option><option>试点版</option><option>成长版</option><option>企业版</option></select><span class="mini" style="margin-left:auto">24 个租户 · 3 个开通中</span></div>
+  <div class="card"><div class="tablewrap"><table class="table"><thead><tr><th>租户</th><th>套餐</th><th>区域</th><th>产品客服</th><th>部署实例</th><th>本月会话</th><th>健康</th><th>状态</th><th></th></tr></thead><tbody id="platTenantRows"><tr class="clickable" data-tenant="星云科技"><td class="titlecell">星云科技</td><td>成长版</td><td>华东 1</td><td>2</td><td>3</td><td>8,420</td><td><span class="status s-amber">额度预警</span></td><td><span class="status s-green">运行中</span></td><td><button class="link" data-tenant="星云科技">详情 →</button></td></tr><tr class="clickable" data-tenant="明远医疗"><td class="titlecell">明远医疗</td><td>企业版</td><td>华东 1</td><td>3</td><td>5</td><td>21,600</td><td><span class="status s-green">正常</span></td><td><span class="status s-green">运行中</span></td><td><button class="link" data-tenant="明远医疗">详情 →</button></td></tr><tr class="clickable" data-tenant="海川物流"><td class="titlecell">海川物流</td><td>企业版</td><td>华北 2</td><td>4</td><td>6</td><td>36,900</td><td><span class="status s-green">正常</span></td><td><span class="status s-green">运行中</span></td><td><button class="link" data-tenant="海川物流">详情 →</button></td></tr><tr class="clickable" data-tenant="汇智教育"><td class="titlecell">汇智教育</td><td>成长版</td><td>华东 1</td><td>1</td><td>1</td><td>4,150</td><td><span class="status s-amber">索引积压</span></td><td><span class="status s-green">运行中</span></td><td><button class="link" data-tenant="汇智教育">详情 →</button></td></tr><tr class="clickable" data-tenant="辰星制造"><td class="titlecell">辰星制造</td><td>试点版</td><td>华东 1</td><td>1</td><td>1</td><td>1,280</td><td><span class="status s-green">正常</span></td><td><span class="status s-blue">开通中</span></td><td><button class="link" data-tenant="辰星制造">详情 →</button></td></tr></tbody></table></div></div>
+  <div class="grid cols3" style="margin-top:14px"><div class="card pad"><span class="tag blue">01 开通</span><h3 style="font-size:11px">申请 → 套餐/区域 → 邀请管理员 → 验收</h3><p class="mini">平台建租户与订阅，不代建客服与知识。</p></div><div class="card pad"><span class="tag green">02 运行</span><h3 style="font-size:11px">租户自助配置 → 发布 → 质量改进</h3><p class="mini">平台只看用量、健康与配额预警。</p></div><div class="card pad"><span class="tag amber">03 变更</span><h3 style="font-size:11px">配额调整 / 临时访问 / 停用与恢复</h3><p class="mini">每个变更都有申请、审批、生效、通知和审计。</p></div></div>
+</section>
+
+<section class="platpage hidden" id="p-tenant">
+  <div style="margin-bottom:12px"><button class="link" data-plat="tenants">← 返回租户列表</button></div><div class="notice" style="margin-bottom:12px">原型示例：租户详情以明远医疗数据演示；切换租户时只更新头部字段，配额、客服与事件数据未按租户重算。</div>
+  <div class="pagehead"><div><div class="eyebrow">TENANT DETAIL</div><h1 id="tdTitle">明远医疗</h1><p id="tdSub">企业版 · 华东 1 · 契约期 2026-01-01 至 2026-12-31 · 运行中</p></div><div class="actions"><button class="btn" data-modal="requestAccess">申请临时访问</button><button class="btn" data-modal="adjustQuota">调整配额</button><button class="btn" data-modal="suspendTenant">停用租户</button></div></div>
+  <div class="card producthero" style="margin-bottom:14px"><div class="product-id"><div class="producticon" style="background:#edf1fa;color:#526ba7">明</div><div><h2 id="tdHealth">运行正常</h2><p id="tdMeta">3 个产品客服 · 5 个部署实例 · 本月 21,600 会话 · 最近上报 3 分钟前</p></div></div><div class="actions"><span class="status s-green">● 运行中</span><span class="tag">企业版</span></div></div>
+  <div class="tabs" data-workview="tenantdetail"><button class="active" data-tab="td-overview">概览</button><button data-tab="td-quota">套餐与配额</button><button data-tab="td-health">使用与健康</button><button data-tab="td-access">访问与审计</button><button data-tab="td-history">开通与变更记录</button></div>
+  <div class="tabpane" id="td-overview"><div class="grid cols2"><div class="card pad"><div class="cardhead" style="padding:0"><div><h3>租户事实</h3><p>平台侧记录，不包含租户会话或知识内容</p></div></div><div class="divider"></div><div class="checkrow"><span class="mini">租户编号</span><div><b>tnt_my_0412</b><small>创建于 2026-01-01 · 平台运营 李</small></div></div><div class="checkrow"><span class="mini">管理员</span><div><b>王岚 · wl@mingyuan.io</b><small>已接受邀请 · 最近登录 今天 09:10</small></div></div><div class="checkrow"><span class="mini">区域</span><div><b>华东 1</b><small>专属部署可选 · 数据不出区域</small></div></div><div class="checkrow"><span class="mini">订阅</span><div><b>企业版 · 年度</b><small>2026-12-31 到期 · 自动续约未开启</small></div></div></div><div class="card pad"><div class="cardhead" style="padding:0"><div><h3>生命周期</h3><p>当前处于运行中</p></div></div><div class="divider"></div><div class="checkrow"><span class="check ok">✓</span><div><b>开通验收</b><small>2026-01-05 · 3 个产品客服上线</small></div></div><div class="checkrow"><span class="check ok">✓</span><div><b>本季度容量评估</b><small>当前用量 46% · 无需扩容</small></div></div><div class="checkrow"><span class="check warn">!</span><div><b>年度续约待确认</b><small>合同到期前 30 天提醒平台运营</small></div><button class="link" data-toast="已创建续约提醒">提醒</button></div></div></div></div>
+  <div class="tabpane hidden" id="td-quota"><div class="card" style="margin-bottom:14px"><div class="cardhead"><div><h3>套餐与用量</h3><p>额度按租户归集；超额软限并保留人工入口</p></div><span class="tag">企业版</span></div><div class="grid cols4" style="padding:0 18px 16px"><div><small class="mini">本月会话</small><b class="subcell">21,600 / 无限</b></div><div><small class="mini">模型点数</small><b class="subcell">18.4k / 30k</b></div><div><small class="mini">索引存储</small><b class="subcell">14 GB / 50 GB</b></div><div><small class="mini">部署实例</small><b class="subcell">5 / 10</b></div></div></div><div class="card"><div class="cardhead"><div><h3>配额变更记录</h3><p>每次调整记录申请人、审批人与生效时间</p></div><button class="btn small" data-modal="adjustQuota">调整配额</button></div><div class="tablewrap"><table class="table"><thead><tr><th>时间</th><th>项目</th><th>变更</th><th>审批</th><th>状态</th></tr></thead><tbody><tr><td>2026-11-20</td><td>模型点数</td><td>20k → 30k</td><td>平台运营 王</td><td><span class="status s-green">已生效</span></td></tr><tr><td>2026-08-12</td><td>部署实例</td><td>3 → 10</td><td>平台运营 李</td><td><span class="status s-green">已生效</span></td></tr></tbody></table></div></div></div>
+  <div class="tabpane hidden" id="td-health"><div class="grid cols2"><div class="card"><div class="cardhead"><div><h3>产品客服与部署</h3><p>平台只记录实例与构建，不读取会话内容</p></div><span class="tag">3 个客服</span></div><div class="tablewrap"><table class="table"><thead><tr><th>产品客服</th><th>部署实例</th><th>最新构建</th><th>健康</th></tr></thead><tbody><tr><td class="titlecell">明远 HIS 助手</td><td>3</td><td>5120</td><td><span class="status s-green">正常</span></td></tr><tr><td class="titlecell">明远药房助手</td><td>2</td><td>5120</td><td><span class="status s-green">正常</span></td></tr><tr><td class="titlecell">明远挂号助手</td><td>1</td><td>5088</td><td><span class="status s-amber">构建偏旧</span></td></tr></tbody></table></div></div><div class="card"><div class="cardhead"><div><h3>本月用量</h3><p>会话与模型点数按日汇总</p></div></div><div class="barlist"><div class="barrow"><span>会话</span><div class="track"><div class="fill" style="width:72%"></div></div><b>21.6k</b></div><div class="barrow"><span>模型点数</span><div class="track"><div class="fill" style="width:61%"></div></div><b>18.4k</b></div><div class="barrow"><span>索引存储</span><div class="track"><div class="fill" style="width:28%"></div></div><b>14 GB</b></div><div class="barrow"><span>工具调用</span><div class="track"><div class="fill amber" style="width:42%"></div></div><b>12.2k</b></div></div></div></div><div class="card" style="margin-top:14px"><div class="cardhead"><div><h3>影响该租户的平台事件</h3><p>事件处置会影响平台侧通知与配额判断</p></div><button class="link" data-plat="health">平台健康 →</button></div><div class="tablewrap"><table class="table"><thead><tr><th>事件</th><th>影响</th><th>状态</th><th></th></tr></thead><tbody><tr><td class="titlecell">华东 1 索引延迟</td><td>索引延迟约 12 分钟</td><td><span class="status s-green">已恢复</span></td><td><button class="link" data-drawer="incident" data-inc="INC-2039">详情</button></td></tr></tbody></table></div></div></div>
+  <div class="tabpane hidden" id="td-access"><div class="card" style="margin-bottom:14px"><div class="cardhead"><div><h3>临时访问授权</h3><p>平台访问租户内容必须经租户批准，限时且留痕</p></div><button class="btn small" data-modal="requestAccess">申请访问</button></div><div class="tablewrap"><table class="table"><thead><tr><th>申请</th><th>原因</th><th>范围</th><th>时限</th><th>状态</th></tr></thead><tbody id="tdAccessRows"><tr><td class="titlecell">ACC-2026-012</td><td>索引队列排查</td><td>索引任务与错误日志</td><td>30 分钟</td><td><span class="status s-green">已批准</span></td></tr><tr><td class="titlecell">ACC-2026-011</td><td>配额核对</td><td>用量汇总（非会话）</td><td>10 分钟</td><td><span class="status s-gray">已失效</span></td></tr></tbody></table></div></div><div class="card"><div class="cardhead"><div><h3>该租户的平台操作审计</h3><p>只追加；租户管理员可在租户工作台查看自身审计</p></div></div><div class="tablewrap"><table class="table"><thead><tr><th>时间</th><th>操作</th><th>执行人</th><th>结果</th></tr></thead><tbody><tr><td>今天 11:02</td><td>配额核对</td><td>平台运营 王</td><td><span class="status s-green">成功</span></td></tr><tr><td>11-20 10:20</td><td>调整配额</td><td>平台运营 王</td><td><span class="status s-green">成功</span></td></tr><tr><td>10-08 14:05</td><td>临时访问（已批准）</td><td>平台运营 李</td><td><span class="status s-green">已失效</span></td></tr></tbody></table></div></div></div>
+  <div class="tabpane hidden" id="td-history"><div class="card"><div class="cardhead"><div><h3>开通与变更记录</h3><p>从申请到验收的完整链路</p></div></div><div class="tablewrap"><table class="table"><thead><tr><th>时间</th><th>阶段</th><th>说明</th><th>执行人</th><th>状态</th></tr></thead><tbody><tr><td>2026-01-01</td><td>开通申请</td><td>企业版 · 华东 1 · 3 个产品</td><td>客户成功 赵</td><td><span class="status s-green">通过</span></td></tr><tr><td>2026-01-01</td><td>创建租户与订阅</td><td>tnt_my_0412</td><td>平台运营 李</td><td><span class="status s-green">完成</span></td></tr><tr><td>2026-01-02</td><td>管理员邀请</td><td>王岚 · 租户管理员</td><td>平台运营 李</td><td><span class="status s-green">已接受</span></td></tr><tr><td>2026-01-05</td><td>首次配置验收</td><td>3 个产品客服上线</td><td>租户管理员 王岚</td><td><span class="status s-green">验收通过</span></td></tr></tbody></table></div></div></div>
+</section>
+
+<section class="platpage hidden" id="p-provision">
+  <div style="margin-bottom:12px"><button class="link" data-plat="tenants">← 返回租户管理</button></div>
+  <div class="pagehead"><div><div class="eyebrow">TENANT PROVISIONING</div><h1>开通租户</h1><p>平台只创建租户、订阅与管理员邀请；客服、知识和渠道由租户首次配置完成。</p></div><div class="actions"><span class="status s-blue" id="provState">草稿</span><button class="btn" data-plat="tenants">取消</button></div></div>
+  <div class="wsteps" id="provSteps"></div>
+  <div class="card pad" id="provBody"></div>
+  <div class="card pad hidden" id="provDone"></div>
+</section>
+
+<section class="platpage hidden" id="p-plans">
+  <div class="pagehead"><div><div class="eyebrow">PLANS & QUOTA</div><h1>套餐与配额</h1><p>套餐定义上限，配额按租户调整；超额软限，不静默停服。</p></div><div class="actions"><button class="btn" data-toast="已打开套餐编辑器">编辑套餐</button><button class="btn primary" data-modal="adjustQuota">调整配额</button></div></div>
+  <div class="grid cols3" style="margin-bottom:15px"><div class="card pad"><div class="source"><span class="tag">试点版</span><span class="mini" style="margin-left:auto">2 个租户</span></div><h2 style="font-size:16px;margin:8px 0 4px">3 万会话 / 月</h2><p class="mini">1 个产品客服 · 1 个部署实例 · 社区支持</p></div><div class="card pad" style="border-color:#bcd6c7"><div class="source"><span class="tag blue">成长版</span><span class="mini" style="margin-left:auto">9 个租户</span></div><h2 style="font-size:16px;margin:8px 0 4px">12 万会话 / 月</h2><p class="mini">5 个产品客服 · 3 个部署实例 · 邮件支持</p></div><div class="card pad"><div class="source"><span class="tag green">企业版</span><span class="mini" style="margin-left:auto">13 个租户</span></div><h2 style="font-size:16px;margin:8px 0 4px">定制上限</h2><p class="mini">无限客服 · 专有部署 · SSO / 审计导出</p></div></div>
+  <div class="card"><div class="cardhead"><div><h3>租户配额</h3><p>调整需申请与审批；生效后通知租户管理员</p></div><span class="tag">按租户</span></div><div class="tablewrap"><table class="table"><thead><tr><th>租户</th><th>套餐</th><th>模型点数</th><th>索引存储</th><th>部署实例</th><th>本月用量</th><th>状态</th><th></th></tr></thead><tbody id="quotaRows"><tr><td class="titlecell">明远医疗</td><td>企业版</td><td>30k</td><td>50 GB</td><td>10</td><td>72%</td><td><span class="status s-green">正常</span></td><td><button class="link" data-modal="adjustQuota">调整</button></td></tr><tr><td class="titlecell">海川物流</td><td>企业版</td><td>40k</td><td>80 GB</td><td>12</td><td>88%</td><td><span class="status s-amber">调整审批中</span></td><td><button class="link" data-plat="audit">查看</button></td></tr><tr><td class="titlecell">星云科技</td><td>成长版</td><td>12k</td><td>20 GB</td><td>3</td><td>76%</td><td><span class="status s-amber">额度预警</span></td><td><button class="link" data-modal="adjustQuota">调整</button></td></tr></tbody></table></div></div>
+  <div class="grid cols2" style="margin-top:14px"><div class="card pad"><div class="cardhead" style="padding:0"><div><h3>超额策略</h3><p>按项目定义降级与通知</p></div></div><div class="divider"></div><div class="checkrow"><span class="check ok">✓</span><div><b>会话额度：软限</b><small>提前 7 天预警；超额保留人工与帮助入口</small></div></div><div class="checkrow"><span class="check ok">✓</span><div><b>索引/存储：排队</b><small>先完成高优先任务，不影响已发布客服</small></div></div><div class="checkrow"><span class="check warn">!</span><div><b>模型突发：租户级隔离</b><small>单租户突发不挤占其他租户</small></div></div></div><div class="card pad"><div class="cardhead" style="padding:0"><div><h3>配额调整链路</h3><p>每一步都有责任人与状态</p></div></div><div class="flow" style="margin:12px 0 4px"><span class="on">用量预警 / 租户申请</span><i>→</i><span>平台审批</span><i>→</i><span>额度生效</span><i>→</i><span>通知租户</span></div><p class="mini">审批人不能是申请人；变更写入平台审计，并向租户管理员发送通知。</p><button class="btn small" data-toast="已打开配额变更队列">查看变更队列</button></div></div>
+</section>
+
+<section class="platpage hidden" id="p-health">
+  <div class="pagehead"><div><div class="eyebrow">PLATFORM HEALTH</div><h1>平台健康</h1><p>依赖、队列与网关；每个事件都关联影响租户、通知与处置链路。</p></div><div class="actions"><span class="status s-green">整体正常</span><button class="btn" data-toast="平台健康报表已导出">导出</button></div></div>
+  <div class="grid cols4" style="margin-bottom:15px"><div class="card metric"><div class="label">模型依赖</div><strong style="font-size:19px">正常</strong><small>p95 2.1s</small></div><div class="card metric"><div class="label">索引队列</div><strong style="font-size:19px">38</strong><small>4 个租户待处理</small></div><div class="card metric"><div class="label">网关延迟</div><strong style="font-size:19px">420ms</strong><small>p95 · 华东 1</small></div><div class="card metric"><div class="label">错误率</div><strong style="font-size:19px">0.3%</strong><small>近 1 小时</small></div></div>
+  <div class="card"><div class="cardhead"><div><h3>事件</h3><p>按影响租户数与严重度排序；点击查看处置链路</p></div><select class="select"><option>全部状态</option><option>处置中</option><option>已恢复</option></select></div><div class="tablewrap"><table class="table"><thead><tr><th>事件</th><th>严重度</th><th>影响租户</th><th>开始</th><th>状态</th><th></th></tr></thead><tbody id="incidentRows"><tr class="clickable" data-drawer="incident" data-inc="INC-2041"><td class="titlecell">索引队列积压</td><td><span class="status s-amber">中</span></td><td>汇智教育</td><td>今天 10:12</td><td><span class="status s-amber">处置中</span></td><td>→</td></tr><tr class="clickable" data-drawer="incident" data-inc="INC-2039"><td class="titlecell">华东 1 网关延迟升高</td><td><span class="status s-red">高</span></td><td>6 个租户</td><td>今天 08:40</td><td><span class="status s-green">已恢复 09:35</span></td><td>→</td></tr><tr class="clickable" data-drawer="incident" data-inc="INC-2034"><td class="titlecell">模型供应商限流</td><td><span class="status s-amber">中</span></td><td>3 个租户</td><td>昨天 16:20</td><td><span class="status s-green">已恢复</span></td><td>→</td></tr></tbody></table></div></div>
+  <div class="grid cols2" style="margin-top:14px"><div class="card pad"><div class="cardhead" style="padding:0"><div><h3>事件处置链路</h3><p>从告警到复盘</p></div></div><div class="flow" style="margin:12px 0 4px"><span class="on">告警</span><i>→</i><span>影响面</span><i>→</i><span>通知租户</span><i>→</i><span>处置 / 恢复</span><i>→</i><span>复盘</span></div><p class="mini">通知模板由平台维护；租户管理员可在租户工作台看到对应系统通知。</p></div><div class="card pad"><div class="cardhead" style="padding:0"><div><h3>依赖与容量</h3><p>按区域查看</p></div></div><div class="divider"></div><div class="checkrow"><span class="check ok">✓</span><div><b>华东 1 · 网关与索引</b><small>队列 21 · 延迟 380ms</small></div></div><div class="checkrow"><span class="check warn">!</span><div><b>华北 2 · 索引队列</b><small>队列 17 · 2 个租户排队</small></div></div><div class="checkrow"><span class="check ok">✓</span><div><b>模型供应商 · 主备可用</b><small>限流阈值 82% · 未触发</small></div></div></div></div>
+</section>
+
+<section class="platpage hidden" id="p-audit">
+  <div class="pagehead"><div><div class="eyebrow">ACCESS & AUDIT</div><h1>审计与访问</h1><p>平台方访问租户内容需要租户批准与审批；所有操作只追加留痕。</p></div><div class="actions"><button class="btn" data-toast="审计日志已导出">导出审计</button><button class="btn primary" data-modal="requestAccess">＋ 申请临时访问</button></div></div>
+  <div class="tabs" data-workview="platformaudit"><button class="active" data-tab="pa-access">临时访问</button><button data-tab="pa-log">平台操作审计</button><button data-tab="pa-boundary">职责边界</button></div>
+  <div class="tabpane" id="pa-access"><div class="card"><div class="cardhead"><div><h3>临时访问申请</h3><p>租户批准 → 平台审批 → 限时生效 → 失效 → 审计</p></div><span class="tag">2 待处理</span></div><div class="tablewrap"><table class="table"><thead><tr><th>申请</th><th>租户</th><th>范围</th><th>原因</th><th>时限</th><th>状态</th><th></th></tr></thead><tbody id="accessRows"><tr><td class="titlecell">ACC-2026-014</td><td>汇智教育</td><td>索引任务与错误日志</td><td>索引队列积压排查</td><td>30 分钟</td><td><span class="status s-amber">待租户批准</span></td><td><button class="link" data-toast="已提醒租户管理员批准">提醒</button></td></tr><tr><td class="titlecell">ACC-2026-013</td><td>海川物流</td><td>用量汇总（非会话）</td><td>扩容评估</td><td>10 分钟</td><td><span class="status s-blue">待平台审批</span></td><td><button class="link" data-toast="已提交平台审批">审批</button></td></tr><tr><td class="titlecell">ACC-2026-012</td><td>明远医疗</td><td>索引任务与错误日志</td><td>索引排查</td><td>30 分钟</td><td><span class="status s-green">已批准 · 剩余 12 分钟</span></td><td><button class="link" data-toast="已打开操作窗口并记录审计">进入</button></td></tr></tbody></table></div></div><div class="card pad" style="margin-top:14px"><div class="cardhead" style="padding:0"><div><h3>访问链路</h3><p>任何跳过租户批准的访问都不允许</p></div></div><div class="flow" style="margin:12px 0 4px"><span class="on">发起申请</span><i>→</i><span>租户批准</span><i>→</i><span>平台审批</span><i>→</i><span>限时授权</span><i>→</i><span>操作留痕</span><i>→</i><span>自动失效</span></div><p class="mini">范围与时长最小化；到期自动回收；租户可在租户工作台查看访问记录。</p></div></div>
+  <div class="tabpane hidden" id="pa-log"><div class="card"><div class="cardhead"><div><h3>平台操作审计</h3><p>开通、配额、访问、停用等平台动作</p></div><span class="tag">只追加</span></div><div class="tablewrap"><table class="table"><thead><tr><th>时间</th><th>操作</th><th>租户</th><th>执行人</th><th>结果</th></tr></thead><tbody><tr><td>今天 11:02</td><td>配额核对</td><td>星云科技</td><td>平台运营 王</td><td><span class="status s-green">成功</span></td></tr><tr><td>今天 10:40</td><td>临时访问（待批）</td><td>汇智教育</td><td>平台运营 王</td><td><span class="status s-amber">待租户</span></td></tr><tr><td>今天 09:40</td><td>通知租户 · 事件</td><td>6 个租户</td><td>平台运营 王</td><td><span class="status s-green">已发送</span></td></tr><tr><td>昨天 16:20</td><td>开通租户</td><td>辰星制造</td><td>平台运营 李</td><td><span class="status s-blue">进行中</span></td></tr></tbody></table></div></div></div>
+  <div class="tabpane hidden" id="pa-boundary"><div class="card"><div class="cardhead"><div><h3>平台方与租户方边界</h3><p>两个控制台定位不同，数据访问默认隔离</p></div></div><div class="tablewrap"><table class="table"><thead><tr><th>能力</th><th>平台方</th><th>租户管理员</th></tr></thead><tbody><tr><td class="titlecell">租户开通 / 套餐 / 配额</td><td class="positive">✓</td><td>只读</td></tr><tr><td class="titlecell">成员与角色</td><td>—</td><td class="positive">✓</td></tr><tr><td class="titlecell">产品客服 / 知识 / 策略</td><td>默认不可见</td><td class="positive">✓</td></tr><tr><td class="titlecell">会话与客户数据</td><td>需授权与审批</td><td class="positive">✓</td></tr><tr><td class="titlecell">数据导出 / 删除</td><td>审批与执行审计</td><td>发起</td></tr><tr><td class="titlecell">模型 / 密钥 / 部署区域</td><td class="positive">✓</td><td>按套餐选择</td></tr></tbody></table></div></div></div>
+</section>
+
+</div></main></div>
+<div class="drawerback hidden" id="drawer"><aside class="drawer" role="dialog" aria-modal="true" aria-labelledby="drawerTitle"><div class="drawerhead"><div><h3 id="drawerTitle"></h3><p id="drawerSub"></p></div><button class="close" data-drawer-close aria-label="关闭">×</button></div><div class="drawerbody" id="drawerBody"></div><div class="drawerfoot" id="drawerFoot"></div></aside></div>
+<div class="modalback hidden" id="modal"><div class="modal"><div class="modalhead"><h3 id="modalTitle">创建产品客服</h3><button class="close" data-close>×</button></div><div class="modalbody" id="modalBody"></div></div></div><div class="toast" id="toast"></div>
+<script>
+function toast(msg){const t=document.getElementById('toast');t.textContent=msg;t.classList.add('show');clearTimeout(window.toastTimer);window.toastTimer=setTimeout(()=>t.classList.remove('show'),2300)}
+function setModal(title,html,wide){const box=document.querySelector('#modal .modal');box.classList.toggle('wide',!!wide);document.getElementById('modalTitle').textContent=title;document.getElementById('modalBody').innerHTML=html;document.getElementById('modal').classList.remove('hidden')}
+function closeModal(){document.querySelector('#modal .modal').classList.remove('wide');document.getElementById('modal').classList.add('hidden')}
+let lastDrawerTrigger=null;
+function openDrawer(title,sub,body,foot){document.getElementById('drawerTitle').textContent=title;document.getElementById('drawerSub').textContent=sub||'';document.getElementById('drawerBody').innerHTML=body;document.getElementById('drawerFoot').innerHTML=foot||'';document.getElementById('drawer').classList.remove('hidden');document.querySelector('.drawer .close').focus()}
+function closeDrawer(){const d=document.getElementById('drawer');if(d.classList.contains('hidden'))return;d.classList.add('hidden');if(lastDrawerTrigger&&document.body.contains(lastDrawerTrigger))lastDrawerTrigger.focus();lastDrawerTrigger=null}
+function drawerContent(key,trg){
+  if(key==='incident'){const id=trg?.dataset.inc||'INC-2041';return ['事件 '+id,'平台事件 · 处置链路','<div class="mini" style="margin-bottom:10px"><span class="status s-amber">处置中</span> <span class="tag">影响 1 个租户</span></div><h3 style="font-size:11px;margin:0">时间线</h3><div class="checkrow"><span class="tag">10:12</span><div><b>告警：索引队列 > 20</b><small>华东 1 · 汇智教育</small></div></div><div class="checkrow"><span class="tag">10:15</span><div><b>影响面确认</b><small>索引延迟约 12 分钟 · 线上回答不受影响</small></div></div><div class="checkrow"><span class="tag">10:20</span><div><b>通知租户管理员</b><small>租户工作台系统通知 + 邮件</small></div></div><div class="checkrow"><span class="tag">10:28</span><div><b>处置：切回上次可用索引</b><small>队列重试中</small></div></div><div class="divider"></div><p class="mini">复盘未完成；恢复后需记录根因并检查租户可见提示。</p>','<button class="btn small" data-toast="已向租户发送事件通知">通知租户</button><button class="btn small" data-toast="已标记恢复；进入复盘">标记恢复</button><button class="btn primary small" data-toast="已创建复盘任务">创建复盘</button>'];}
+  return null;
+}
+function openModal(type){closeDrawer();if(type==='adjustQuota')return openAdjustQuota();if(type==='requestAccess')return openRequestAccess();if(type==='suspendTenant')return openSuspendTenant();}
+function openAdjustQuota(){setModal('调整租户配额',`<div class="field"><label>租户</label><select><option>明远医疗</option><option>星云科技</option><option>海川物流</option></select></div><div class="grid cols2" style="margin-top:12px"><div class="field"><label>项目</label><select><option>模型点数</option><option>索引存储</option><option>部署实例</option></select></div><div class="field"><label>新额度</label><input placeholder="例如 40k"></div></div><div class="field" style="margin-top:12px"><label>生效时间</label><select><option>批准后立即生效</option><option>下个计费周期</option></select></div><div class="field" style="margin-top:12px"><label>原因</label><textarea placeholder="租户申请或容量预警说明…"></textarea></div><div class="notice" style="margin-top:12px">申请人与审批人不能相同；生效后通知租户管理员并写入平台审计。</div><div class="actions" style="justify-content:flex-end;margin-top:14px"><button class="btn" data-close>取消</button><button class="btn primary" data-quota-apply>提交审批</button></div>`,true)}
+function openRequestAccess(){setModal('申请临时访问',`<div class="field"><label>租户</label><select id="accTenant"><option>明远医疗</option><option>汇智教育</option><option>海川物流</option></select></div><div class="grid cols2" style="margin-top:12px"><div class="field"><label>范围</label><select id="accScope"><option>索引任务与错误日志</option><option>用量汇总（非会话）</option><option>配置快照</option></select></div><div class="field"><label>时限</label><select id="accTime"><option>10 分钟</option><option>30 分钟</option><option>2 小时</option></select></div></div><div class="field" style="margin-top:12px"><label>原因</label><textarea placeholder="说明为什么需要访问租户内容…"></textarea></div><div class="notice" style="margin-top:12px">必须经租户管理员批准；平台审批后限时生效，到期自动失效并留痕。</div><div class="actions" style="justify-content:flex-end;margin-top:14px"><button class="btn" data-close>取消</button><button class="btn primary" data-access-apply>提交申请</button></div>`,true)}
+function openSuspendTenant(){setModal('停用租户',`<div class="notice">停用是独立流程：影响评估 → 通知与宽限 → 停用 → 数据保留 → 可恢复。</div><div class="checkrow" style="margin-top:10px"><span class="check warn">!</span><div><b>影响：3 个产品客服、5 个部署实例</b><small>Session 将被拒绝；帮助中心与人工入口同时停用</small></div></div><div class="field" style="margin-top:12px"><label>宽限期</label><select><option>7 天（推荐）</option><option>14 天</option><option>立即停用</option></select></div><div class="field" style="margin-top:12px"><label>数据保留</label><select><option>保留 180 天只读导出</option><option>保留 90 天</option></select></div><div class="actions" style="justify-content:flex-end;margin-top:14px"><button class="btn" data-close>取消</button><button class="btn primary" data-suspend-confirm>创建停用流程</button></div>`,true)}
+const PLATNAMES={overview:'平台概览',tenants:'租户管理',tenant:'租户详情',provision:'租户管理 · 开通租户',plans:'套餐与配额',health:'平台健康',audit:'审计与访问'};
+const TDATA={
+ '星云科技':{plan:'成长版',region:'华东 1',status:'运行中',meta:'2 个产品客服 · 3 个部署实例 · 本月 8,420 会话 · 1 项额度预警'},
+ '明远医疗':{plan:'企业版',region:'华东 1',status:'运行中',meta:'3 个产品客服 · 5 个部署实例 · 本月 21,600 会话 · 最近上报 3 分钟前'},
+ '海川物流':{plan:'企业版',region:'华北 2',status:'运行中',meta:'4 个产品客服 · 6 个部署实例 · 本月 36,900 会话'},
+ '汇智教育':{plan:'成长版',region:'华东 1',status:'运行中',meta:'1 个产品客服 · 1 个部署实例 · 索引队列积压'},
+ '辰星制造':{plan:'试点版',region:'华东 1',status:'开通中',meta:'0 个产品客服 · 0 个部署实例 · 等待管理员接受邀请'}
+};
+function platShow(id,push=true){
+  if(!document.getElementById('p-'+id))id='overview';
+  if(id==='provision')renderProvision();
+  document.querySelectorAll('.platpage').forEach(p=>p.classList.toggle('hidden',p.id!=='p-'+id));
+  document.querySelectorAll('#platformShell .nav [data-plat]').forEach(b=>b.classList.toggle('active',b.dataset.plat===id||((id==='tenant'||id==='provision')&&b.dataset.plat==='tenants')));
+  const crumb=document.getElementById('platCrumb');if(crumb)crumb.textContent=PLATNAMES[id]||id;
+  if(push)history.pushState({plat:id},'','#platform-'+id);
+  window.scrollTo({top:0,behavior:'smooth'});
+}
+function openTenant(name){
+  const d=TDATA[name]||TDATA['明远医疗'];
+  document.getElementById('tdTitle').textContent=name;
+  document.getElementById('tdSub').textContent=d.plan+' · '+d.region+' · 契约期 2026-01-01 至 2026-12-31 · '+d.status;
+  document.getElementById('tdHealth').textContent=d.status==='运行中'?'运行正常':'开通中';
+  document.getElementById('tdMeta').textContent=d.meta;
+  platShow('tenant');
+  document.querySelector('[data-tab="td-overview"]')?.click();
+}
+const PROV={step:1,done:false,data:{name:'远山数据',industry:'数据服务',contact:'周宁',email:'admin@yuanshan.io',plan:'成长版',region:'华东 1',admin:'admin@yuanshan.io',products:'2'}};
+function provCollect(){document.querySelectorAll('#provBody [data-prov-field]').forEach(el=>{PROV.data[el.dataset.provField]=el.value})}
+function renderProvision(){
+  if(!document.getElementById('provSteps'))return;
+  const done=document.getElementById('provDone'),bodyBox=document.getElementById('provBody');
+  if(PROV.done){bodyBox.classList.add('hidden');done.classList.remove('hidden');return}
+  bodyBox.classList.remove('hidden');done.classList.add('hidden');
+  const steps=['租户与联系人','套餐与区域','管理员邀请','确认开通'];
+  document.getElementById('provSteps').innerHTML=steps.map((n,i)=>`<span class="${i+1===PROV.step?'on':(i+1<PROV.step?'done':'')}">${i+1} ${n}</span>`).join('');
+  const d=PROV.data;let body='';
+  if(PROV.step===1)body=`<div class="grid cols2"><div class="field"><label>租户名称</label><input data-prov-field="name" value="${d.name}"></div><div class="field"><label>行业</label><input data-prov-field="industry" value="${d.industry}"></div></div><div class="grid cols2" style="margin-top:12px"><div class="field"><label>联系人</label><input data-prov-field="contact" value="${d.contact}"></div><div class="field"><label>联系邮箱</label><input data-prov-field="email" value="${d.email}"></div></div>`;
+  if(PROV.step===2)body=`<div class="grid cols2"><div class="field"><label>套餐</label><select data-prov-field="plan"><option>试点版</option><option selected>成长版</option><option>企业版</option></select></div><div class="field"><label>区域</label><select data-prov-field="region"><option>华东 1</option><option>华北 2</option><option>专有部署</option></select></div></div><div class="field" style="margin-top:12px"><label>预计产品客服数</label><input data-prov-field="products" value="${d.products}"></div><div class="notice" style="margin-top:12px">套餐与区域决定配额基线；专有部署需要单独评估交付周期。</div>`;
+  if(PROV.step===3)body=`<div class="field"><label>租户管理员邮箱</label><input data-prov-field="admin" value="${d.admin}"></div><div class="checkrow" style="margin-top:10px"><span class="check ok">✓</span><div><b>租户管理员</b><small>接受邀请后可创建成员、产品与知识；平台方不代建内容</small></div></div><div class="notice" style="margin-top:12px">邀请 7 天内有效；未接受前租户状态保持开通中。</div>`;
+  if(PROV.step===4)body=`<div class="checkrow"><span class="mini">租户</span><div><b>${d.name} · ${d.industry}</b><small>${d.contact} · ${d.email}</small></div></div><div class="checkrow"><span class="mini">套餐 / 区域</span><div><b>${d.plan} · ${d.region}</b><small>预计 ${d.products} 个产品客服</small></div></div><div class="checkrow"><span class="mini">管理员</span><div><b>${d.admin}</b><small>租户管理员 · 邀请待接受</small></div></div><div class="checkrow"><span class="check ok">✓</span><div><b>平台边界</b><small>平台只创建租户、订阅与邀请；不读取租户内容</small></div></div><div class="notice" style="margin-top:12px">开通后进入“开通中”，租户完成首次配置与验收后转为“运行中”。</div>`;
+  bodyBox.innerHTML=body+`<div class="actions" style="justify-content:space-between;margin-top:16px"><button class="btn small" data-plat="tenants">保存并退出</button><div class="actions">${PROV.step>1?'<button class="btn" data-prov="prev">上一步</button>':''}<button class="btn primary" data-prov="${PROV.step===4?'submit':'next'}">${PROV.step===4?'确认开通':'下一步'}</button></div></div>`;
+}
+function provAction(a){
+  provCollect();
+  if(a==='next'){if(!PROV.data.name||!PROV.data.admin){toast('请填写租户名称与管理员邮箱');return}if(PROV.step<4)PROV.step++;renderProvision();return}
+  if(a==='prev'){if(PROV.step>1)PROV.step--;renderProvision();return}
+  if(a==='submit'){provSubmit()}
+}
+function provSubmit(){
+  const d=PROV.data,name=d.name;
+  const tr=document.createElement('tr');tr.className='clickable';tr.dataset.tenant=name;
+  tr.innerHTML='<td class="titlecell">'+name+'</td><td>'+d.plan+'</td><td>'+d.region+'</td><td>0</td><td>0</td><td>0</td><td><span class="status s-green">正常</span></td><td><span class="status s-blue">开通中</span></td><td><button class="link" data-tenant="'+name+'">详情 →</button></td>';
+  document.getElementById('platTenantRows').append(tr);
+  TDATA[name]={plan:d.plan,region:d.region,status:'开通中',meta:'0 个产品客服 · 0 个部署实例 · 等待管理员接受邀请'};
+  PROV.done=true;
+  const state=document.getElementById('provState');if(state)state.textContent='开通任务进行中';
+  document.getElementById('provDone').innerHTML='<div class="source"><span class="check ok">✓</span><div><b style="font-size:12px">租户已创建 · tnt_ys_0921</b><small class="subcell">'+name+' · '+d.plan+' · '+d.region+' · 管理员邀请已发送</small></div></div><div class="divider"></div><div class="checkrow"><span class="mini">下一步 1</span><div><b>管理员接受邀请并登录租户工作台</b><small>7 天内有效</small></div></div><div class="checkrow"><span class="mini">下一步 2</span><div><b>租户创建产品客服与知识</b><small>平台不代建</small></div></div><div class="checkrow"><span class="mini">下一步 3</span><div><b>首次配置验收</b><small>验收后租户状态转为运行中</small></div></div><div class="actions" style="margin-top:14px"><button class="btn" data-plat="tenants">返回租户列表</button><button class="btn primary" data-tenant="'+name+'">进入租户详情 →</button></div>';
+  renderProvision();
+  toast('租户已创建；管理员邀请已发送');
+}
+document.addEventListener('click',e=>{
+  const pl=e.target.closest('[data-plat]');
+  if(pl){platShow(pl.dataset.plat);return}
+  const tn=e.target.closest('[data-tenant]');
+  if(tn){openTenant(tn.dataset.tenant);return}
+  const pv=e.target.closest('[data-prov]');
+  if(pv){provAction(pv.dataset.prov);return}
+  const tab=e.target.closest('[data-tab]');
+  if(tab){const bar=tab.closest('[data-workview]')||tab.parentElement,scope=bar.parentElement||document;bar.querySelectorAll('[data-tab]').forEach(x=>x.classList.toggle('active',x===tab));[...scope.children].filter(x=>x.classList.contains('tabpane')).forEach(x=>x.classList.toggle('hidden',x.id!==tab.dataset.tab))}
+  const dr=e.target.closest('[data-drawer]');
+  if(dr){lastDrawerTrigger=dr;const c=drawerContent(dr.dataset.drawer,dr);if(c)openDrawer(c[0],c[1],c[2],c[3]);return}
+  if(e.target.closest('[data-drawer-close]')||e.target.id==='drawer'){closeDrawer();return}
+  if(e.target.closest('[data-quota-apply]')){closeModal();toast('配额调整已提交审批；批准后生效并通知租户');return}
+  if(e.target.closest('[data-access-apply]')){const t=document.getElementById('accTenant').value,s=document.getElementById('accScope').value,m=document.getElementById('accTime').value;const tr=document.createElement('tr');tr.innerHTML='<td class="titlecell">ACC-2026-015</td><td>'+t+'</td><td>'+s+'</td><td>临时访问</td><td>'+m+'</td><td><span class="status s-amber">待租户批准</span></td><td><button class="link" data-toast="已提醒租户管理员批准">提醒</button></td>';document.getElementById('accessRows').append(tr);closeModal();toast('访问申请已提交；等待租户批准与平台审批');return}
+  if(e.target.closest('[data-suspend-confirm]')){closeModal();toast('停用流程已创建：影响评估 → 通知与宽限 → 停用 → 数据保留');return}
+  const modal=e.target.closest('[data-modal]');
+  if(modal){openModal(modal.dataset.modal);return}
+  if(e.target.closest('[data-close]')){closeModal();return}
+  const tb=e.target.closest('[data-toast]');
+  if(tb){toast(tb.dataset.toast)}
+});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeModal();closeDrawer();}});
+window.addEventListener('popstate',()=>{const h=location.hash,id=h.startsWith('#platform-')?h.replace('#platform-',''):'overview';platShow(id,false)});
+const initHash=location.hash.startsWith('#platform-')?location.hash.replace('#platform-',''):'overview';
+platShow(initHash,false);
+history.replaceState({plat:initHash},'','#platform-'+initHash);
+</script>
+</body></html>
