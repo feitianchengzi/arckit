@@ -2,6 +2,7 @@ package handler
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -267,7 +268,19 @@ func processWithAgent(c *gin.Context, db *gorm.DB, projectID, feedbackID uint, q
 	return processWithAgentTurn(c, db, projectID, feedbackID, query, history, conversationID, imageUrls, nil)
 }
 
+func processWithAgentContext(ctx context.Context, db *gorm.DB, projectID, feedbackID uint, query string, history []AgentMessageRecord, conversationID string, imageUrls []string) (*AgentResponse, error) {
+	return processWithAgentTurnContext(ctx, db, projectID, feedbackID, query, history, conversationID, imageUrls, nil)
+}
+
 func processWithAgentTurn(c *gin.Context, db *gorm.DB, projectID, feedbackID uint, query string, history []AgentMessageRecord, conversationID string, imageUrls []string, turn *agentTurnReceipt) (*AgentResponse, error) {
+	ctx := context.Background()
+	if c != nil && c.Request != nil {
+		ctx = c.Request.Context()
+	}
+	return processWithAgentTurnContext(ctx, db, projectID, feedbackID, query, history, conversationID, imageUrls, turn)
+}
+
+func processWithAgentTurnContext(ctx context.Context, db *gorm.DB, projectID, feedbackID uint, query string, history []AgentMessageRecord, conversationID string, imageUrls []string, turn *agentTurnReceipt) (*AgentResponse, error) {
 	if turn != nil && turn.ShouldInterrupt() {
 		return nil, errAgentTurnInterrupted
 	}
@@ -303,7 +316,8 @@ func processWithAgentTurn(c *gin.Context, db *gorm.DB, projectID, feedbackID uin
 	// 按项目解析 OpenHands 工作区（RepoPath > clone 落点 > OH_WORKSPACE_DIR），
 	// 避免不同项目共用同一份代码副本。
 	workingDir := resolveProjectWorkspaceDir(db, projectID)
-	return callOpenHandsAgentForChatTurn(c, agent, query, conversationID, history, imageUrls, workingDir, turn)
+	agent.requestContext = ctx
+	return callOpenHandsAgentForChatTurn(nil, agent, query, conversationID, history, imageUrls, workingDir, turn)
 }
 
 // callOpenHandsAgentForChat 调用 OpenHands Agent 进行对话（真实契约）。

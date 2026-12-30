@@ -197,6 +197,7 @@ func Migrate(db *gorm.DB) error {
 		&models.FeedbackTaskLink{},
 		&models.SupportTurn{},
 		&models.AgentTurn{},
+		&models.MCPFeedbackDraft{},
 		&models.FeedbackConclusion{},
 		&models.FeedbackConclusionResponse{},
 		&models.ProjectFeedbackAccessKey{},
@@ -378,6 +379,16 @@ func ValidateRuntimeSchema(db *gorm.DB) error {
 		if !migrator.HasIndex(&models.FeedbackSubscription{}, "uniq_feedback_subscription_project_user") ||
 			!migrator.HasIndex(&models.FeedbackEmailDelivery{}, "uniq_feedback_email_delivery_message_user") {
 			return fmt.Errorf("feedback email notification indexes are missing; run the migrate command before enabling FEEDBACK_EMAIL_NOTIFICATIONS_ENABLED")
+		}
+	}
+	if os.Getenv("WORKSHOP_MCP_ENABLED") == "true" {
+		for _, column := range []string{"id", "project_id", "custom_user_id", "request_hash", "payload", "expires_at", "submitted_feedback_id"} {
+			if !migrator.HasColumn(&models.MCPFeedbackDraft{}, column) {
+				return fmt.Errorf("required MCP draft column %s is missing; run the migrate command before enabling WORKSHOP_MCP_ENABLED", column)
+			}
+		}
+		if !migrator.HasIndex(&models.MCPFeedbackDraft{}, "idx_mcp_draft_customer") {
+			return fmt.Errorf("required MCP customer scope index is missing; run the migrate command before enabling WORKSHOP_MCP_ENABLED")
 		}
 	}
 	openHandsEnabled, _ := strconv.ParseBool(strings.TrimSpace(os.Getenv("OPENHANDS_ENABLED")))

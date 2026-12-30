@@ -83,74 +83,8 @@ func CreateFeedbackFromSession(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, response.NewErrorResponse(response.CodeDatabaseNotInit, "数据库连接未初始化", nil))
 		return
 	}
-	shortID, err := ensureFeedbackShortID(db, "")
+	feedback, initialMessage, replay, err := createSessionFeedback(db.WithContext(c.Request.Context()), scope, req, data, attachments)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, response.NewErrorResponse(response.CodeFeedbackCreateFailed, "生成短 ID 失败: "+err.Error(), nil))
-		return
-	}
-
-	customUserID := scope.CustomUserID
-	feedback := models.Feedback{
-		ProjectID:    scope.ProjectID,
-		ShortID:      shortID,
-		Title:        req.Title,
-		Content:      req.Content,
-		Status:       feedbackStatusFromData(data, models.FeedbackStatusPending),
-		CustomUserID: &customUserID,
-		Data:         data,
-	}
-	var initialMessage models.FeedbackMessage
-	replay := false
-	if err := db.Transaction(func(tx *gorm.DB) error {
-		receiptID, existingRequest, err := lockFeedbackRequest(tx, scope.ProjectID, scope.CustomUserID, req.ClientRequestID, req)
-		if err != nil {
-			return err
-		}
-		if existingRequest != nil {
-			existing := existingRequest
-			feedback = *existing
-			replay = true
-			return nil
-		}
-
-		existing, err := lockConversationForFeedback(tx, req.ConversationID, scope.ProjectID, scope.CustomUserID)
-		if err != nil {
-			return err
-		}
-		if existing != nil {
-			feedback = *existing
-			replay = true
-			return finishFeedbackRequest(tx, receiptID, feedback.ID)
-		}
-		if err := tx.Create(&feedback).Error; err != nil {
-			if isUniqueViolation(err, "uniq_feedback_short_id") {
-				return errFeedbackShortIDExists
-			}
-			return err
-		}
-		initialMessage, err = createFeedbackMessageRecord(
-			tx,
-			feedback,
-			models.FeedbackMessageSenderCustomer,
-			nil,
-			&customUserID,
-			nil,
-			models.FeedbackMessageTypeText,
-			req.Content,
-			initialFeedbackMessageMetadata(false),
-			attachments,
-		)
-		if err != nil {
-			return err
-		}
-		if err := linkStandaloneConversationToFeedback(tx, req.ConversationID, feedback.ID, scope.ProjectID, scope.CustomUserID); err != nil {
-			return err
-		}
-		if err := finishFeedbackRequest(tx, receiptID, feedback.ID); err != nil {
-			return err
-		}
-		return createFeedbackNotificationsForMessage(tx, feedback, initialMessage)
-	}); err != nil {
 		if errors.Is(err, errConversationCreationScope) {
 			c.JSON(http.StatusForbidden, response.NewErrorResponse(response.CodeFeedbackNoPermission, err.Error(), nil))
 			return

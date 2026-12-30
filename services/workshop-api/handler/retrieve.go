@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -63,23 +64,24 @@ type RetrievalHit struct {
 
 // OpenHandsAgent OpenHands Agent Server 配置
 type OpenHandsAgent struct {
-	ID                  uint      `json:"id" gorm:"primaryKey;autoIncrement"`
-	ProjectID           uint      `json:"project_id" gorm:"not null;index"`
-	URL                 string    `json:"url" gorm:"type:varchar(500);not null"`
-	APIKey              string    `json:"-" gorm:"type:varchar(500);not null"`
-	Status              string    `json:"status" gorm:"type:varchar(32);not null;default:'active'"`
-	LLMModel            string    `json:"llm_model" gorm:"type:varchar(200);default:'anthropic/claude-sonnet-4-5-20250929'"`
-	LLMAPIKeyEncrypted  string    `json:"-" gorm:"type:text;not null;default:''"`
-	LLMBaseURL          string    `json:"llm_base_url" gorm:"type:varchar(500);not null;default:''"`
-	LLMTemperature      float64   `json:"llm_temperature" gorm:"default:0.0"`
-	MaxIterations       int       `json:"max_iterations" gorm:"default:50"`
-	ConfidenceThreshold float64   `json:"confidence_threshold" gorm:"default:0.75"`
-	TimeoutMs           int       `json:"timeout_ms" gorm:"default:10000"`
-	PersonaFile         string    `json:"persona_file" gorm:"type:varchar(500)"`
-	SandboxRuntime      string    `json:"sandbox_runtime" gorm:"type:varchar(32);default:'docker'"`
-	SandboxBaseImage    string    `json:"sandbox_base_image" gorm:"type:varchar(500);default:'ghcr.io/openhands/agent-server:latest-python'"`
-	CreatedAt           time.Time `json:"created_at" gorm:"autoCreateTime"`
-	UpdatedAt           time.Time `json:"updated_at" gorm:"autoUpdateTime"`
+	requestContext      context.Context // Request-local cancellation; never persisted.
+	ID                  uint            `json:"id" gorm:"primaryKey;autoIncrement"`
+	ProjectID           uint            `json:"project_id" gorm:"not null;index"`
+	URL                 string          `json:"url" gorm:"type:varchar(500);not null"`
+	APIKey              string          `json:"-" gorm:"type:varchar(500);not null"`
+	Status              string          `json:"status" gorm:"type:varchar(32);not null;default:'active'"`
+	LLMModel            string          `json:"llm_model" gorm:"type:varchar(200);default:'anthropic/claude-sonnet-4-5-20250929'"`
+	LLMAPIKeyEncrypted  string          `json:"-" gorm:"type:text;not null;default:''"`
+	LLMBaseURL          string          `json:"llm_base_url" gorm:"type:varchar(500);not null;default:''"`
+	LLMTemperature      float64         `json:"llm_temperature" gorm:"default:0.0"`
+	MaxIterations       int             `json:"max_iterations" gorm:"default:50"`
+	ConfidenceThreshold float64         `json:"confidence_threshold" gorm:"default:0.75"`
+	TimeoutMs           int             `json:"timeout_ms" gorm:"default:10000"`
+	PersonaFile         string          `json:"persona_file" gorm:"type:varchar(500)"`
+	SandboxRuntime      string          `json:"sandbox_runtime" gorm:"type:varchar(32);default:'docker'"`
+	SandboxBaseImage    string          `json:"sandbox_base_image" gorm:"type:varchar(500);default:'ghcr.io/openhands/agent-server:latest-python'"`
+	CreatedAt           time.Time       `json:"created_at" gorm:"autoCreateTime"`
+	UpdatedAt           time.Time       `json:"updated_at" gorm:"autoUpdateTime"`
 }
 
 func (OpenHandsAgent) TableName() string {

@@ -168,3 +168,9 @@ V2 SDK 通过 WebSocket 接收客服回复的实时推送（`feedback.message.cr
 先确认诉求类型，再采用不同的信息完整性规则。故障保留位置、现象、期望、复现步骤、环境、影响的校验。新需求必须明确所属模块、需求描述、期望结果、目标用户、使用场景、业务目标和当前痛点；当前流程、影响、频率、预期收益、替代办法、约束也会询问，允许客户明确标记待确认。新需求不要求故障复现或浏览器环境。
 
 接口新增 `target_users`、`current_workflow`、`pain_points`、`expected_benefit`、`constraints`；`reproduction_steps` 在 feature 类型表示使用场景。结构化提交必须包含有效 `request_type`。类型切换后重新计算缺失项，编辑后重新确认。字段采用客户原话证据跨轮合并；信息齐备仅代表可供核对，不代表需求已受理或已评定合理性。
+
+## 10. 已有 Agent 的 MCP 接入
+
+已有 Agent 的外部 App 可使用 `POST /{service}/v2/feedback/mcp` 接入产品咨询、反馈草稿、确认提交与进展查询。沿用短期 Feedback Session，由可信网关注入项目/客户范围；普通 App 仍使用本文 SDK 路径。
+
+MCP 默认关闭，工具参数不能覆盖用户身份。配套协议位于 `docs/product-space/迭代版本/【4】20261230/skills/arckit-feedback-mcp/`；方案、参数、认证、迁移与灰度步骤见 [智能客服 Skill over MCP 迭代](../product-space/迭代版本/【4】20261230/README.md)。

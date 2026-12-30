@@ -2,6 +2,7 @@ package router
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -118,5 +119,21 @@ func TestProjectDetailRoutesSupportAuthenticatedDeepLinks(t *testing.T) {
 		base := "/workshop/" + version
 		requireRoute(t, engine, http.MethodGet, base+"/user/projects/:id")
 		requireRoute(t, engine, http.MethodGet, base+"/apikey/projects/:id")
+	}
+}
+
+func TestMCPIsOnlyExposedOnV2FeedbackScope(t *testing.T) {
+	t.Setenv("WORKSHOP_MCP_ENABLED", "false")
+	gin.SetMode(gin.TestMode)
+	engine := SetupRouter("workshop")
+	requireRoute(t, engine, http.MethodPost, "/workshop/v2/feedback/mcp")
+	for _, path := range []string{"/workshop/v1/feedback/mcp", "/workshop/v2/public/mcp", "/workshop/v2/user/mcp", "/workshop/v2/apikey/mcp"} {
+		forbidRoute(t, engine, http.MethodPost, path)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/workshop/v2/feedback/mcp", nil)
+	w := httptest.NewRecorder()
+	engine.ServeHTTP(w, req)
+	if w.Code != 404 {
+		t.Fatalf("disabled endpoint status=%d", w.Code)
 	}
 }

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Feedback MCP"
+  short_description: "接入产品客服问答、用户确认反馈与处理进展查询的 MCP 能力"
+  default_prompt: "使用 $arckit-feedback-mcp 接入客服 MCP，依据来源回答产品问题，核对草稿并取得用户确认后提交反馈，保留真实回执。"

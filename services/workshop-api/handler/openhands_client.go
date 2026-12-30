@@ -2,6 +2,7 @@ package handler
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -215,6 +216,18 @@ func ohAgentTimeout(agent *OpenHandsAgent) time.Duration {
 // timeout<=0 时使用 ohDefaultRequestTimeout；创建会话/续发消息应传 ohAgentTimeout(agent)，
 // 避免长任务被固定 30s 客户端超时切断。
 func ohRequest(method, url, apiKey string, payload interface{}, timeout time.Duration) (int, []byte, error) {
+	return ohRequestContext(context.Background(), method, url, apiKey, payload, timeout)
+}
+func ohContext(agent *OpenHandsAgent) context.Context {
+	if agent != nil && agent.requestContext != nil {
+		return agent.requestContext
+	}
+	return context.Background()
+}
+func ohRequestForAgent(agent *OpenHandsAgent, method, url, apiKey string, payload interface{}, timeout time.Duration) (int, []byte, error) {
+	return ohRequestContext(ohContext(agent), method, url, apiKey, payload, timeout)
+}
+func ohRequestContext(ctx context.Context, method, url, apiKey string, payload interface{}, timeout time.Duration) (int, []byte, error) {
 	var body io.Reader
 	if payload != nil {
 		data, err := json.Marshal(payload)
@@ -224,7 +237,7 @@ func ohRequest(method, url, apiKey string, payload interface{}, timeout time.Dur
 		body = bytes.NewReader(data)
 	}
 
-	req, err := http.NewRequest(method, url, body)
+	req, err := http.NewRequestWithContext(ctx, method, url, body)
 	if err != nil {
 		return 0, nil, fmt.Errorf("创建请求失败: %w", err)
 	}
@@ -289,7 +302,7 @@ func ohCreateConversationWithImages(agent *OpenHandsAgent, query, workingDir str
 		"max_iterations": ohMaxIterations(agent),
 	}
 
-	status, data, err := ohRequest("POST", agent.URL+"/api/conversations", resolveOpenHandsSessionAPIKey(agent), payload, ohAgentTimeout(agent))
+	status, data, err := ohRequestForAgent(agent, "POST", agent.URL+"/api/conversations", resolveOpenHandsSessionAPIKey(agent), payload, ohAgentTimeout(agent))
 	if err != nil {
 		return "", err
 	}
@@ -314,7 +327,7 @@ func ohSendMessage(agent *OpenHandsAgent, conversationID, query string) error {
 		"run":     true,
 	}
 
-	status, data, err := ohRequest("POST", agent.URL+"/api/conversations/"+conversationID+"/events", resolveOpenHandsSessionAPIKey(agent), payload, ohAgentTimeout(agent))
+	status, data, err := ohRequestForAgent(agent, "POST", agent.URL+"/api/conversations/"+conversationID+"/events", resolveOpenHandsSessionAPIKey(agent), payload, ohAgentTimeout(agent))
 	if err != nil {
 		return err
 	}
@@ -355,7 +368,7 @@ func ohSendMessageWithImages(agent *OpenHandsAgent, conversationID, query string
 		"run":     true,
 	}
 
-	status, data, err := ohRequest("POST", agent.URL+"/api/conversations/"+conversationID+"/events", resolveOpenHandsSessionAPIKey(agent), payload, ohAgentTimeout(agent))
+	status, data, err := ohRequestForAgent(agent, "POST", agent.URL+"/api/conversations/"+conversationID+"/events", resolveOpenHandsSessionAPIKey(agent), payload, ohAgentTimeout(agent))
 	if err != nil {
 		return err
 	}
@@ -370,7 +383,7 @@ func ohSendMessageWithImages(agent *OpenHandsAgent, conversationID, query string
 
 // ohEnsureRunning 新建会话未自动执行时显式触发 run
 func ohEnsureRunning(agent *OpenHandsAgent, conversationID string) {
-	status, data, err := ohRequest("GET", agent.URL+"/api/conversations/"+conversationID, resolveOpenHandsSessionAPIKey(agent), nil, 0)
+	status, data, err := ohRequestForAgent(agent, "GET", agent.URL+"/api/conversations/"+conversationID, resolveOpenHandsSessionAPIKey(agent), nil, 0)
 	if err != nil || status != http.StatusOK {
 		return
 	}
@@ -381,7 +394,7 @@ func ohEnsureRunning(agent *OpenHandsAgent, conversationID string) {
 		return
 	}
 	if resp.ExecutionStatus == "idle" {
-		_, _, _ = ohRequest("POST", agent.URL+"/api/conversations/"+conversationID+"/run", resolveOpenHandsSessionAPIKey(agent), map[string]interface{}{}, 0)
+		_, _, _ = ohRequestForAgent(agent, "POST", agent.URL+"/api/conversations/"+conversationID+"/run", resolveOpenHandsSessionAPIKey(agent), map[string]interface{}{}, 0)
 	}
 }
 
@@ -392,7 +405,7 @@ func ohInterruptConversation(agent *OpenHandsAgent, conversationID string) error
 	if agent == nil || strings.TrimSpace(agent.URL) == "" || strings.TrimSpace(conversationID) == "" {
 		return fmt.Errorf("OpenHands 会话不可用")
 	}
-	status, data, err := ohRequest("POST", agent.URL+"/api/conversations/"+conversationID+"/interrupt", resolveOpenHandsSessionAPIKey(agent), map[string]interface{}{}, 0)
+	status, data, err := ohRequestForAgent(agent, "POST", agent.URL+"/api/conversations/"+conversationID+"/interrupt", resolveOpenHandsSessionAPIKey(agent), map[string]interface{}{}, 0)
 	if err != nil {
 		return err
 	}
@@ -415,7 +428,7 @@ func ohWaitFinishedForTurn(agent *OpenHandsAgent, conversationID string, timeout
 			_ = turn.MarkInterrupted()
 			return errAgentTurnInterrupted
 		}
-		status, data, err := ohRequest("GET", agent.URL+"/api/conversations/"+conversationID, resolveOpenHandsSessionAPIKey(agent), nil, 0)
+		status, data, err := ohRequestForAgent(agent, "GET", agent.URL+"/api/conversations/"+conversationID, resolveOpenHandsSessionAPIKey(agent), nil, 0)
 		if err == nil && status == http.StatusOK {
 			var resp struct {
 				ExecutionStatus string `json:"execution_status"`
@@ -432,10 +445,14 @@ func ohWaitFinishedForTurn(agent *OpenHandsAgent, conversationID string, timeout
 				}
 			}
 		}
+		delay := 2 * time.Second
 		if turn != nil {
-			time.Sleep(250 * time.Millisecond)
-		} else {
-			time.Sleep(2 * time.Second)
+			delay = 250 * time.Millisecond
+		}
+		select {
+		case <-ohContext(agent).Done():
+			return ohContext(agent).Err()
+		case <-time.After(delay):
 		}
 	}
 	return fmt.Errorf("等待 OpenHands 执行超时（%s）", timeout)
@@ -447,7 +464,7 @@ func ohWaitFinishedForTurn(agent *OpenHandsAgent, conversationID string, timeout
 // failures are represented as typed errors and mapped to safe product copy.
 func ohFetchConversationFailure(agent *OpenHandsAgent, conversationID string) error {
 	endpoint := agent.URL + "/api/conversations/" + conversationID + "/events/search?query=" + url.QueryEscape("ConversationErrorEvent")
-	status, data, err := ohRequest("GET", endpoint, resolveOpenHandsSessionAPIKey(agent), nil, 0)
+	status, data, err := ohRequestForAgent(agent, "GET", endpoint, resolveOpenHandsSessionAPIKey(agent), nil, 0)
 	if err != nil || status != http.StatusOK {
 		return nil
 	}
@@ -477,7 +494,7 @@ func ohFetchConversationFailure(agent *OpenHandsAgent, conversationID string) er
 // ohFetchAgentReply 从 MessageEvent 中提取最后一条 agent 回复文本
 func ohFetchAgentReply(agent *OpenHandsAgent, conversationID string) (string, error) {
 	url := agent.URL + "/api/conversations/" + conversationID + "/events/search?query=" + url.QueryEscape("MessageEvent")
-	status, data, err := ohRequest("GET", url, resolveOpenHandsSessionAPIKey(agent), nil, 0)
+	status, data, err := ohRequestForAgent(agent, "GET", url, resolveOpenHandsSessionAPIKey(agent), nil, 0)
 	if err != nil {
 		return "", err
 	}
