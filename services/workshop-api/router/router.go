@@ -99,6 +99,7 @@ func registerVersionRoutes(r *gin.Engine, serviceName string, version string, en
 			// 的短期 token 注入，不能复用 API Key 的项目成员权限。
 			feedbackGroup := versionGroup.Group("/feedback")
 			feedbackGroup.Use(middleware.ExtractFeedbackSessionScope())
+			feedbackGroup.Any("/mcp", handler.MCPHTTPHandler())
 			registerFeedbackSessionRoutes(feedbackGroup)
 		}
 	}
@@ -190,25 +191,25 @@ func registerBusinessRoutes(group *gin.RouterGroup) {
 	group.PUT("/projects/:id/members/role", handler.UpdateProjectMemberRole)           // 设置成员角色（仅所有者）
 	group.POST("/tasks", handler.CreateTask)                                           // 创建新任务
 	group.POST("/tasks/scheduled", handler.CreateScheduledTask)
-	group.PUT("/tasks/:id", handler.UpdateTask)                                        // 更新任务
-	group.POST("/tasks/:id/artifact", handler.ArtifactDeliveryHandler)                 // 产物交付回写
-	group.POST("/tasks/:id/build", handler.TriggerBuildHandler)                        // 触发构建并回写产物
-	group.GET("/tasks/:id/build-status", handler.GetBuildStatusHandler)                // 查询构建状态
-	group.GET("/tasks", handler.GetTasks)                                              // 查询项目的所有任务
-	group.GET("/tasks/tree", handler.GetTaskTree)                                      // 按时间范围查询任务层级
-	group.DELETE("/tasks/:id", handler.DeleteTask)                                     // 删除任务
-	group.POST("/tasks/attachments", handler.CreateTaskAttachment)                     // 创建任务附件
-	group.GET("/tasks/attachments", handler.GetTaskAttachments)                        // 查询任务附件列表
-	group.PUT("/tasks/attachments/:id", handler.UpdateTaskAttachment)                  // 更新任务附件
-	group.DELETE("/tasks/attachments/:id", handler.DeleteTaskAttachment)               // 删除任务附件
-	group.POST("/feedbacks", handler.CreateFeedback)                                   // 创建反馈
-	group.GET("/feedbacks", handler.GetFeedbacks)                                      // 查询反馈
-	group.PUT("/feedbacks/:id", handler.UpdateFeedback)                                // 更新反馈
-	group.DELETE("/feedbacks/:id", handler.DeleteFeedback)                             // 删除反馈（项目成员）
-	group.GET("/projects/:id/tags", handler.GetTags)                                   // 查询项目的所有标签
-	group.POST("/projects/:id/tags", handler.CreateTag)                                // 创建标签
-	group.PUT("/tags/:id", handler.UpdateTag)                                          // 更新标签
-	group.DELETE("/tags/:id", handler.DeleteTag)                                       // 删除标签
+	group.PUT("/tasks/:id", handler.UpdateTask)                          // 更新任务
+	group.POST("/tasks/:id/artifact", handler.ArtifactDeliveryHandler)   // 产物交付回写
+	group.POST("/tasks/:id/build", handler.TriggerBuildHandler)          // 触发构建并回写产物
+	group.GET("/tasks/:id/build-status", handler.GetBuildStatusHandler)  // 查询构建状态
+	group.GET("/tasks", handler.GetTasks)                                // 查询项目的所有任务
+	group.GET("/tasks/tree", handler.GetTaskTree)                        // 按时间范围查询任务层级
+	group.DELETE("/tasks/:id", handler.DeleteTask)                       // 删除任务
+	group.POST("/tasks/attachments", handler.CreateTaskAttachment)       // 创建任务附件
+	group.GET("/tasks/attachments", handler.GetTaskAttachments)          // 查询任务附件列表
+	group.PUT("/tasks/attachments/:id", handler.UpdateTaskAttachment)    // 更新任务附件
+	group.DELETE("/tasks/attachments/:id", handler.DeleteTaskAttachment) // 删除任务附件
+	group.POST("/feedbacks", handler.CreateFeedback)                     // 创建反馈
+	group.GET("/feedbacks", handler.GetFeedbacks)                        // 查询反馈
+	group.PUT("/feedbacks/:id", handler.UpdateFeedback)                  // 更新反馈
+	group.DELETE("/feedbacks/:id", handler.DeleteFeedback)               // 删除反馈（项目成员）
+	group.GET("/projects/:id/tags", handler.GetTags)                     // 查询项目的所有标签
+	group.POST("/projects/:id/tags", handler.CreateTag)                  // 创建标签
+	group.PUT("/tags/:id", handler.UpdateTag)                            // 更新标签
+	group.DELETE("/tags/:id", handler.DeleteTag)                         // 删除标签
 }
 
 func registerFeedbackWorkflowRoutes(group *gin.RouterGroup) {

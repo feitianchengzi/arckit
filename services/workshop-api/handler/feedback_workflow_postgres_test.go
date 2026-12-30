@@ -47,6 +47,19 @@ func openFeedbackWorkflowPostgres(t *testing.T) *gorm.DB {
 	if err != nil {
 		t.Fatalf("open PostgreSQL admin connection: %v", err)
 	}
+	// Each fixture owns both pools. Close them after its schema cleanup so
+	// the full PostgreSQL suite stays within the server's connection budget.
+	closePool := func(pool *gorm.DB) {
+		sqlDB, err := pool.DB()
+		if err != nil {
+			t.Errorf("get test connection pool: %v", err)
+			return
+		}
+		if err := sqlDB.Close(); err != nil {
+			t.Errorf("close test connection pool: %v", err)
+		}
+	}
+	t.Cleanup(func() { closePool(admin) })
 	schema := fmt.Sprintf("feedback_workflow_test_%d", time.Now().UnixNano())
 	if err := admin.Exec(`CREATE SCHEMA "` + schema + `"`).Error; err != nil {
 		t.Fatalf("create PostgreSQL test schema: %v", err)
@@ -61,6 +74,7 @@ func openFeedbackWorkflowPostgres(t *testing.T) *gorm.DB {
 	if err != nil {
 		t.Fatalf("open schema-scoped PostgreSQL connection: %v", err)
 	}
+	t.Cleanup(func() { closePool(db) })
 	var currentSchema string
 	if err := db.Raw("SELECT current_schema()").Scan(&currentSchema).Error; err != nil {
 		t.Fatalf("read PostgreSQL test schema: %v", err)

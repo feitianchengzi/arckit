@@ -15,6 +15,7 @@ import (
 
 func TestPostgresMigrationAddsRequiredEventSchemaWithoutChangingExistingData(t *testing.T) {
 	t.Setenv("OPENHANDS_ENABLED", "true")
+	t.Setenv("WORKSHOP_MCP_ENABLED", "true")
 	dsn := os.Getenv("WORKSHOP_TEST_POSTGRES_DSN")
 	if dsn == "" {
 		t.Skip("WORKSHOP_TEST_POSTGRES_DSN is not configured")
@@ -63,7 +64,7 @@ func TestPostgresMigrationAddsRequiredEventSchemaWithoutChangingExistingData(t *
 	if err := ValidateRuntimeSchema(db); err != nil {
 		t.Fatal(err)
 	}
-	for _, table := range []string{"openhands_agents", "customer_code_repos", "agent_conversations", "agent_message_records"} {
+	for _, table := range []string{"openhands_agents", "customer_code_repos", "agent_conversations", "agent_message_records", "mcp_feedback_drafts"} {
 		var exists bool
 		if err := db.Raw(`SELECT to_regclass(?) IS NOT NULL`, table).Scan(&exists).Error; err != nil {
 			t.Fatal(err)
